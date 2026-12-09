@@ -25,7 +25,7 @@ predates Zen 5 Threadripper, TRX50 and Blackwell.
 
 On site:
 
-1. Connect Ethernet. BIOS: keep the default UEFI mode; Secure Boot may stay on.
+1. Connect Ethernet (either port; DHCP runs on all wired ports). BIOS: keep the default UEFI mode; Secure Boot may stay on.
 2. Boot the stick (F12 at the Gigabyte logo) and pick "Try or Install Ubuntu Server".
 3. The installer opens its storage screen (everything else is preset). Choose
    **Use an entire disk** and select the **2 TB WD_BLACK SN850X**, never the USB
@@ -47,7 +47,10 @@ On site:
    CUDA 12.8 container). It should end with `PYXIS CHECK: OK`. The repository
    payload is in `/opt/pyxis/medsaas`.
 7. Run `sudo tailscale up --hostname=pyxis-box` and send the printed login link
-   to the owner, who approves it from the tailnet's account.
+   to the owner, who approves it from the tailnet's account. The owner then sets
+   **Disable key expiry** on `pyxis-box` in the Tailscale admin console;
+   otherwise remote access silently stops when the node key expires (180 days
+   by default) and someone must re-authenticate on site.
 
 `pyxis-check` proves GPU access only. Verify that DiffDock's `torch_cluster` /
 `torch_scatter` kernels run on `sm_120` and qualify real inference below.

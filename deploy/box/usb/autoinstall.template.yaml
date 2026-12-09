@@ -16,6 +16,22 @@ autoinstall:
   timezone: Europe/Amsterdam
   refresh-installer:
     update: false
+  # DHCP on every wired port, kept in the installed system. The installer default
+  # disables ports that had no address at install time, so moving the cable to
+  # the other NIC afterwards would leave the box offline.
+  network:
+    version: 2
+    ethernets:
+      wired-en:
+        match:
+          name: "en*"
+        dhcp4: true
+        optional: true
+      wired-eth:
+        match:
+          name: "eth*"
+        dhcp4: true
+        optional: true
   # Storage is deliberately interactive with no default layout: the person
   # installing must pick the target disk (the 2 TB WD_BLACK SN850X) and confirm
   # the destructive action. Never add a `storage:` default here. firstboot.sh
