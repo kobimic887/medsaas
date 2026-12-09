@@ -1,9 +1,9 @@
 # Ubuntu Server autoinstall for the Pyxis single-GPU workstation.
 # build-iso.sh renders this into /autoinstall.yaml at the ISO root.
 #
-# Safety: never add `autoinstall` to the kernel/GRUB command line. Without it the
-# installer stops at "Continue with autoinstall? (yes|no)" before touching any
-# disk, so a stick plugged into the wrong machine cannot wipe it.
+# Safety: keep storage interactive and never add `autoinstall` to the kernel/GRUB
+# command line. A person must choose the disk and confirm the destructive action
+# on the storage screen, so a stick plugged into the wrong machine cannot wipe it.
 #
 # Placeholders (filled by build-iso.sh, never committed with real values):
 #   PASSWORD_HASH    SHA-512 crypt hash for the `pyxis` user
@@ -16,15 +16,12 @@ autoinstall:
   timezone: Europe/Amsterdam
   refresh-installer:
     update: false
-  storage:
-    layout:
-      # The only internal disk is the 2 TB NVMe. `ssd`/`size` selectors never pick
-      # the install stick itself.
-      name: lvm
-      sizing-policy: all
-      match:
-        ssd: true
-        size: largest
+  # Storage is deliberately interactive with no default layout: the person
+  # installing must pick the target disk (the 2 TB WD_BLACK SN850X) and confirm
+  # the destructive action. Never add a `storage:` default here. firstboot.sh
+  # grows Ubuntu's guided LVM root volume to the whole disk afterwards.
+  interactive-sections:
+    - storage
   identity:
     hostname: pyxis-box
     username: pyxis

@@ -72,6 +72,16 @@ systemctl enable --now docker
 systemctl restart docker
 usermod -aG docker "$USER_NAME"
 
+# --- Grow Ubuntu's guided LVM root (it leaves most of the disk unallocated) ---
+root_src="$(findmnt -n -o SOURCE /)"
+if lvs "$root_src" >/dev/null 2>&1; then
+  vg="$(lvs --noheadings -o vg_name "$root_src" | tr -d ' ')"
+  if [ "$(vgs --noheadings -o vg_free_count "$vg" | tr -d ' ')" -gt 0 ]; then
+    echo "growing $root_src to the whole volume group $vg"
+    lvextend -r -l +100%FREE "$root_src"
+  fi
+fi
+
 # --- Service directories and repository payload ---
 install -d -o 10001 -g 10001 -m 0750 /srv/cache
 install -d -m 0750 /srv/models/diffdock

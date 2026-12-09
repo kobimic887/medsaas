@@ -59,8 +59,8 @@ when a path or trap moves.
   The single-GPU workstation (RTX 5070 Ti, bare-metal Ubuntu 26.04 Server; it
   replaced a WSL RTX 3060) uses `deploy/box/compose.workstation.yml` and
   `deploy/box/WORKSTATION.md`. Its install USB comes from
-  `deploy/box/usb/build-iso.sh`: keep the installer's wipe confirmation (never
-  add `autoinstall` to the boot line) and keep passwords out of git; Blackwell
+  `deploy/box/usb/build-iso.sh`: storage stays interactive with no default disk
+  (never add `storage:` or a boot-line `autoinstall`), passwords stay out of git; Blackwell
   needs the NVIDIA `-open` driver. DiffDock writes effective per-request YAML
   because upstream YAML overrides CLI flags; prepare both docking and ESM2
   embedding weights before serving. Health is not real inference qualification.

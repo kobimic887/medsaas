@@ -27,13 +27,16 @@ On site:
 
 1. Connect Ethernet. BIOS: keep the default UEFI mode; Secure Boot may stay on.
 2. Boot the stick (F12 at the Gigabyte logo) and pick "Try or Install Ubuntu Server".
-3. The installer stops at `Continue with autoinstall? (yes|no)`. Type `yes`: this
-   **erases the largest internal SSD** (the 2 TB NVMe). This prompt is the only
-   safeguard; never add `autoinstall` to the boot command line.
+3. The installer opens its storage screen (everything else is preset). Choose
+   **Use an entire disk** and select the **2 TB WD_BLACK SN850X**, never the USB
+   stick. Keep the LVM default; first boot grows the root volume to the whole
+   disk. Check the disk name and size on the summary, then **Confirm destructive
+   action**. There is deliberately no default disk; never add a `storage:`
+   default or `autoinstall` to the boot line.
 4. It installs user `pyxis`, host `pyxis-box`, OpenSSH (key-only) and reboots.
    Remove the stick when asked.
 5. First boot runs `pyxis-firstboot.service` (`/var/log/pyxis-firstboot.log`):
-   updates, Docker Engine + Compose, NVIDIA container toolkit, Tailscale, the
+   updates, grows the root volume, Docker Engine + Compose, NVIDIA container toolkit, Tailscale, the
    recommended NVIDIA **`-open`** driver (Blackwell has no closed-module support;
    setup refuses a non-open recommendation), then one automatic reboot. Ubuntu's
    signed prebuilt modules need no MOK enrollment. Without network it stops;
