@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Read-only health check for the Pyxis workstation after first boot.
+# Proves the driver, Docker, and GPU access from inside a CUDA 12.8 container.
+# It does not prove DiffDock inference; follow deploy/box/WORKSTATION.md for that.
+set -uo pipefail
+ok=1
+step() { printf '\n== %s\n' "$*"; }
+fail() { echo "FAIL: $*"; ok=0; }
+
+step "first-boot state"
+if [ -f /var/lib/pyxis-firstboot/done ]; then echo "complete"; else fail "not complete; see /var/log/pyxis-firstboot.log"; fi
+
+step "host"
+uname -srm; free -h | head -2; df -h / | tail -1
+mokutil --sb-state 2>/dev/null || true
+
+step "NVIDIA driver"
+nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv || fail "nvidia-smi"
+grep -q "Open Kernel Module" /proc/driver/nvidia/version 2>/dev/null \
+  && echo "open kernel module loaded" || fail "NVIDIA open kernel module not loaded"
+
+step "Docker"
+docker version --format 'engine {{.Server.Version}}' || fail "docker (log out and back in after first boot for the docker group)"
+docker compose version || fail "docker compose"
+
+step "GPU inside a container"
+docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu22.04 nvidia-smi -L || fail "container GPU access"
+
+step "Tailscale"
+tailscale status 2>/dev/null | head -3 || echo "not joined yet: sudo tailscale up --ssh"
+
+echo
+if [ "$ok" -eq 1 ]; then echo "PYXIS CHECK: OK"; else echo "PYXIS CHECK: FAILED"; exit 1; fi

@@ -1,0 +1,15 @@
+[Unit]
+Description=Pyxis workstation first-boot setup (NVIDIA open driver, Docker, container toolkit)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/pyxis-firstboot/done
+
+[Service]
+Type=oneshot
+ExecStart=/opt/pyxis/firstboot.sh
+TimeoutStartSec=0
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

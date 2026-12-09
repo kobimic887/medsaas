@@ -31,7 +31,7 @@ additional scientific services described in [the architecture](BOX-ARCHITECTURE.
 - Start one service at a time. Review the resolved Compose configuration and selected engines.
   The Compose default is the implemented CPU `vina` backend without a GPU reservation;
   `autodock-gpu` is deliberately unavailable. Replay mode is test data. A single-GPU
-  workstation can use [the isolated 3060 preparation stack](../deploy/box/WORKSTATION-3060.md).
+  workstation can use [the isolated workstation preparation stack](../deploy/box/WORKSTATION.md).
 - Run the [docking contract verifier](DOCKING-CONTRACT.md) against a real engine response.
   Check receptor coordinates, SDF serialization, positive pose count and viewer behavior.
 - Exercise convertSTR with valid and invalid SMILES. Run DiffDock preflight and a real

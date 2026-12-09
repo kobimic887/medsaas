@@ -56,8 +56,12 @@ when a path or trap moves.
   qualified replacement is configured; catalog retirement does not block compute.
 - The replacement Compose defaults to CPU Vina without a GPU reservation.
   `autodock-gpu` is an unavailable stub, never a production default.
-  Single-GPU 3060 preparation uses `deploy/box/compose.3060.yml` and
-  `deploy/box/WORKSTATION-3060.md`. DiffDock writes effective per-request YAML
+  The single-GPU workstation (RTX 5070 Ti, bare-metal Ubuntu 26.04 Server; it
+  replaced a WSL RTX 3060) uses `deploy/box/compose.workstation.yml` and
+  `deploy/box/WORKSTATION.md`. Its install USB comes from
+  `deploy/box/usb/build-iso.sh`: keep the installer's wipe confirmation (never
+  add `autoinstall` to the boot line) and keep passwords out of git; Blackwell
+  needs the NVIDIA `-open` driver. DiffDock writes effective per-request YAML
   because upstream YAML overrides CLI flags; prepare both docking and ESM2
   embedding weights before serving. Health is not real inference qualification.
   The workstation requires CUDA in the inference process; lost GPU access must

@@ -18,7 +18,7 @@ const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
 const deadlineDeclaration = source.match(/^const DIFFDOCK_HTTP_TIMEOUT_MS = .+;$/m)?.[0];
 assert.ok(deadlineDeclaration, 'DiffDock has an independent application deadline');
 const diffdockDeadline = new Function(`${deadlineDeclaration}; return DIFFDOCK_HTTP_TIMEOUT_MS;`)();
-const composeSource = readFileSync(new URL('../../deploy/box/compose.3060.yml', import.meta.url), 'utf8');
+const composeSource = readFileSync(new URL('../../deploy/box/compose.workstation.yml', import.meta.url), 'utf8');
 const computeDeadline = Number(composeSource.match(/DIFFDOCK_TIMEOUT_SECONDS: "(\d+)"/)[1]) * 1000;
 const proxySource = readFileSync(new URL('../../deploy/nginx/diffdock-timeouts.conf', import.meta.url), 'utf8');
 const proxyDeadline = Number(proxySource.match(/proxy_read_timeout (\d+)s/)[1]) * 1000;

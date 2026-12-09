@@ -106,4 +106,4 @@ Prepare the ESM cache before serving with [`prepare-embeddings.py`](prepare-embe
 Only trusted pinned upstream checkpoints are allowed; the runtime explicitly enables
 legacy loading for PyTorch 2.7. This is a preparation fix, not GPU qualification.
 
-For the single-GPU workstation use [the 3060 preparation checklist](../WORKSTATION-3060.md).
+For the single-GPU workstation use [the workstation preparation checklist](../WORKSTATION.md).

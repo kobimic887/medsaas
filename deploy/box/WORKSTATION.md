@@ -1,28 +1,61 @@
-# RTX 3060 compute preparation
+# Single-GPU workstation compute preparation
 
-Use the standalone [`compose.3060.yml`](compose.3060.yml) to prepare only CPU Vina,
+The workstation is a Threadripper 9960X / 64 GB ECC / RTX 5070 Ti 16 GB (Blackwell,
+`sm_120`) / 2 TB NVMe tower running bare-metal **Ubuntu 26.04 LTS Server**. It
+replaced an RTX 3060 under WSL2; the DiffDock image keeps kernels for both.
+
+Use the standalone [`compose.workstation.yml`](compose.workstation.yml) to prepare only CPU Vina,
 convertSTR and OSS DiffDock. Folding remains hosted NVIDIA. This is preparation,
 not evidence of working GPU inference or permission to change the live application.
 Run these gates directly in a workstation terminal, or through private SSH for
 assisted setup; remote access is optional.
 Do not install this scientific toolchain on an ARM laptop or VPS.
 
-## Optional remote access
+## Install Ubuntu from the Pyxis USB
 
-Preparation can be copied and run locally without remote access. For assisted setup,
-join the workstation to the existing private Tailscale network and enable SSH on
-its Linux environment (Ubuntu/WSL2 for Windows). Install the laptop's **public**
-SSH key in that user's `~/.ssh/authorized_keys`; keep private keys on the laptop.
-Use the workstation's private hostname for `ssh USER@HOST`, and verify its host-key
-fingerprint on the workstation before accepting it. Do not open router ports or
-publish compute endpoints to the internet. With WSL2, measure whether SSH reaches
-the Linux environment and Docker's GPU runtime; a Windows login alone does not
-establish either. Share only the private hostname and Linux username for access;
-passwords/tokens, if needed, belong in the secure credential prompt.
+[`usb/build-iso.sh`](usb/build-iso.sh) turns the official Ubuntu Server ISO
+(verify it against Ubuntu's `SHA256SUMS`) into an installer with
+`/autoinstall.yaml` and a `/pyxis` payload: first-boot setup, `pyxis-check`, and
+a `git archive` of `deploy/box`. The password hash and public SSH keys are build
+inputs kept outside git. Write the ISO to a USB stick of at least 8 GB.
+
+Why 26.04 and not 22.04: 22.04 only appears as the base of the CUDA *containers*,
+which run on any host. 22.04's standard support ends April 2027 and its kernel
+predates Zen 5 Threadripper, TRX50 and Blackwell.
+
+On site:
+
+1. Connect Ethernet. BIOS: keep the default UEFI mode; Secure Boot may stay on.
+2. Boot the stick (F12 at the Gigabyte logo) and pick "Try or Install Ubuntu Server".
+3. The installer stops at `Continue with autoinstall? (yes|no)`. Type `yes`: this
+   **erases the largest internal SSD** (the 2 TB NVMe). This prompt is the only
+   safeguard; never add `autoinstall` to the boot command line.
+4. It installs user `pyxis`, host `pyxis-box`, OpenSSH (key-only) and reboots.
+   Remove the stick when asked.
+5. First boot runs `pyxis-firstboot.service` (`/var/log/pyxis-firstboot.log`):
+   updates, Docker Engine + Compose, NVIDIA container toolkit, Tailscale, the
+   recommended NVIDIA **`-open`** driver (Blackwell has no closed-module support;
+   setup refuses a non-open recommendation), then one automatic reboot. Ubuntu's
+   signed prebuilt modules need no MOK enrollment. Without network it stops;
+   rerun `sudo /opt/pyxis/firstboot.sh`.
+6. Log in as `pyxis` and run `pyxis-check` (driver, open module, Docker, GPU in a
+   CUDA 12.8 container). The repository payload is in `/opt/pyxis/medsaas`.
+7. Join the private tailnet with `sudo tailscale up --ssh` and approve the
+   printed link from the owner's account.
+
+`pyxis-check` proves GPU access only. Verify that DiffDock's `torch_cluster` /
+`torch_scatter` kernels run on `sm_120` and qualify real inference below.
+
+## Remote access
+
+Use the workstation's private Tailscale hostname for `ssh pyxis@HOST`, and verify
+its host-key fingerprint on the workstation before accepting it. Keep private keys
+on the operator machines. Do not open router ports or publish compute endpoints
+to the internet. Passwords/tokens, if needed, belong in the secure credential prompt.
 
 ## Read-only host gate
 
-On the intended Linux x86_64 Docker host (or GPU-enabled WSL2), measure:
+On the workstation, measure:
 
 ```bash
 uname -m
@@ -33,22 +66,22 @@ docker version
 docker compose version
 ```
 
-Confirm the RTX 3060, available VRAM, compatible NVIDIA driver/container toolkit,
+Confirm the RTX 5070 Ti, available VRAM, compatible NVIDIA driver/container toolkit,
 and enough disk for CUDA images and model downloads. No inference capacity or
 latency is implied by the model name. Do not change firewall, drivers or unrelated
 services as part of this checklist. Start with no concurrent GPU workloads.
 
 ## Prepare one service at a time
 
-From the repository root on that host:
+From the repository root on that host (`/opt/pyxis/medsaas` from the USB payload, or a git checkout):
 
 ```bash
 sudo install -d -o 10001 -g 10001 -m 0750 /srv/cache
 sudo install -d -m 0750 /srv/models/diffdock
-docker compose -f deploy/box/compose.3060.yml config --quiet
-docker compose -f deploy/box/compose.3060.yml build docking
+docker compose -f deploy/box/compose.workstation.yml config --quiet
+docker compose -f deploy/box/compose.workstation.yml build docking
 RUN_VINA=1 ./deploy/box/docking/service/test.sh
-docker compose -f deploy/box/compose.3060.yml up -d docking
+docker compose -f deploy/box/compose.workstation.yml up -d docking
 ```
 
 The Vina test performs real RCSB/receptor preparation and docking. Verify its
@@ -56,18 +89,18 @@ artifacts using [the docking contract](../../docs/DOCKING-CONTRACT.md), then qua
 scientific pose behavior. `autodock-gpu` remains an unavailable stub.
 
 ```bash
-docker compose -f deploy/box/compose.3060.yml build convertstr diffdock
+docker compose -f deploy/box/compose.workstation.yml build convertstr diffdock
 sudo deploy/box/diffdock/fetch-weights.sh /srv/models/diffdock
-docker compose -f deploy/box/compose.3060.yml run --rm --no-deps \
+docker compose -f deploy/box/compose.workstation.yml run --rm --no-deps \
   -v /srv/models/diffdock:/models \
   -v "$PWD/deploy/box/diffdock/prepare-embeddings.py:/prepare-embeddings.py:ro" \
   diffdock python /prepare-embeddings.py
 # Verify the GPU is available inside this exact image and execute a CUDA operation.
-docker compose -f deploy/box/compose.3060.yml run --rm --no-deps diffdock \
+docker compose -f deploy/box/compose.workstation.yml run --rm --no-deps diffdock \
   python -c 'import torch; assert torch.cuda.is_available(); x=torch.ones((32,32),device="cuda"); assert (x@x)[0,0].item()==32; print(torch.cuda.get_device_name(0))'
-docker compose -f deploy/box/compose.3060.yml run --rm --no-deps diffdock \
+docker compose -f deploy/box/compose.workstation.yml run --rm --no-deps diffdock \
   python -m diffdock_service preflight
-docker compose -f deploy/box/compose.3060.yml up -d convertstr diffdock
+docker compose -f deploy/box/compose.workstation.yml up -d convertstr diffdock
 ```
 
 The one-shot embedding preparation mounts models writable; serving mounts them
@@ -98,7 +131,7 @@ The wrapper admits one job per process and rejects overlaps with
 `503 DIFFDOCK_BUSY` rather than queuing behind a full inference. Qualify this
 fast refusal and the next successful request. Request-ID/timing INFO logs must
 be visible in container logs; do not log molecular inputs. Health checks assets,
-so validate CUDA and real inference separately after WSL/GPU/container restarts.
+so validate CUDA and real inference separately after driver/GPU/container restarts.
 The workstation allows 30 minutes of compute; the matching app, nginx and Home
 deadlines are 31, 32 and 33 minutes. Keep these layers coordinated. Sharing the
 GPU with interactive workloads can still prevent completion within that budget.

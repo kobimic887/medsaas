@@ -26,8 +26,9 @@ read `docs/OPERATIONS.md` to locate them and confirm operational facts read-only
 - Probe DNS, host identity, architecture, GPUs, listeners, services, disk/RAM, network reachability,
   database access, and deployed build identity read-only first.
 - Keep the application API and MongoDB Atlas off the compute box.
-- Single-GPU 3060 preparation uses `deploy/box/compose.3060.yml` and
-  `deploy/box/WORKSTATION-3060.md`; prepare both DiffDock and ESM2 embedding weights.
+- The single-GPU workstation (RTX 5070 Ti on Ubuntu 26.04 Server, installed from the
+  `deploy/box/usb/` autoinstall USB) uses `deploy/box/compose.workstation.yml` and
+  `deploy/box/WORKSTATION.md`; prepare both DiffDock and ESM2 embedding weights.
   Upstream YAML overrides CLI flags, so retain the adapter's effective request YAML.
   Docker builds have no GPU: inspect compiled architecture metadata at build time,
   then prove a real CUDA operation and inference at runtime. Enable the

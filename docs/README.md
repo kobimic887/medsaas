@@ -40,7 +40,7 @@ cover behavior and maintenance; private deployment records are kept separately.
 
 - [Operations](OPERATIONS.md): release checks and access to private operator records.
 - [Compute architecture](BOX-ARCHITECTURE.md), [host requirements](BOX-SPEC.md), and [cutover checklist](ARRIVAL-RUNBOOK.md).
-- [Compute services](../deploy/box/BRIEF-SERVICES.md) and the [RTX 3060 workstation guide](../deploy/box/WORKSTATION-3060.md).
+- [Compute services](../deploy/box/BRIEF-SERVICES.md) and the [single-GPU workstation guide (Ubuntu USB install)](../deploy/box/WORKSTATION.md).
 - [Billing integration](STRIPE_LIVE_CUTOVER.md).
 - [Security conventions](SECURITY-FINDINGS.md).
 - [Rollback requirements](../ROLLBACK.md).

@@ -1,5 +1,5 @@
 # Standalone workstation preparation: no application, Atlas, search DB or extras.
-# Usage: docker compose -f deploy/box/compose.3060.yml ...
+# Usage: docker compose -f deploy/box/compose.workstation.yml ...
 # Keep ports private; an application cutover requires separate owner approval.
 services:
   docking:

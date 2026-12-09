@@ -1,0 +1,58 @@
+# Ubuntu Server autoinstall for the Pyxis single-GPU workstation.
+# build-iso.sh renders this into /autoinstall.yaml at the ISO root.
+#
+# Safety: never add `autoinstall` to the kernel/GRUB command line. Without it the
+# installer stops at "Continue with autoinstall? (yes|no)" before touching any
+# disk, so a stick plugged into the wrong machine cannot wipe it.
+#
+# Placeholders (filled by build-iso.sh, never committed with real values):
+#   PASSWORD_HASH    SHA-512 crypt hash for the `pyxis` user
+#   AUTHORIZED_KEYS  public SSH keys, one YAML list item per line (own line only)
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  timezone: Europe/Amsterdam
+  refresh-installer:
+    update: false
+  storage:
+    layout:
+      # The only internal disk is the 2 TB NVMe. `ssd`/`size` selectors never pick
+      # the install stick itself.
+      name: lvm
+      sizing-policy: all
+      match:
+        ssd: true
+        size: largest
+  identity:
+    hostname: pyxis-box
+    username: pyxis
+    realname: Pyxis
+    password: "@PASSWORD_HASH@"
+  ssh:
+    install-server: true
+    allow-pw: false
+    authorized-keys:
+@AUTHORIZED_KEYS@
+  # NVIDIA, Docker and the container toolkit install on first boot (needs
+  # network); keeping them out of the installer lets an offline install finish.
+  drivers:
+    install: false
+  late-commands:
+    - |
+      set -eu
+      src=""
+      for m in /cdrom $(findmnt -rn -o TARGET); do
+        if [ -f "$m/pyxis/firstboot.sh" ]; then src="$m/pyxis"; break; fi
+      done
+      if [ -z "$src" ]; then
+        echo "Pyxis payload (pyxis/firstboot.sh) not found on the install media" >&2
+        exit 1
+      fi
+      mkdir -p /target/opt/pyxis
+      cp -a "$src"/. /target/opt/pyxis/
+      chmod 0755 /target/opt/pyxis/firstboot.sh /target/opt/pyxis/pyxis-check
+      install -m 0644 /target/opt/pyxis/pyxis-firstboot.service /target/etc/systemd/system/pyxis-firstboot.service
+      ln -sf /opt/pyxis/pyxis-check /target/usr/local/bin/pyxis-check
+      curtin in-target -- systemctl enable pyxis-firstboot.service
