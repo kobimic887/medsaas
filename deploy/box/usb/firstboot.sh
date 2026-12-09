@@ -5,14 +5,17 @@
 # Installs: NVIDIA open driver (RTX 50 / Blackwell needs -open; the closed
 # kernel modules cannot drive it), Docker Engine + Compose, NVIDIA container
 # toolkit, Tailscale (not logged in), and unpacks the deploy/box payload into
-# /opt/pyxis/medsaas. Reboots at most once, after a new driver install.
+# /opt/pyxis/medsaas. Reboots at most twice: into an upgraded kernel, then to
+# load the new driver.
 set -Eeuo pipefail
 
 STATE=/var/lib/pyxis-firstboot
 LOG=/var/log/pyxis-firstboot.log
 PAYLOAD=/opt/pyxis
 USER_NAME=pyxis
-export DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+# Wait for unattended-upgrades instead of failing on the dpkg lock.
+APT=(apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root: sudo $0" >&2; exit 1; }
 mkdir -p "$STATE"
@@ -27,11 +30,20 @@ fi
 
 wait_for_network() {
   for _ in $(seq 1 60); do
-    if curl -fsS -o /dev/null --max-time 10 https://archive.ubuntu.com/ubuntu/; then return 0; fi
+    # Not archive.ubuntu.com: it answers bare page requests with 403 from some networks.
+    if curl -fs -o /dev/null --max-time 10 http://connectivity-check.ubuntu.com/ \
+      || curl -fs -o /dev/null --max-time 10 https://download.docker.com/; then return 0; fi
     sleep 10
   done
   echo "no internet after 10 minutes: plug in Ethernet, then: sudo $0" >&2
   return 1
+}
+
+wait_dpkg_lock() { # ubuntu-drivers calls apt-get without a lock timeout
+  for _ in $(seq 1 180); do
+    fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1 || return 0
+    sleep 5
+  done
 }
 
 apt_repo_key() { # url dest
@@ -42,14 +54,14 @@ wait_for_network
 . /etc/os-release
 CODENAME="$VERSION_CODENAME"
 
-apt-get update
-apt-get -y full-upgrade
-apt-get install -y ca-certificates curl gnupg git jq htop pciutils ubuntu-drivers-common
+"${APT[@]}" update
+"${APT[@]}" full-upgrade
+"${APT[@]}" install ca-certificates curl gnupg git jq htop pciutils ubuntu-drivers-common
 
 # --- Docker Engine (official repo) ---
 install -m 0755 -d /etc/apt/keyrings
 apt_repo_key https://download.docker.com/linux/ubuntu/gpg /etc/apt/keyrings/docker.asc
-echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $CODENAME stable" \
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $CODENAME stable" \
   > /etc/apt/sources.list.d/docker.list
 
 # --- NVIDIA container toolkit (distro-agnostic repo) ---
@@ -64,8 +76,8 @@ apt_repo_key "https://pkgs.tailscale.com/stable/ubuntu/$CODENAME.noarmor.gpg" /u
 curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$CODENAME.tailscale-keyring.list" \
   > /etc/apt/sources.list.d/tailscale.list
 
-apt-get update
-apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+"${APT[@]}" update
+"${APT[@]}" install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
   nvidia-container-toolkit tailscale
 nvidia-ctk runtime configure --runtime=docker
 systemctl enable --now docker
@@ -94,20 +106,38 @@ fi
 # --- NVIDIA open driver (signed prebuilt modules: no Secure Boot MOK step) ---
 need_reboot=0
 if ! nvidia-smi >/dev/null 2>&1; then
-  if ! lspci -nn | grep -qi 'VGA.*NVIDIA\|3D.*NVIDIA'; then
+  if ! grep -qi 'VGA.*NVIDIA\|3D.*NVIDIA' <<<"$(lspci -nn)"; then
     echo "no NVIDIA GPU visible on PCI; check the card and power cables" >&2
     exit 1
   fi
-  rec="$(ubuntu-drivers list --recommended 2>/dev/null | grep -oE '^nvidia-driver-[0-9]+(-server)?-open' | head -n1 || true)"
+  # Boot the newest kernel first so the signed prebuilt modules match it.
+  if [ -f /var/run/reboot-required ] && [ ! -f "$STATE/rebooted-for-upgrade" ]; then
+    touch "$STATE/rebooted-for-upgrade"
+    echo "rebooting into the upgraded kernel before installing the NVIDIA driver"
+    systemctl --no-block reboot
+    exit 0
+  fi
+  # Prefer Ubuntu's recommended driver when it is -open; otherwise the newest
+  # desktop -open driver >= 570 (the first series supporting RTX 50).
+  rec="$(ubuntu-drivers list --recommended 2>/dev/null | grep -oE '^nvidia-driver-[0-9]+-open( |,|$)' | tr -d ' ,' | head -n1 || true)"
   if [ -z "$rec" ]; then
-    echo "ubuntu-drivers did not recommend an -open NVIDIA driver; RTX 50 needs it. Candidates:" >&2
+    rec="$(ubuntu-drivers list 2>/dev/null | grep -oE '^nvidia-driver-[0-9]+-open( |,|$)' | tr -d ' ,' | sort -V | tail -n1 || true)"
+  fi
+  series="$(echo "$rec" | grep -oE '[0-9]+' | head -n1 || true)"
+  if [ -z "$rec" ] || [ "${series:-0}" -lt 570 ]; then
+    echo "no NVIDIA -open driver >= 570 offered (got '${rec:-none}'); RTX 50 needs one. Candidates:" >&2
     ubuntu-drivers list >&2 || true
     exit 1
   fi
-  if ! dpkg-query -W -f='${Status}' "$rec" 2>/dev/null | grep -q 'install ok installed'; then
+  if ! grep -q 'install ok installed' <<<"$(dpkg-query -W -f='${Status}' "$rec" 2>/dev/null || true)"; then
     echo "installing $rec"
-    ubuntu-drivers install "nvidia:${rec#nvidia-driver-}"
-    dpkg-query -W -f='${Status}' "$rec" | grep -q 'install ok installed'
+    for attempt in 1 2 3; do
+      wait_dpkg_lock
+      if ubuntu-drivers install "nvidia:${rec#nvidia-driver-}"; then break; fi
+      [ "$attempt" -lt 3 ] || { echo "ubuntu-drivers install failed 3 times" >&2; exit 1; }
+      sleep 30
+    done
+    grep -q 'install ok installed' <<<"$(dpkg-query -W -f='${Status}' "$rec")"
     need_reboot=1
   elif [ ! -f "$STATE/rebooted-for-driver" ]; then
     need_reboot=1
@@ -126,4 +156,4 @@ fi
 
 nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv
 touch "$STATE/done"
-echo "== pyxis firstboot complete $(date -Is). Next: pyxis-check, then join Tailscale."
+echo "== pyxis firstboot complete $(date -Is). Next: pyxis-check, then: sudo tailscale up --hostname=pyxis-box"

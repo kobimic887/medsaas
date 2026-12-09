@@ -1,0 +1,16 @@
+#!/bin/sh
+# Login banner for the Pyxis workstation: shows setup progress and the next step.
+# Installed to /etc/update-motd.d/99-pyxis by the autoinstall late-commands.
+echo
+if [ ! -f /var/lib/pyxis-firstboot/done ]; then
+  echo " Pyxis setup is still running (it may reboot once or twice by itself)."
+  echo "   Watch it:   journalctl -fu pyxis-firstboot"
+  echo "   If it says 'no internet' or failed: fix the cable, then  sudo /opt/pyxis/firstboot.sh"
+elif ! tailscale status >/dev/null 2>&1; then
+  echo " Pyxis setup is done. Last step, for remote access:"
+  echo "   1. pyxis-check                                  (should end with PYXIS CHECK: OK)"
+  echo "   2. sudo tailscale up --hostname=pyxis-box       (send the link it prints to Kobi)"
+else
+  echo " Pyxis workstation ready. Health check: pyxis-check"
+fi
+echo

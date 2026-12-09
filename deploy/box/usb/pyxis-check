@@ -27,7 +27,11 @@ step "GPU inside a container"
 docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu22.04 nvidia-smi -L || fail "container GPU access"
 
 step "Tailscale"
-tailscale status 2>/dev/null | head -3 || echo "not joined yet: sudo tailscale up --ssh"
+if tailscale status >/dev/null 2>&1; then
+  echo "joined as $(tailscale status --self --peers=false 2>/dev/null | awk 'NR==1{print $2" "$1}')"
+else
+  echo "not joined yet: sudo tailscale up --hostname=pyxis-box  (send the printed link to Kobi)"
+fi
 
 echo
 if [ "$ok" -eq 1 ]; then echo "PYXIS CHECK: OK"; else echo "PYXIS CHECK: FAILED"; exit 1; fi

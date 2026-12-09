@@ -49,7 +49,8 @@ autoinstall:
       fi
       mkdir -p /target/opt/pyxis
       cp -a "$src"/. /target/opt/pyxis/
-      chmod 0755 /target/opt/pyxis/firstboot.sh /target/opt/pyxis/pyxis-check
+      chmod 0755 /target/opt/pyxis/firstboot.sh /target/opt/pyxis/pyxis-check /target/opt/pyxis/pyxis-motd
+      install -m 0755 /target/opt/pyxis/pyxis-motd /target/etc/update-motd.d/99-pyxis
       install -m 0644 /target/opt/pyxis/pyxis-firstboot.service /target/etc/systemd/system/pyxis-firstboot.service
       ln -sf /opt/pyxis/pyxis-check /target/usr/local/bin/pyxis-check
       curtin in-target -- systemctl enable pyxis-firstboot.service

@@ -61,8 +61,8 @@ if [ -n "$render_only" ]; then
   exit 0
 fi
 
-cp "$here/firstboot.sh" "$here/pyxis-check" "$here/pyxis-firstboot.service" "$work/pyxis/"
-chmod 0755 "$work/pyxis/firstboot.sh" "$work/pyxis/pyxis-check"
+cp "$here/firstboot.sh" "$here/pyxis-check" "$here/pyxis-motd" "$here/pyxis-firstboot.service" "$work/pyxis/"
+chmod 0755 "$work/pyxis/firstboot.sh" "$work/pyxis/pyxis-check" "$work/pyxis/pyxis-motd"
 git -C "$repo" archive --format=tar -o "$work/pyxis/medsaas-box.tar" HEAD deploy/box docs/DOCKING-CONTRACT.md
 git -C "$repo" rev-parse HEAD > "$work/pyxis/PAYLOAD_COMMIT"
 

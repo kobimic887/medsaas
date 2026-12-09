@@ -35,26 +35,34 @@ On site:
    default or `autoinstall` to the boot line.
 4. It installs user `pyxis`, host `pyxis-box`, OpenSSH (key-only) and reboots.
    Remove the stick when asked.
-5. First boot runs `pyxis-firstboot.service` (`/var/log/pyxis-firstboot.log`):
-   updates, grows the root volume, Docker Engine + Compose, NVIDIA container toolkit, Tailscale, the
-   recommended NVIDIA **`-open`** driver (Blackwell has no closed-module support;
-   setup refuses a non-open recommendation), then one automatic reboot. Ubuntu's
-   signed prebuilt modules need no MOK enrollment. Without network it stops;
-   rerun `sudo /opt/pyxis/firstboot.sh`.
+5. First boot runs `pyxis-firstboot.service` (`/var/log/pyxis-firstboot.log`,
+   live: `journalctl -fu pyxis-firstboot`): updates, grows the root volume,
+   Docker Engine + Compose, NVIDIA container toolkit, Tailscale, then the NVIDIA
+   **`-open`** driver >= 570 (Blackwell has no closed-module support; setup refuses
+   otherwise). It reboots up to twice by itself (upgraded kernel, then driver).
+   Ubuntu's signed prebuilt modules need no MOK enrollment. Allow 15–30 minutes.
+   Without internet it stops; fix the cable and rerun `sudo /opt/pyxis/firstboot.sh`.
+   The login banner always shows the current state and the next step.
 6. Log in as `pyxis` and run `pyxis-check` (driver, open module, Docker, GPU in a
-   CUDA 12.8 container). The repository payload is in `/opt/pyxis/medsaas`.
-7. Join the private tailnet with `sudo tailscale up --ssh` and approve the
-   printed link from the owner's account.
+   CUDA 12.8 container). It should end with `PYXIS CHECK: OK`. The repository
+   payload is in `/opt/pyxis/medsaas`.
+7. Run `sudo tailscale up --hostname=pyxis-box` and send the printed login link
+   to the owner, who approves it from the tailnet's account.
 
 `pyxis-check` proves GPU access only. Verify that DiffDock's `torch_cluster` /
 `torch_scatter` kernels run on `sm_120` and qualify real inference below.
 
 ## Remote access
 
-Use the workstation's private Tailscale hostname for `ssh pyxis@HOST`, and verify
-its host-key fingerprint on the workstation before accepting it. Keep private keys
-on the operator machines. Do not open router ports or publish compute endpoints
-to the internet. Passwords/tokens, if needed, belong in the secure credential prompt.
+Once joined, connect with `ssh pyxis@pyxis-box` over Tailscale (MagicDNS) from
+the laptop or kobivps; their public keys were installed at build time, and SSH
+password login is disabled. Verify the host-key fingerprint on the workstation
+(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before first accepting it.
+Plain OpenSSH is used, not Tailscale SSH (`--ssh` would intercept port 22 under
+tailnet ACLs). Fallbacks: the local console with the `pyxis` password, or OpenSSH
+on the lab LAN. Keep private keys on the operator machines. Do not open router
+ports or publish compute endpoints to the internet. Passwords/tokens, if needed,
+belong in the secure credential prompt.
 
 ## Read-only host gate
 
