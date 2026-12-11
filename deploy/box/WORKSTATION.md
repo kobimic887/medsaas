@@ -47,7 +47,8 @@ On site:
    CUDA 12.8 container). It should end with `PYXIS CHECK: OK`. The repository
    payload is in `/opt/pyxis/medsaas`.
 7. Run `sudo tailscale up --hostname=pyxis-box` and send the printed login link
-   to the owner, who approves it from the tailnet's account. The owner then sets
+   to the owner, who approves it from the **Pyxis** Tailscale account (a separate
+   tailnet; the box must not join the owner's personal one). That account's admin then sets
    **Disable key expiry** on `pyxis-box` in the Tailscale admin console;
    otherwise remote access silently stops when the node key expires (180 days
    by default) and someone must re-authenticate on site.
@@ -57,8 +58,11 @@ On site:
 
 ## Remote access
 
-Once joined, connect with `ssh pyxis@pyxis-box` over Tailscale (MagicDNS) from
-the laptop or kobivps; their public keys were installed at build time, and SSH
+The box is on the separate Pyxis tailnet, not the personal one that kobivps
+uses. Switch the laptop's Tailscale to the Pyxis account, then connect with
+`ssh pyxis@pyxis-box` (MagicDNS). The laptop and kobivps public keys were
+installed at build time, but kobivps reaches the box only if it joins or is
+shared into the Pyxis tailnet; do not move the box into the personal one. SSH
 password login is disabled. Verify the host-key fingerprint on the workstation
 (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before first accepting it.
 Plain OpenSSH is used, not Tailscale SSH (`--ssh` would intercept port 22 under
