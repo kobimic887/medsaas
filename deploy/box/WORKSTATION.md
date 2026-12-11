@@ -63,7 +63,11 @@ uses. Switch the laptop's Tailscale to the Pyxis account, then connect with
 `ssh pyxis@pyxis-box` (MagicDNS). The laptop and kobivps public keys were
 installed at build time, but kobivps reaches the box only if it joins or is
 shared into the Pyxis tailnet; do not move the box into the personal one. SSH
-password login is disabled. Verify the host-key fingerprint on the workstation
+password login (user `pyxis`) is allowed only over Tailscale (owner decision,
+added after install as `/etc/ssh/sshd_config.d/90-pyxis-tailscale-password.conf`:
+`Match Address 100.64.0.0/10,fd7a:115c:a1e0::/48` → `PasswordAuthentication yes`);
+the lab LAN stays key-only. Anyone the box is shared with on Tailscale can try that
+password, so keep it strong and rotate it if a share is revoked. Verify the host-key fingerprint on the workstation
 (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before first accepting it.
 Plain OpenSSH is used, not Tailscale SSH (`--ssh` would intercept port 22 under
 tailnet ACLs). Fallbacks: the local console with the `pyxis` password, or OpenSSH
