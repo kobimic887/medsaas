@@ -80,28 +80,6 @@ curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$CODENAME.tailscale-keyring
 "${APT[@]}" install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
   nvidia-container-toolkit tailscale
 nvidia-ctk runtime configure --runtime=docker
-# Bounded container logs: the json-file default grows without limit.
-python3 - <<'PY'
-import json
-p = "/etc/docker/daemon.json"
-d = json.load(open(p))
-d["log-driver"] = "json-file"
-d["log-opts"] = {"max-size": "50m", "max-file": "5"}
-open(p, "w").write(json.dumps(d, indent=4) + "\n")
-PY
-# A background NVIDIA library update breaks NVML in running GPU containers until
-# reboot, and a kernel without its matching prebuilt NVIDIA module boots without
-# the GPU. Those are updated by hand (apt full-upgrade, reboot, pyxis-check).
-cat > /etc/apt/apt.conf.d/51pyxis-unattended <<'CONF'
-// pyxis-box: NVIDIA driver, container toolkit and kernel are updated manually
-// (sudo apt full-upgrade && sudo reboot, then pyxis-check). Patterns are regexes.
-Unattended-Upgrade::Package-Blacklist {
-    "^nvidia-";
-    "^libnvidia-";
-    "^linux-";
-    "^xserver-xorg-video-nvidia";
-};
-CONF
 systemctl enable --now docker
 systemctl restart docker
 usermod -aG docker "$USER_NAME"
