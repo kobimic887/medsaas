@@ -2,7 +2,7 @@
 
 The workstation is a Threadripper 9960X / 64 GB ECC / RTX 5070 Ti 16 GB (Blackwell,
 `sm_120`) / 2 TB NVMe tower running bare-metal **Ubuntu 26.04 LTS Server**. It
-replaced an RTX 3060 under WSL2; the DiffDock image keeps kernels for both.
+replaced a retired RTX 3060 under WSL2; the DiffDock image only requires `sm_120`.
 
 Use the standalone [`compose.workstation.yml`](compose.workstation.yml) to prepare only CPU Vina,
 convertSTR and OSS DiffDock. Folding remains hosted NVIDIA. This is preparation,

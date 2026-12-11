@@ -91,9 +91,9 @@ version = torch.__version__
 assert "cu128" in version, f"torch is not the cu128 build: {version}"
 # BuildKit has no GPU; inspect compiled wheel metadata without runtime initialization.
 arches = torch._C._cuda_getArchFlags().split()
-# RTX 3060 (Ampere) is sm_86; the RTX 5070 Ti workstation (Blackwell) is sm_120.
-for arch in ("sm_86", "sm_120"):
-    assert arch in arches, f"no {arch} kernels in {arches}"
+# The RTX 5070 Ti workstation (Blackwell) is sm_120. The RTX 3060 (sm_86) is retired;
+# its kernels still ship in the stock wheel, but nothing requires them.
+assert "sm_120" in arches, f"no sm_120 kernels in {arches}"
 print(f"OK: torch {version} targets {arches}")
 PY
 
