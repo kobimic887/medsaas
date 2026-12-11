@@ -158,6 +158,12 @@ The workstation allows 30 minutes of compute; the matching app, nginx and Home
 deadlines are 31, 32 and 33 minutes. Keep these layers coordinated. Sharing the
 GPU with interactive workloads can still prevent completion within that budget.
 
+## Search copy (prepared, not routed)
+
+The combined owned/macrocycle search and its stock database have a verified copy
+on this box, stopped and not routed. See [search/README.md](search/README.md) for
+the layout, the RDKit version constraint and the parity check.
+
 ## Live cutover gate
 
 Ports stay on loopback. Before application traffic, qualify private connectivity

@@ -1,0 +1,37 @@
+# Combined owned/macrocycle search on the RTX 5070 Ti workstation (pyxis-box).
+# Box copy of deploy/staging/owned-search/pyxis-search-staging.service, which
+# still serves production and staging from the current scientific data host until
+# an approved cutover. Data lives under /srv/pyxis/search (checksum-verified copy);
+# `current` links to an immutable git-archive release, as on the source host.
+# The graph child must use RDKit 2023.09.3 (the version the graph screens were
+# built with), so it runs from /srv/pyxis/venvs/search (Python 3.12, pip
+# rdkit==2023.9.3, numpy==1.26.4), not the system Python 3.14.
+# Loopback only. Nothing reaches it until a reviewed tunnel to the application host starts.
+[Unit]
+Description=Pyxis combined macrocycle and owned search (pyxis-box)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=pyxis
+WorkingDirectory=/srv/pyxis/search/current
+Environment=BIND_HOST=127.0.0.1
+Environment=PORT=8276
+Environment=MACROCYCLE_INDEX_DIR=/srv/pyxis/search/macrocycle-index
+Environment=OWNED_GRAPH_DIR=/srv/pyxis/search/owned-search-graph
+Environment=STOCK_AVAILABILITY_DIR=/srv/pyxis/search/stock-availability
+Environment=OWNED_SEARCH_PYTHON=/srv/pyxis/venvs/search/bin/python
+RuntimeDirectory=pyxis-search
+RuntimeDirectoryMode=0700
+# serve.py runs stock queries inside the stock database's API container.
+ExecStartPre=/usr/bin/docker cp services/owned-search/stock_sql.py tonomitosql-api-1:/tmp/pyxis-owned-stock.py
+ExecStart=/home/pyxis/.bun/bin/bun services/owned-search/combined.mjs
+Restart=on-failure
+RestartSec=5
+Nice=10
+MemoryMax=12G
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

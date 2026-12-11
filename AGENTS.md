@@ -61,7 +61,9 @@ when a path or trap moves.
   `deploy/box/WORKSTATION.md`. Its install USB comes from
   `deploy/box/usb/build-iso.sh`: storage stays interactive with no default disk
   (never add `storage:` or a boot-line `autoinstall`), passwords stay out of git; Blackwell
-  needs the NVIDIA `-open` driver. DiffDock writes effective per-request YAML
+  needs the NVIDIA `-open` driver. A verified, unrouted copy of the combined search and
+  stock database lives on it (`deploy/box/search/`; graph Python must stay RDKit
+  2023.09.3). DiffDock writes effective per-request YAML
   because upstream YAML overrides CLI flags; prepare both docking and ESM2
   embedding weights before serving. Health is not real inference qualification.
   The workstation requires CUDA in the inference process; lost GPU access must
