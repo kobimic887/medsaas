@@ -162,7 +162,10 @@ GPU with interactive workloads can still prevent completion within that budget.
 
 The combined owned/macrocycle search and its stock database have a verified copy
 on this box, stopped and not routed. See [search/README.md](search/README.md) for
-the layout, the RDKit version constraint and the parity check.
+the layout, the RDKit version constraint and the parity check. Link Fragments has
+the same kind of copy ([link-fragments/](link-fragments/pyxis-link-fragments.service)),
+and each service has its own disabled tunnel to the application host
+([tunnels/README.md](tunnels/README.md)).
 
 ## Live cutover gate
 

@@ -1,0 +1,28 @@
+# One outbound reverse tunnel from the workstation to the application host, per
+# compute service: the application host's loopback REMOTE_PORT reaches this
+# box's loopback LOCAL_PORT. No inbound ports at the lab, no Tailscale on the
+# application host. Instances: docking, diffdock, search, stockapi, linkfrag
+# (/etc/pyxis/tunnels/<instance>.env). Installed disabled: starting one takes
+# that port over from the host that serves it today, so only start an instance
+# during its approved cutover, after stopping the old host's tunnel.
+[Unit]
+Description=Pyxis reverse tunnel to the application host (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pyxis
+EnvironmentFile=/etc/pyxis/tunnels/%i.env
+# Host alias pyxis-app (address, user, key, pinned host key) lives in
+# /home/pyxis/.ssh/config, outside git.
+ExecStart=/usr/bin/ssh -N -F /home/pyxis/.ssh/config \
+  -o BatchMode=yes -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -R 127.0.0.1:${REMOTE_PORT}:127.0.0.1:${LOCAL_PORT} pyxis-app
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

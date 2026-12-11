@@ -1,0 +1,32 @@
+# Link Fragments (Scaffolding Hop) on the RTX 5070 Ti workstation (pyxis-box).
+# Box copy of the scientific data host's unit; installed disabled and unrouted.
+# Data: /srv/pyxis/link-fragments/data (linkers.sqlite, library.zip, linkers.json
+# checksum-verified against the source). jobs.sqlite is private job history: at an
+# approved cutover, stop the source service first, copy it again, then start here
+# (interrupted scans restore as failed/partial, never complete).
+# Refinement uses RDKit 2023.09.3 from /srv/pyxis/venvs/search, matching the source.
+[Unit]
+Description=Pyxis Link Fragments (pyxis-box)
+After=network.target
+
+[Service]
+Type=simple
+User=pyxis
+WorkingDirectory=/srv/pyxis/link-fragments/current
+# serve.mjs always binds 127.0.0.1.
+Environment=PORT=8374
+Environment=LINKER_INDEX_PATH=/srv/pyxis/link-fragments/data/linkers.sqlite
+# Same as the source for parity; the job manager caps workers at 4.
+Environment=LINK_FRAGMENTS_WORKERS=2
+Environment=LINK_FRAGMENTS_MAX_JOB_SECONDS=21600
+Environment=LINK_FRAGMENTS_PYTHON=/srv/pyxis/venvs/search/bin/python
+Environment=LINK_FRAGMENTS_REFINE_TIMEOUT_MS=90000
+ExecStart=/home/pyxis/.bun/bin/bun services/link-fragments/serve.mjs
+Restart=on-failure
+RestartSec=5
+Nice=10
+MemoryMax=6G
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
