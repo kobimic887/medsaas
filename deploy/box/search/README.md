@@ -13,7 +13,8 @@ keep using the current scientific data host until an approved cutover.
 | Graph screens, stock IDs | `/srv/pyxis/search/owned-search-graph` | |
 | Stock availability | `/srv/pyxis/search/stock-availability` | keep the dated symlink to the `.revision-*` directory |
 | Graph Python | `/srv/pyxis/venvs/search` | Python 3.12 via `uv`, pip `rdkit==2023.9.3`, `numpy==1.26.4` |
-| Stock database | `/srv/pyxis/tonomitosql` (Compose project `tonomitosql`) | `compose.box.yml` publishes the API on `127.0.0.1:8100` only |
+| Stock database (Docker) | `/srv/pyxis/tonomitosql` (Compose project `tonomitosql`) | the verified first copy, kept stopped as a fallback; `compose.box.yml` publishes the API on `127.0.0.1:8100` only |
+| Stock database (native) | `postgresql@18-main`, database `tonomitosql`, `127.0.0.1:5432` | Ubuntu PostgreSQL 18 + `postgresql-18-rdkit`; sizing in `/etc/postgresql/18/main/conf.d/90-pyxis.conf` |
 | Unit | [`pyxis-search.service`](pyxis-search.service) | installed **disabled**; loopback `8276` |
 
 The graph screens were built with RDKit 2023.09.3. Canonical hashes from any other
@@ -32,6 +33,22 @@ Roles are not in the dump: create every non-superuser owner first, as `NOLOGIN`,
 schema ownership and grants restore unchanged without copying passwords. Then
 compare extensions, RDKit version, row counts, datasets and indexes with the source,
 and rerun a fixed similarity and substructure query on both databases.
+
+## Native PostgreSQL copy
+
+The site asked for PostgreSQL with RDKit outside Docker. The same dump was restored
+into Ubuntu's PostgreSQL 18 with its RDKit package (extension 4.7.0, newer than the
+container's 4.6.1). Two grants failed because `mol_from_ctab` and `qmol_from_ctab`
+changed signature; nothing else differed. [`stock-db-check.sql`](stock-db-check.sql)
+gave identical output on both copies: table list, row counts, stored fingerprint
+bytes, Morgan similarity and substructure results, and canonical SMILES output.
+
+The `postgres` user cannot traverse `/srv/pyxis` (mode 0750). Put a dump under
+`/var/lib/postgresql` before `pg_restore -j`, and delete it afterwards. The
+combined service and stock API still reach the Docker copy through
+`docker exec tonomitosql-api-1`. Pointing them at the native database is a
+separate change: it needs the API container to reach the host, plus a rerun of
+`parity.py`. Keep only one copy writable, so the two never drift apart.
 
 ## Parity check
 
