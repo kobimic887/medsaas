@@ -162,13 +162,12 @@ The workstation allows 30 minutes of compute; the matching app, nginx and Home
 deadlines are 31, 32 and 33 minutes. Keep these layers coordinated. Sharing the
 GPU with interactive workloads can still prevent completion within that budget.
 
-## Search copy (prepared, not routed)
+## Search and Link Fragments
 
-The combined owned/macrocycle search and its stock database have a verified copy
-running locally on this box, with no application traffic. See [search/README.md](search/README.md) for
-the layout, the RDKit version constraint and the parity check. Link Fragments has
-the same kind of copy ([link-fragments/](link-fragments/pyxis-link-fragments.service)),
-and each service has its own disabled tunnel to the application host
+Production and staging share the combined search, stock API and
+[Link Fragments](link-fragments/pyxis-link-fragments.service) on the workstation.
+See [search/README.md](search/README.md) for the layout, RDKit version constraint
+and parity check. Each service has its own reverse tunnel to the application host
 ([tunnels/README.md](tunnels/README.md)).
 
 ## Live cutover gate

@@ -44,6 +44,10 @@ read `docs/OPERATIONS.md` to locate them and confirm operational facts read-only
   Stock search uses the native PostgreSQL database via the API container's host
   gateway. Keep the Docker database stopped, verify `stockIdLookup` after restores,
   and rerun `deploy/box/search/parity.py` against both services.
+  Confirm the five workstation tunnels in `deploy/box/tunnels/README.md` from the
+  application host. Inspect systemd EnvironmentFile sources before changing stock
+  similarity. Staging can read the live environment file. Keep only one weekly
+  refresh timer active and reconcile Link Fragments history before any rollback.
   ESM preparation verifies pinned artifact hashes before deserialization. An approved smaller
   workload requires matching app `DIFFDOCK_NUM_POSES`, never a silent service cap.
   The shared-workstation DiffDock deadlines are compute1800s/app1860s/

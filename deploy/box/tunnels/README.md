@@ -20,6 +20,11 @@ application to the stock API, so switching it changes `TANIMOTO_API_BASE`.
 On the application host the tunnel user is restricted: remote forwarding only,
 `PermitListen` limited to these ports, no TTY or shell. The workstation's key and
 the pinned application-host key live in `/home/pyxis/.ssh/` (host alias
-`pyxis-app`), outside git. Units are installed disabled. Two hosts cannot hold the
+`pyxis-app`), outside git. Install new instances disabled. The active workstation enables all five
+instances at boot. Verify that both application processes use the stock API
+tunnel and check the actual systemd environment file sources before editing.
+Two hosts cannot hold the
 same port: start an instance only during that service's approved cutover, after
-the previous host's tunnel stops. Rollback is the reverse and takes seconds.
+the previous host's tunnel stops. Before rollback, reconcile new database writes and stock snapshots.
+For Link Fragments, drain work and stop both writers, preserve both databases,
+and transfer the latest consistent job history before reopening the route.

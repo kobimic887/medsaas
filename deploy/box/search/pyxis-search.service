@@ -1,7 +1,6 @@
 # Combined owned/macrocycle search on the RTX 5070 Ti workstation (pyxis-box).
-# Box copy of deploy/staging/owned-search/pyxis-search-staging.service, which
-# still serves production and staging from the current scientific data host until
-# an approved cutover. Data lives under /srv/pyxis/search (checksum-verified copy);
+# Shared by production and staging via pyxis-tunnel@search.
+# Data lives under /srv/pyxis/search (checksum-verified copy);
 # `current` links to an immutable git-archive release, as on the source host.
 # The graph child must use RDKit 2023.09.3 (the version the graph screens were
 # built with), so it runs from /srv/pyxis/venvs/search (Python 3.12, pip

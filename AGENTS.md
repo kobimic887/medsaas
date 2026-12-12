@@ -61,11 +61,13 @@ when a path or trap moves.
   `deploy/box/WORKSTATION.md`. Its install USB comes from
   `deploy/box/usb/build-iso.sh`: storage stays interactive with no default disk
   (never add `storage:` or a boot-line `autoinstall`), passwords stay out of git; Blackwell
-  needs the NVIDIA `-open` driver. A verified, unrouted copy of the combined search and
-  stock database lives on it (`deploy/box/search/`; graph Python must stay RDKit
+  needs the NVIDIA `-open` driver. The workstation serves combined search and the
+  stock database (`deploy/box/search/`; graph Python must stay RDKit
   2023.09.3). The stock database is also restored into native PostgreSQL 18 + RDKit
   (identical by `stock-db-check.sql`); the stock API uses the native database via the Docker host gateway.
-  Keep the fallback database stopped. Use plain Docker for writable ESM cache
+  Keep the fallback database stopped. Production and staging share five
+  loopback tunnels (see `deploy/box/tunnels/`). Only the active search host
+  runs the weekly stock timer. Stop both Link Fragments writers before moving history. Use plain Docker for writable ESM cache
   preparation, since Compose can retain the read-only serving mount. DiffDock writes effective per-request YAML
   because upstream YAML overrides CLI flags; prepare both docking and ESM2
   embedding weights before serving. Health is not real inference qualification.

@@ -1,5 +1,5 @@
 # Link Fragments (Scaffolding Hop) on the RTX 5070 Ti workstation (pyxis-box).
-# Box copy of the scientific data host's unit; enabled locally and unrouted.
+# Box copy of the scientific data host's unit; shared via pyxis-tunnel@linkfrag.
 # Data: /srv/pyxis/link-fragments/data (linkers.sqlite, library.zip, linkers.json
 # checksum-verified against the source). jobs.sqlite is private job history: at an
 # approved cutover, stop the source service first, copy it again, then start here

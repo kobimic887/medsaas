@@ -161,6 +161,12 @@ reports it and, if it does not, reverts to the previous snapshot.
   `git archive <sha> scripts/stock-availability-snapshot.mjs scripts/stock-availability-refresh.mjs shared/compoundPriceBook.js services/owned-search/stockAvailability.mjs server/utils/stockAvailability.js`
   extracted to `~/.local/share/pyxis/stock-refresh-releases/<sha>`, with `current` linking to it.
   Re-cut that release whenever those files change.
+- On the workstation, the unit runs as `pyxis` from
+  `/srv/pyxis/stock-refresh-releases/<sha>` with
+  `STOCK_AVAILABILITY_DIR=/srv/pyxis/search/stock-availability`. The unit uses
+  the workstation's Bun path and journal logging. The former host's private
+  notification helper is absent. Check the journal for refusals. Enable the
+  timer on only the active host.
 - Check: `systemctl list-timers pyxis-stock-availability-refresh.timer`, `journalctl -u pyxis-stock-availability-refresh`,
   or run `systemctl start pyxis-stock-availability-refresh.service` (a no-newer run takes seconds).
   Test: `bun run test:stock-availability` (index parsing, unchanged, older, deactivated, valid, truncated,

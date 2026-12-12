@@ -1,8 +1,9 @@
-# Search on the workstation (prepared, not routed)
+# Search on the workstation
 
-A verified copy of the combined owned/macrocycle search and its stock database
-runs on the workstation, but nothing routes traffic to it. Production and staging
-keep using the current scientific data host until an approved cutover.
+Production and staging use the workstation's combined search and native stock
+database through the [search and stock API tunnels](../tunnels/README.md).
+The former search host is retained for rollback. Verify the current snapshot
+and any database writes before returning traffic to an older copy.
 
 ## What is on the box
 
@@ -66,7 +67,7 @@ RPX, VPX and smallvirtual. Stock requests need the configured dataset name and i
 as the application sends them. Every response must hash identically; the last
 column is timing only.
 
-## Before routing traffic
+## Moving traffic
 
 This needs owner approval and follows [the cutover runbook](../../../docs/ARRIVAL-RUNBOOK.md):
 check the native database, API and unit; add reverse tunnels from the box for the combined
