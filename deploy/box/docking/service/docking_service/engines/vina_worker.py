@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 from hashlib import sha256
 import json
+from math import ceil, prod
 import os
 from pathlib import Path
 import shutil
@@ -12,15 +13,35 @@ import sys
 from tempfile import mkdtemp
 from typing import Any
 
+# A reusable set of 22 double-precision grids should fit in one GiB.
+MAX_CACHED_GRID_POINTS = (1024 ** 3) // (22 * 8)
+
 
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("vina worker requires one request file")
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    sys.stdout.write(json.dumps({"poses": _dock(request)}, separators=(",", ":")))
+    if _large_grid(request["box"], request["config"]):
+        # Serialize high-memory workers on this cache. The parent deadline
+        # covers both the lock wait and the computation.
+        locks = Path(request["maps_root"]).parents[2] / "locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        with (locks / "large-grid.lock").open("a+") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            poses = _dock(request, cache_maps=False)
+    else:
+        poses = _dock(request, cache_maps=True)
+    sys.stdout.write(json.dumps({"poses": poses}, separators=(",", ":")))
 
 
-def _dock(request: dict[str, Any]) -> list[dict[str, Any]]:
+def _large_grid(box: dict[str, Any], cfg: dict[str, Any]) -> bool:
+    voxels = [ceil(size / cfg["map_spacing"]) for size in box["size"]]
+    if cfg["force_even_voxels"]:
+        voxels = [n + n % 2 for n in voxels]
+    return prod(n + 1 for n in voxels) > MAX_CACHED_GRID_POINTS
+
+
+def _dock(request: dict[str, Any], *, cache_maps: bool) -> list[dict[str, Any]]:
     from meeko import PDBQTMolecule, RDKitMolCreate
     from rdkit import Chem
     from vina import Vina
@@ -29,11 +50,18 @@ def _dock(request: dict[str, Any]) -> list[dict[str, Any]]:
     ligand = Path(request["ligand_pdbqt"])
     box = request["box"]
     cfg = request["config"]
-    prefix = _ensure_maps(Vina, receptor, Path(request["maps_root"]), box, cfg)
     vina = Vina(sf_name=cfg["scoring_function"], cpu=cfg["cpu"], seed=cfg["seed"], no_refine=cfg["no_refine"], verbosity=0)
-    vina.load_maps(str(prefix))
     ligand_pdbqt = ligand.read_text(encoding="utf-8")
+    if cache_maps:
+        prefix = _ensure_maps(Vina, receptor, Path(request["maps_root"]), box, cfg)
+        vina.load_maps(str(prefix))
+    else:
+        vina.set_receptor(rigid_pdbqt_filename=str(receptor))
     vina.set_ligand_from_string(ligand_pdbqt)
+    if not cache_maps:
+        # Loading the ligand first computes only the types it uses. Never
+        # publish this subset as a reusable receptor-wide map cache.
+        _compute_maps(vina, box, cfg)
     vina.dock(exhaustiveness=cfg["exhaustiveness"], n_poses=cfg["expected_pose_count"], min_rmsd=cfg["min_rmsd"], max_evals=cfg["max_evals"])
     pose_pdbqt = vina.poses(n_poses=cfg["expected_pose_count"], energy_range=cfg["energy_range"])
     energies = vina.energies(n_poses=cfg["expected_pose_count"], energy_range=cfg["energy_range"])
@@ -83,6 +111,10 @@ def _canonical(provenance: dict[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(provenance, sort_keys=True, separators=(",", ":")))
 
 
+def _compute_maps(vina: Any, box: dict[str, Any], cfg: dict[str, Any]) -> None:
+    vina.compute_vina_maps(center=list(box["center"]), box_size=list(box["size"]), spacing=cfg["map_spacing"], force_even_voxels=cfg["force_even_voxels"])
+
+
 def _ensure_maps(vina_cls: object, receptor: Path, maps_root: Path, box: dict[str, Any], cfg: dict[str, Any]) -> Path:
     maps_root.mkdir(parents=True, exist_ok=True)
     provenance = _canonical({
@@ -110,7 +142,7 @@ def _ensure_maps(vina_cls: object, receptor: Path, maps_root: Path, box: dict[st
                 builder = vina_cls(sf_name=cfg["scoring_function"], cpu=cfg["cpu"], seed=cfg["seed"], no_refine=cfg["no_refine"], verbosity=0)
                 builder.set_receptor(rigid_pdbqt_filename=str(receptor))
                 # This occurs before loading any ligand, yielding all atom-type maps.
-                builder.compute_vina_maps(center=list(box["center"]), box_size=list(box["size"]), spacing=cfg["map_spacing"], force_even_voxels=cfg["force_even_voxels"])
+                _compute_maps(builder, box, cfg)
                 builder.write_maps(str(prefix), overwrite=True)
                 map_files = _map_files(temporary)
                 if not map_files:

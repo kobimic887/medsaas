@@ -6,14 +6,19 @@ from hashlib import sha256
 from importlib.resources import files
 from io import StringIO
 import logging
+from math import dist, isfinite
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import httpx
 
 from .errors import PdbFormatUnavailable, RcsbFailure, StructureError, UnsupportedFixtureError
 from .models import Box, NormalizedRequest, PreparedReceptor
 from .settings import PREP_VERSION, ReceptorConfig
+
+if TYPE_CHECKING:
+    from openmm import Vec3
+    from openmm.app import Modeller, Topology
 
 logger = logging.getLogger(__name__)
 
@@ -150,13 +155,11 @@ class RcsbReceptorPreparer:
         # HETATM is intentionally retained through selection, then wholly excluded before fixing.
         # Keep TER records so PDBFixer cannot merge protein segments that reuse one chain ID.
         atom_only = _atom_only_pdb(source)
-        prepared_pdb = self._fix_and_write(atom_only, heavy_source)
+        prepared_pdb, pdbqt = self._fix_and_write(atom_only, heavy_source)
         receptor = destination / "receptor.pdb"
         receptor.write_text(prepared_pdb, encoding="ascii")
-        _assert_written_coordinate_gate(prepared_pdb, heavy_source)
 
         receptor_pdbqt = destination / "receptor.pdbqt"
-        pdbqt = _write_receptor_pdbqt(prepared_pdb, heavy_source)
         receptor_pdbqt.write_text(pdbqt, encoding="utf-8")
         box_file = destination / "box.json"
         box_file.write_text(
@@ -180,9 +183,9 @@ class RcsbReceptorPreparer:
         self,
         atom_only: str,
         heavy_source: dict[tuple[str, str, str, str, str], tuple[float, float, float]],
-    ) -> str:
+    ) -> tuple[str, str]:
         from openmm import unit
-        from openmm.app import PDBFile
+        from openmm.app import Modeller, PDBFile
         from pdbfixer import PDBFixer
 
         fixer = PDBFixer(pdbfile=StringIO(atom_only))
@@ -204,15 +207,21 @@ class RcsbReceptorPreparer:
         _assert_topology_coordinate_gate(fixer.topology, fixer.positions, heavy_source, unit)
         _assert_only_oxt_added(fixer.topology, heavy_source)
 
+        original_h = {_topology_identity(a) for a in fixer.topology.atoms() if a.element.symbol == "H"}
         fixer.addMissingHydrogens(pH=self._config.ph)
-        _assert_topology_coordinate_gate(fixer.topology, fixer.positions, heavy_source, unit)
-        _assert_only_oxt_added(fixer.topology, heavy_source)
+        model = Modeller(fixer.topology, fixer.positions)
+        _repair_generated_hydrogens(model, original_h)
+        _assert_topology_coordinate_gate(model.topology, model.positions, heavy_source, unit)
+        _assert_only_oxt_added(model.topology, heavy_source)
 
         output = StringIO()
-        PDBFile.writeFile(fixer.topology, fixer.positions, output, keepIds=True)
+        PDBFile.writeFile(model.topology, model.positions, output, keepIds=True)
         records = [line for line in output.getvalue().splitlines() if not line.startswith("CRYST1")]
         date = datetime.now(UTC).date().isoformat()
-        return f"REMARK   1 CREATED WITH OPENMM 8.2, {date}\n" + "\n".join(records) + "\n"
+        pdb = f"REMARK   1 CREATED WITH OPENMM 8.2, {date}\n" + "\n".join(records) + "\n"
+        _assert_written_coordinate_gate(pdb, heavy_source)
+        pdbqt = _write_receptor_pdbqt(model.topology, model.positions.value_in_unit(unit.angstrom), heavy_source)
+        return pdb, pdbqt
 
 
 class ReplayReceptorPreparer(RcsbReceptorPreparer):
@@ -373,17 +382,91 @@ def _assert_written_coordinate_gate(pdb: str, source: dict[tuple[str, str, str, 
             raise StructureError("prepared PDB did not preserve original heavy coordinates")
 
 
-def _write_receptor_pdbqt(pdb: str, source_heavy: dict[tuple[str, str, str, str, str], tuple[float, float, float]]) -> str:
+def _repair_generated_hydrogens(model: Modeller, original_h: set[tuple[str, str, str, str, str]]) -> None:
+    from openmm import unit
+
+    # On large structures OpenMM's bounded placement can leave a few generated
+    # hydrogens far from their parents. Retry only those, with the same protonation.
+    expected = None
+    for attempt in range(2):
+        xyz = model.positions.value_in_unit(unit.angstrom)
+        variants: list[list[tuple[str, str]]] = [[] for _ in model.topology.residues()]
+        misplaced = []
+        for parent, h in model.topology.bonds():
+            if parent.element.symbol == "H":
+                parent, h = h, parent
+            if h.element.symbol != "H":
+                continue
+            variants[parent.residue.index].append((h.name, parent.name))
+            # Broad X-H distance sanity bounds in angstroms, not target lengths.
+            upper = 1.5 if parent.element.symbol == "S" else 1.35
+            if not 0.8 <= dist(xyz[parent.index], xyz[h.index]) <= upper:
+                if attempt or _topology_identity(h) in original_h:
+                    raise StructureError("receptor has invalid hydrogen placement")
+                misplaced.append(h)
+        assignments = [sorted(v) for v in variants]
+        if expected is not None and assignments != expected:
+            raise StructureError("hydrogen placement changed receptor connectivity")
+        if not misplaced:
+            return
+        expected = assignments
+        model.delete(misplaced)
+        model.addHydrogens(variants=variants)
+
+
+def _write_receptor_pdbqt(
+    topology: Topology,
+    xyz: list[Vec3],
+    source_heavy: dict[tuple[str, str, str, str, str], tuple[float, float, float]],
+) -> str:
     try:
         from meeko import MoleculePreparation, PDBQTWriterLegacy, Polymer, ResidueChemTemplates
-        templates = ResidueChemTemplates.create_from_defaults()
-        polymer = Polymer.from_pdb_string(
-            pdb,
-            templates,
-            MoleculePreparation(),
-            allow_bad_res=False,
-        )
+        from rdkit import Chem
+
+        # Meeko's PDB reader re-guesses connectivity from proximity, including
+        # contacts to newly placed H. Supply OpenMM's actual bonds to its templates.
+        residues = {}
+        indices = {}
+        links: dict[tuple[str, str], list[tuple[int, int]]] = {}
+        for residue in topology.residues():
+            key = f"{residue.chain.id.strip()}:{residue.id}{residue.insertionCode.strip()}"
+            if key in residues:
+                raise StructureError("receptor contains ambiguous residue identifiers")
+            mol = Chem.RWMol()
+            conformer = Chem.Conformer(len(list(residue.atoms())))
+            for atom in residue.atoms():
+                index = mol.AddAtom(Chem.Atom(atom.element.atomic_number))
+                conformer.SetAtomPosition(index, xyz[atom.index])
+                indices[atom.index] = (key, index)
+            mol.AddConformer(conformer)
+            residues[key] = (mol, residue.name)
+
+        radius = Chem.GetPeriodicTable().GetRcovalent
+        for a, b in topology.bonds():
+            first, i = indices[a.index]
+            second, j = indices[b.index]
+            # OpenMM can connect consecutive records across a missing segment.
+            if a.element.symbol != "H" and b.element.symbol != "H":
+                limit = 1.2 * (radius(a.element.atomic_number) + radius(b.element.atomic_number))
+                if not 0 < dist(xyz[a.index], xyz[b.index]) < limit:
+                    raise StructureError("receptor has an unsupported gap between bonded heavy atoms")
+            if first == second:
+                residues[first][0].AddBond(i, j, Chem.BondType.SINGLE)
+            else:
+                links.setdefault((first, second), []).append((i, j))
+        for mol, _ in residues.values():
+            # Match Meeko's charge assignment before RDKit valence validation.
+            for atom in mol.GetAtoms():
+                if atom.GetAtomicNum() == 7 and atom.GetDegree() == 4:
+                    atom.SetFormalCharge(1)
+            Chem.SanitizeMol(mol)
+
+        polymer = Polymer(residues, links, ResidueChemTemplates.create_from_defaults(), MoleculePreparation())
+        if polymer.get_ignored_monomers() or polymer.get_valid_monomers().keys() != residues.keys():
+            raise StructureError("Meeko could not match every receptor residue")
         rigid, flex_by_residue = PDBQTWriterLegacy.write_from_polymer(polymer)
+    except StructureError:
+        raise
     except Exception as exc:
         raise StructureError("Meeko could not prepare a strict rigid receptor PDBQT") from exc
     if flex_by_residue:
@@ -395,7 +478,8 @@ def _write_receptor_pdbqt(pdb: str, source_heavy: dict[tuple[str, str, str, str,
 
 
 def _assert_pdbqt_heavy_coordinates(pdbqt: str, source: dict[tuple[str, str, str, str, str], tuple[float, float, float]]) -> None:
-    actual: list[tuple[float, float, float]] = []
+    # Equivalent atoms (e.g. O/OXT) can swap names, but never residues.
+    actual: dict[tuple[str, str, str, str], list[tuple[float, float, float]]] = {}
     for line in pdbqt.splitlines():
         if not line.startswith(("ATOM", "HETATM")):
             continue
@@ -403,13 +487,20 @@ def _assert_pdbqt_heavy_coordinates(pdbqt: str, source: dict[tuple[str, str, str
         if atom_name.startswith("H"):
             continue
         try:
-            actual.append((float(line[30:38]), float(line[38:46]), float(line[46:54])))
+            coordinate = (float(line[30:38]), float(line[38:46]), float(line[46:54]))
         except ValueError as exc:
             raise StructureError("Meeko produced malformed PDBQT coordinates") from exc
-    if len(actual) < len(source):
-        raise StructureError("Meeko dropped original receptor heavy atoms")
-    for coordinate in source.values():
-        if not any(max(abs(a - b) for a, b in zip(candidate, coordinate, strict=True)) <= 0.0011 for candidate in actual):
+        if not all(map(isfinite, coordinate)):
+            raise StructureError("Meeko produced non-finite PDBQT coordinates")
+        key = (line[21:22], line[22:26].strip(), line[26:27], line[17:20].strip())
+        actual.setdefault(key, []).append(coordinate)
+    for identity, coordinate in source.items():
+        candidates = actual.get(identity[:4], [])
+        for index, candidate in enumerate(candidates):
+            if max(abs(a - b) for a, b in zip(candidate, coordinate, strict=True)) <= 0.0011:
+                candidates.pop(index)
+                break
+        else:
             raise StructureError("Meeko changed or dropped an original receptor heavy coordinate")
 
 

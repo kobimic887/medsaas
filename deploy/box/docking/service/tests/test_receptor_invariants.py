@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from hashlib import sha256
 from importlib.resources import files
+from io import StringIO
 import logging
+from math import dist
 import sys
 from types import ModuleType
 
@@ -13,11 +15,15 @@ from docking_service.errors import StructureError
 from docking_service.receptor import (
     FixedRcsbClient,
     RcsbReceptorPreparer,
+    _assert_pdbqt_heavy_coordinates,
     _assert_topology_coordinate_gate,
     _atom_only_pdb,
     _heavy_coordinate_map,
     _parse_and_validate_source,
+    _repair_generated_hydrogens,
     _select_box,
+    _topology_identity,
+    _write_receptor_pdbqt,
 )
 from docking_service.settings import ReceptorConfig
 
@@ -220,6 +226,49 @@ def test_coordinate_gate_preserves_original_heavy_atoms_at_zero_deviation() -> N
     _assert_topology_coordinate_gate(FakeTopology(), positions, source, _FakeUnit())
 
 
+def test_only_generated_hydrogens_can_be_replaced_without_changing_their_parents() -> None:
+    from openmm import Vec3, unit
+    from openmm.app import Modeller, PDBFile
+
+    pdb = PDBFile(StringIO(ReplayEngine().reference_pdb))
+    model = Modeller(pdb.topology, pdb.positions)
+    h = next(a for a in model.topology.atoms() if a.element.symbol == "H")
+    model.positions[h.index] += Vec3(1, 0, 0) * unit.nanometer
+    with pytest.raises(StructureError, match="hydrogen placement"):
+        _repair_generated_hydrogens(model, {_topology_identity(h)})
+
+    def bonds():
+        return {frozenset((_topology_identity(a), _topology_identity(b))) for a, b in model.topology.bonds()}
+
+    original = bonds()
+    _repair_generated_hydrogens(model, set())
+    assert bonds() == original
+    xyz = model.positions.value_in_unit(unit.angstrom)
+    for a, b in model.topology.bonds():
+        if h.name in (a.name, b.name) and a.residue.index == h.residue.index:
+            assert dist(xyz[a.index], xyz[b.index]) < 1.35
+
+
+def test_openmm_link_across_a_missing_segment_is_not_accepted() -> None:
+    from openmm import unit
+    from openmm.app import PDBFile
+
+    source = (
+        _atom("ATOM", 1, "C", "ALA", "A", 1, 0, 0, 0, "C")
+        + _atom("ATOM", 2, "N", "GLY", "A", 12, 20, 0, 0, "N")
+        + "END\n"
+    )
+    pdb = PDBFile(StringIO(source))
+    with pytest.raises(StructureError, match="gap"):
+        _write_receptor_pdbqt(pdb.topology, pdb.positions.value_in_unit(unit.angstrom), {})
+
+
+def test_pdbqt_cannot_substitute_the_same_coordinates_from_another_chain() -> None:
+    source = {("A", "1", " ", "ALA", "CA"): (1.0, 2.0, 3.0)}
+    with pytest.raises(StructureError, match="changed or dropped"):
+        _assert_pdbqt_heavy_coordinates(_atom("ATOM", 1, "CA", "ALA", "B", 1, 1, 2, 3, "C"), source)
+
+
 def test_atom_only_pdb_strips_hetatm_and_preserves_ter_between_protein_segments() -> None:
     source = (
         "ATOM      1  N   ALA A   1      10.000  20.000  30.000  1.00  0.00           N\n"
@@ -279,6 +328,7 @@ def test_missing_nonterminal_heavy_atoms_are_rejected_before_repair(monkeypatch:
     openmm = ModuleType("openmm")
     openmm.unit = object()  # type: ignore[attr-defined]
     openmm_app = ModuleType("openmm.app")
+    openmm_app.Modeller = object()  # type: ignore[attr-defined]
     openmm_app.PDBFile = object()  # type: ignore[attr-defined]
     pdbfixer = ModuleType("pdbfixer")
     pdbfixer.PDBFixer = FakeFixer  # type: ignore[attr-defined]

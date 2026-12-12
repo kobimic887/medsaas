@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 
-PREP_VERSION = "2026-07-29.chemistry-1"
+PREP_VERSION = "2026-12-12.openmm-bonds-2"
 
 
 @dataclass(frozen=True, slots=True)

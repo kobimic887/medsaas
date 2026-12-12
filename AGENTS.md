@@ -90,6 +90,9 @@ when a path or trap moves.
   Map docking receptor preparation 422 to application 400
   `DOCKING_RECEPTOR_UNSUPPORTED` through `server/utils/diffdockResult.js`.
   Use safe messages and confirm the refund only after the credit update succeeds.
+  Vina preparation uses OpenMM bonds, not proximity guesses. Keep strict validation
+  and bump `PREP_VERSION` for preparation changes. Large ligand-specific grids must
+  never enter the shared map cache. `RUN_VINA=1` covers both 1CX7 and 1CX8.
 - Missing `ADMET_CALLBACK_SECRET` refuses new ADMET queue work with 503 after
   ownership checks. Existing saved predictions remain readable; never advertise
   an unconfigured pipeline as a queued prediction that will finish.

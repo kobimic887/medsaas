@@ -148,6 +148,24 @@ def test_vina_cpu_reference_integration_against_rcsb(tmp_path: Path) -> None:
     assert result.sdf.count("$$$$") >= 1
 
 
+@pytest.mark.vina
+def test_large_apo_receptor_retains_all_chains_without_publishing_partial_maps(tmp_path: Path) -> None:
+    settings = Settings(cache_dir=tmp_path, engine_name="vina", engine=EngineConfig())
+    service = DockingService.for_engine(settings, VinaEngine(), DockingMetrics())
+    result = service.dock(normalize_request(pdbid="1cx8", smiles="CCO", metrics=DockingMetrics()))
+    entry = tmp_path / "receptors" / "1cx8"
+
+    def heavy_atoms(pdb: str) -> dict[str, str]:
+        return {line[12:27]: line[30:54] for line in pdb.splitlines()
+                if line.startswith("ATOM  ") and line[76:78].strip() != "H"}
+
+    source = heavy_atoms((entry / "source.pdb").read_text())
+    assert len(source) == 40448
+    assert source.items() <= heavy_atoms(result.pdb).items()
+    assert result.sdf.count("$$$$") >= 1
+    assert not list((entry / "maps").iterdir())
+
+
 # --- Malformed map metadata tests (P0) ---
 
 

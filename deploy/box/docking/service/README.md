@@ -47,7 +47,7 @@ The default run:
 
 The replay suite has no GPU and no network dependency. The committed RCSB PDB and captured upstream response are packaged as fixtures.
 
-The real CPU Vina/RCSB integration is explicit because it needs network access and can take several minutes:
+The real CPU Vina/RCSB integration is explicit because it needs network access and can take several minutes. It covers both the 1CX7 reference and the large eight-chain 1CX8 apo case; allow several GiB of free RAM:
 
 ```bash
 RUN_VINA=1 ./deploy/box/docking/service/test.sh
@@ -99,7 +99,9 @@ Set `REPRODUCE_TORSDO_BUG=false` only with a coordinated frontend release that u
 
 Prepared receptors are cached. Hydrogen positions remain stable for a given receptor and preparation version; this does not promise byte-for-byte parity with another engine's preparation.
 
-Original RCSB heavy atoms are gated through preparation and must remain at exactly the source coordinates after PDB serialization. HETATMs are stripped, OXT is the only permitted added heavy atom, and hydrogens are added without minimizing the receptor.
+Original RCSB heavy atoms are gated through preparation and must remain at exactly the source coordinates after PDB serialization. HETATMs are stripped, OXT is the only permitted added heavy atom, and hydrogens are added without minimizing the receptor. Misplaced generated hydrogens get one placement retry with the same parent assignments. Invalid input hydrogens, persistent outliers and changed assignments fail preparation.
+
+Meeko receives OpenMM connectivity rather than inferring bonds from nearby atoms. RDKit sanitization, complete residue template matching and per-residue PDBQT heavy-coordinate checks are required. A gap between bonded heavy atoms is not repaired by joining distant records.
 
 ### Cache layout and lifecycle
 
@@ -134,6 +136,10 @@ docker compose -f deploy/box/compose.yml exec docking pyxis-docking-cache purge-
 ```
 
 `warm` performs receptor preparation only; it does not invoke a docking engine.
+
+### Large grids
+
+When the estimated full set of 22 Vina maps exceeds 1 GiB, the worker loads the ligand first and computes only its required maps in memory. It retains the full box, spacing and search settings. The prepared receptor remains cached, but these ligand-specific maps are never published for reuse. Large-grid workers run one at a time per cache root, with lock wait included in the worker timeout.
 
 ### Apo fallback
 
