@@ -17,6 +17,42 @@ export function persistedLigandServiceConfig(config, defaults) {
   return Object.fromEntries(Object.entries(config).filter(([key, value]) => value !== defaults[key]));
 }
 
+// Vina uses 422 for receptor preparation. Never relay provider text, which
+// can include private inputs, stack traces, or a company proxy's HTML.
+const receptorReasons = new Map([
+  ['Meeko could not prepare a strict rigid receptor PDBQT', 'The protein could not be converted into a rigid receptor for docking.'],
+  ['receptor has missing non-terminal heavy atoms', 'The protein structure is missing required atoms.'],
+  ['PDB contains ambiguous nonblank alternate locations', 'The protein structure contains ambiguous atom positions.'],
+  ['PDB MODEL records are unsupported', 'Docking requires a single protein model.'],
+  ['PDB contains unsupported nonstandard ATOM residue', 'The protein contains an unsupported residue.'],
+]);
+
+export async function checkDockingResponse(response) {
+  if (response.ok) return;
+  const failure = new Error(`Docking service returned ${response.status}`);
+  if (response.status === 422) {
+    const body = await response.json().catch(() => null);
+    const reason = receptorReasons.get(body?.error) || 'The protein structure could not be prepared for docking.';
+    failure.code = 'DOCKING_RECEPTOR_UNSUPPORTED';
+    failure.publicMessage = `${reason} Try another PDB entry for the same protein.`;
+    failure.message += `: ${reason}`;
+  }
+  throw failure;
+}
+
+export function dockingFailureResponse(error, refunded) {
+  if (error?.code !== 'DOCKING_RECEPTOR_UNSUPPORTED') {
+    return { status: 502, body: { error: 'Docking service is unavailable' } };
+  }
+  const body = { code: error.code, error: error.publicMessage };
+  // Demo mode has no credit ledger.
+  if (refunded !== undefined) {
+    body.refundStatus = refunded ? 'confirmed' : 'unconfirmed';
+    body.error += refunded ? ' Your credit was refunded.' : ' We could not confirm your refund. Please contact support.';
+  }
+  return { status: 400, body };
+}
+
 export function completedDockingResult(data) {
   if (typeof data?.pdb !== 'string' || !data.pdb.trim()
     || typeof data?.sdf !== 'string' || !data.sdf.trim()) {

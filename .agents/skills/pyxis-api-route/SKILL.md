@@ -90,6 +90,9 @@ that a route uses it.
   company configs omit inherited endpoints; admin saves use
   `persistedLigandServiceConfig` so rollback cannot strand stored loopback defaults.
   Validate docking receptor/SDF strings before caching and charging success.
+  Map docking receptor preparation 422 to application 400
+  `DOCKING_RECEPTOR_UNSUPPORTED` through `server/utils/diffdockResult.js`.
+  Use safe messages and confirm the refund only after the credit update succeeds.
 - ADMET availability is checked after simulation ownership and before enqueue.
   Missing callback secret returns 503 without new jobs; saved results remain
   readable. Check with `bun server/test/admet-availability.test.mjs`.

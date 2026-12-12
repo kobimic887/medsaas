@@ -34,9 +34,12 @@ chemistry toolkit. Keep application cache keys consistent with the existing
 encoding; changing normalization can bypass cached results.
 
 The engine responds with `{ pdb, sdf }`, both strings. The application owns the
-simulation key and persistence. Its upstream timeout is ten minutes. Upstream
-failure returns 502 and refunds the charge; an application 401 is reserved for
-an invalid session.
+simulation key and persistence. Its upstream timeout is ten minutes. The workstation returns 422 when receptor preparation rejects a structure.
+Both application methods map this to 400 `DOCKING_RECEPTOR_UNSUPPORTED`.
+Only known reasons receive specific text. Never forward raw provider diagnostics.
+Other upstream failures return 502. Failed runs refund the charge and bypass the
+cache. Confirm a refund only after the credit update succeeds. Application 401
+is reserved for an invalid session.
 
 A legacy GET engine call also exists, using one path segment:
 `/<encoded-pdbid>&<encoded-smiles>`. This is not a query string. A replacement

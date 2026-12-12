@@ -32,6 +32,7 @@
 // here — no separate approved database exists, and production Atlas is
 // off-limits — so the UI labels history as demo-only.
 
+import { checkDockingResponse, dockingFailureResponse } from "../utils/diffdockResult.js";
 import { Router } from "express";
 import jwt from "jsonwebtoken";
 import { buildFixtureFoldResponse } from "../utils/foldFixture.js";
@@ -536,13 +537,12 @@ export function createStagingDemoRouter({ jwtSecret, jwtExpiresIn = "7d" }) {
         }),
         timeoutMs: UPSTREAM_LONG_TIMEOUT_MS,
       });
-      if (!response.ok) {
-        throw new Error(`Docking service returned ${response.status}`);
-      }
+      await checkDockingResponse(response);
       data = await response.json();
     } catch (error) {
       console.error("[staging] docking upstream failed:", error.message || error);
-      return res.status(502).json({ error: "Docking service is unavailable" });
+      const failure = dockingFailureResponse(error);
+      return res.status(failure.status).json(failure.body);
     }
     simStore.save(req.user, { pdbid, smiles, result: data, simulationKey, method: "POST" });
     res.json({ ...data, simulationKey });

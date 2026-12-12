@@ -87,6 +87,9 @@ when a path or trap moves.
   `ASINEX_DOCKING_API_URL`. Store inherited company endpoints as omitted fields,
   never environment-derived loopback URLs; malformed docking payloads must fail
   before entering the persistent simulation cache.
+  Map docking receptor preparation 422 to application 400
+  `DOCKING_RECEPTOR_UNSUPPORTED` through `server/utils/diffdockResult.js`.
+  Use safe messages and confirm the refund only after the credit update succeeds.
 - Missing `ADMET_CALLBACK_SECRET` refuses new ADMET queue work with 503 after
   ownership checks. Existing saved predictions remain readable; never advertise
   an unconfigured pipeline as a queued prediction that will finish.

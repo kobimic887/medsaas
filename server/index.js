@@ -41,7 +41,7 @@ import { createFoldingHistoryRouter } from './routes/foldingHistory.js';
 import { createCompoundSearchesRouter } from './routes/compoundSearches.js';
 import { CompoundSearchStore } from './utils/compoundSearchStore.js';
 import { completeNvidiaFoldResponse, hasFoldCoordinates } from './utils/nvidiaFoldResponse.js';
-import { configuredDiffDockPoseCount, completedDiffDockResult, resolveDiffDockUrl, resolveDockingUrl, persistedLigandServiceConfig, completedDockingResult, diffDockFailureResponse } from './utils/diffdockResult.js';
+import { configuredDiffDockPoseCount, completedDiffDockResult, resolveDiffDockUrl, resolveDockingUrl, persistedLigandServiceConfig, completedDockingResult, checkDockingResponse, dockingFailureResponse, diffDockFailureResponse } from './utils/diffdockResult.js';
 import {
   buildStockSimilarityUrl,
   createStockDatasetResolver,
@@ -3299,9 +3299,7 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
     });
     // The status was previously ignored, so an error body from the docking service
     // was stored as a result and served from cache forever after.
-    if (!response.ok) {
-      throw new Error(`Docking service returned ${response.status}`);
-    }
+    await checkDockingResponse(response);
     const data = completedDockingResult(await response.json());
     dockingSucceeded = true;
     // Record invocation in MongoDB, including the result and simulationKey.
@@ -3338,7 +3336,7 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
     // Nothing was returned to the user, so the credit goes back either way. The
     // status distinguishes cause: reporting a Mongo failure as a docking outage
     // would send launch-day debugging at the wrong machine.
-    await refundSimulationToken(req, `simulation GET: ${error.message}`);
+    const refunded = await refundSimulationToken(req, `simulation GET: ${error.message}`);
     await recordAuditEvent(req, 'simulation.run', {
       targetType: 'simulation',
       targetId: `${pdbid || ''}:${smiles || ''}`,
@@ -3348,7 +3346,8 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
     if (dockingSucceeded) {
       return res.status(500).json({ error: 'Failed to record the simulation result' });
     }
-    res.status(502).json({ error: 'Docking service is unavailable' });
+    const failure = dockingFailureResponse(error, refunded);
+    res.status(failure.status).json(failure.body);
   }
 });
 
@@ -3457,9 +3456,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       })
     });
     // See the GET handler: an ignored status cached error bodies as results.
-    if (!response.ok) {
-      throw new Error(`Docking service returned ${response.status}`);
-    }
+    await checkDockingResponse(response);
     const data = completedDockingResult(await response.json());
     dockingSucceeded = true;
     // Dual-write nested user.username so legacy Control Panel filters still match.
@@ -3494,7 +3491,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
   } catch (error) {
     // Nothing returned to the user, so the credit goes back either way; the status
     // distinguishes a docking outage from a failure to record a successful dock.
-    await refundSimulationToken(req, `simulation POST: ${error.message}`);
+    const refunded = await refundSimulationToken(req, `simulation POST: ${error.message}`);
     await recordAuditEvent(req, 'simulation.run', {
       targetType: 'simulation',
       targetId: `${pdbid || ''}:${smiles || ''}`,
@@ -3504,7 +3501,8 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
     if (dockingSucceeded) {
       return res.status(500).json({ error: 'Failed to record the simulation result' });
     }
-    res.status(502).json({ error: 'Docking service is unavailable' });
+    const failure = dockingFailureResponse(error, refunded);
+    res.status(failure.status).json(failure.body);
   }
 });
 

@@ -6,7 +6,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import express from 'express';
 import crypto from 'node:crypto';
-import { configuredDiffDockPoseCount, completedDiffDockResult, resolveDiffDockUrl, resolveDockingUrl, persistedLigandServiceConfig, completedDockingResult, diffDockFailureResponse } from '../utils/diffdockResult.js';
+import { configuredDiffDockPoseCount, completedDiffDockResult, resolveDiffDockUrl, resolveDockingUrl, persistedLigandServiceConfig, completedDockingResult, checkDockingResponse, dockingFailureResponse, diffDockFailureResponse } from '../utils/diffdockResult.js';
 
 const legacy = 'https://services.asinex.com:58000/molecular-docking/diffdock/generate';
 assert.equal(resolveDiffDockUrl(legacy, 'http://127.0.0.1:18002/generate'), 'http://127.0.0.1:18002/generate');
@@ -33,6 +33,17 @@ assert.deepEqual(persistedLigandServiceConfig({ dockingApiUrl: 'http://127.0.0.1
 assert.throws(() => completedDockingResult({ error: 'upstream broken' }), /no receptor/);
 assert.throws(() => completedDockingResult({ pdb: ' ', sdf: ' ' }), /no receptor/);
 assert.deepEqual(completedDockingResult({ pdb: 'ATOM', sdf: 'pose' }), { pdb: 'ATOM', sdf: 'pose' });
+await assert.rejects(checkDockingResponse(new Response('private HTML', { status: 422 })), error => {
+  const failure = dockingFailureResponse(error, false);
+  assert.equal(failure.status, 400);
+  assert.equal(failure.body.refundStatus, 'unconfirmed');
+  assert.match(failure.body.error, /could not confirm/);
+  assert.doesNotMatch(failure.body.error, /private HTML|credit was refunded/);
+  assert.equal(dockingFailureResponse(error).body.refundStatus, undefined);
+  return true;
+});
+await assert.rejects(checkDockingResponse(new Response('', { status: 401 })), error =>
+  dockingFailureResponse(error, true).status === 502);
 // Execute the real backfill boundary; runtime defaults must never be written to Atlas.
 let savedCompanyPatch;
 const company = { _id: 'company', companyId: 'company', usagePolicy: {}, monthlyUsage: { monthKey: 'current' } };

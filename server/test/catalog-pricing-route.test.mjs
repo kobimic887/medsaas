@@ -54,6 +54,11 @@ function startCatalogStub() {
     let body = '';
     for await (const chunk of req) body += chunk;
     requests.push({ method: req.method, path: url.pathname, body: body ? JSON.parse(body) : {} });
+    if (url.pathname.startsWith('/docking/2abc&') || requests.at(-1).body.pdbID === '2abc') {
+      res.writeHead(422, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: req.method === 'GET'
+        ? 'Meeko could not prepare a strict rigid receptor PDBQT' : 'private provider diagnostic' }));
+    }
     res.writeHead(404);
     res.end('not found');
   });
@@ -198,6 +203,21 @@ async function main() {
     const user = await client.db(DB_NAME).collection('users').findOne({ username: 'cataloguser' });
     check('failed science refunds credit balance', user.simulationTokens === 5);
     check('both docking methods reach compute', stub.requests.length === 2 && stub.requests.every(r => r.path.startsWith('/docking')), JSON.stringify(stub.requests));
+    for (const method of ['GET', 'POST']) {
+      const route = method === 'GET' ? '/api/simulation?pdbid=2abc&smiles=CCO' : '/api/simulation';
+      const response = await fetch(BASE + route, { method, headers: auth,
+        ...(method === 'POST' ? { body: JSON.stringify({ pdbid: '2abc', smiles: 'CCO' }) } : {}) });
+      const data = await response.json();
+      check(`${method} receptor rejection distinguishes invalid input from an outage`,
+        response.status === 400 && data.code === 'DOCKING_RECEPTOR_UNSUPPORTED'
+        && data.error.includes(method === 'GET' ? 'rigid receptor' : 'protein structure')
+        && !data.error.includes('private provider diagnostic'));
+      const after = await client.db(DB_NAME).collection('users').findOne({ username: 'cataloguser' });
+      check(`${method} receptor rejection confirms exactly one refund`,
+        after.simulationTokens === 5 && data.refundStatus === 'confirmed' && data.error.includes('credit was refunded'));
+    }
+    check('rejected requests never populate the cache', stub.requests.length === 4
+      && await client.db(DB_NAME).collection('simulation_logs').countDocuments() === 0);
     check('zero catalog HTTP requests, including overrides', stub.requests.every(r => !r.path.includes('catalog')), JSON.stringify(stub.requests));
     const events = await client.db(DB_NAME).collection('billing_events').countDocuments();
     check('zero billing events for refused molecule baskets', events === 0);

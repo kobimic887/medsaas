@@ -1801,7 +1801,7 @@ export function Simulation({ active = true }) {
       if (err.name === 'AbortError') {
         setSimError('Docking is taking longer than expected and was stopped after 11 minutes. No result was returned.');
       } else {
-        setSimError(`Failed to simulate: ${err.message}`);
+        setSimError(err.message || "No docking result was returned.");
       }
     } finally {
       window.clearTimeout(timeout);
