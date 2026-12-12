@@ -1,0 +1,16 @@
+# pyxis-box override. Run: docker compose -f docker-compose.yml -f compose.box.yml up -d
+# The stock database is native PostgreSQL 18 + RDKit on the host (site request:
+# no database in Docker). The containerised db is the verified first copy, kept as
+# a fallback behind a profile so it never starts by accident.
+# owned-search reaches the database through "docker exec tonomitosql-api-1"
+# (serve.py); the app stock similarity search (TANIMOTO_API_BASE) needs the HTTP
+# API, so it is published on loopback only. 8000 belongs to the docking service.
+services:
+  db:
+    profiles: ["docker-db"]
+  api:
+    ports: !override ["127.0.0.1:8100:8000"]
+    depends_on: !reset {}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@host.docker.internal:5432/${POSTGRES_DB}

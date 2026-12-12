@@ -102,6 +102,9 @@ sudo install -d -o 10001 -g 10001 -m 0750 /srv/cache
 sudo install -d -m 0750 /srv/models/diffdock
 docker compose -f deploy/box/compose.workstation.yml config --quiet
 docker compose -f deploy/box/compose.workstation.yml build docking
+# The USB archive includes deploy/box only. Copy the matching repository
+# verifier into scripts/ first if using that archive.
+test -s scripts/verify-docking-response.mjs || exit 1
 RUN_VINA=1 ./deploy/box/docking/service/test.sh
 docker compose -f deploy/box/compose.workstation.yml up -d docking
 ```
@@ -113,10 +116,12 @@ scientific pose behavior. `autodock-gpu` remains an unavailable stub.
 ```bash
 docker compose -f deploy/box/compose.workstation.yml build convertstr diffdock
 sudo deploy/box/diffdock/fetch-weights.sh /srv/models/diffdock
-docker compose -f deploy/box/compose.workstation.yml run --rm --no-deps \
+# Use the image built above (default Compose project "box"). Compose run
+# can retain the service's read-only /models mount even with a -v override.
+docker run --rm \
   -v /srv/models/diffdock:/models \
   -v "$PWD/deploy/box/diffdock/prepare-embeddings.py:/prepare-embeddings.py:ro" \
-  diffdock python /prepare-embeddings.py
+  box-diffdock python /prepare-embeddings.py
 # Verify the GPU is available inside this exact image and execute a CUDA operation.
 docker compose -f deploy/box/compose.workstation.yml run --rm --no-deps diffdock \
   python -c 'import torch; assert torch.cuda.is_available(); x=torch.ones((32,32),device="cuda"); assert (x@x)[0,0].item()==32; print(torch.cuda.get_device_name(0))'
@@ -133,14 +138,13 @@ this pinned upstream stack. No request should trigger a fresh model download.
 Submit a complete qualified PDB/SDF pair to the loopback generation endpoint,
 starting with one pose. The canonical fixture contains a truncated receptor and
 cannot qualify inference. Verify positive usable pose count, finite coordinates
-and confidences, alignment, elapsed time and GPU peak memory. The current app
-requests 100 poses: qualifying a one-pose smoke test does not qualify that workload.
-The application supports explicit operator `DIFFDOCK_NUM_POSES` from 1 to 100;
-it defaults to 100. A proposed ten-pose cutover sets this to 10 after approval.
+and confidences, alignment, elapsed time and GPU peak memory. Check the effective
+`DIFFDOCK_NUM_POSES` setting (1–100, default 100) and test that workload after
+the one-pose smoke test. Smaller workloads need explicit approval.
 The app checks exact real-pose/confidence counts and refunds incomplete or failed
 results, even when the provider reports HTTP 200. Do not use a service-side clamp
 to substitute fewer poses without matching the application's explicit request.
-If 100 poses exceed the service/app budgets, stop before cutover. Agree an explicit
+If the configured poses exceed the service/app budgets, stop before cutover. Agree an explicit
 smaller workload or implement a longer-running job flow; do not silently truncate
 the request and advertise a complete 100-pose result. Increase requested
 poses only after measuring the smaller case. Batch size 2 is a starting setting,
@@ -161,7 +165,7 @@ GPU with interactive workloads can still prevent completion within that budget.
 ## Search copy (prepared, not routed)
 
 The combined owned/macrocycle search and its stock database have a verified copy
-on this box, stopped and not routed. See [search/README.md](search/README.md) for
+running locally on this box, with no application traffic. See [search/README.md](search/README.md) for
 the layout, the RDKit version constraint and the parity check. Link Fragments has
 the same kind of copy ([link-fragments/](link-fragments/pyxis-link-fragments.service)),
 and each service has its own disabled tunnel to the application host

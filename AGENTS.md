@@ -64,7 +64,9 @@ when a path or trap moves.
   needs the NVIDIA `-open` driver. A verified, unrouted copy of the combined search and
   stock database lives on it (`deploy/box/search/`; graph Python must stay RDKit
   2023.09.3). The stock database is also restored into native PostgreSQL 18 + RDKit
-  (identical by `stock-db-check.sql`); search still uses the Docker copy until rewired. DiffDock writes effective per-request YAML
+  (identical by `stock-db-check.sql`); the stock API uses the native database via the Docker host gateway.
+  Keep the fallback database stopped. Use plain Docker for writable ESM cache
+  preparation, since Compose can retain the read-only serving mount. DiffDock writes effective per-request YAML
   because upstream YAML overrides CLI flags; prepare both docking and ESM2
   embedding weights before serving. Health is not real inference qualification.
   The workstation requires CUDA in the inference process; lost GPU access must

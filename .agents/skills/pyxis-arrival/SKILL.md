@@ -38,6 +38,12 @@ read `docs/OPERATIONS.md` to locate them and confirm operational facts read-only
   INFO request logs must be enabled without logging molecular bodies. A stalled
   guarded inference can expose its Python
   stack via `SIGUSR1` to the exact measured request child PID, never a broad signal.
+  Use the standalone Docker command in WORKSTATION.md for writable ESM preparation;
+  Compose can retain the read-only serving mount. The USB archive also needs
+  `scripts/verify-docking-response.mjs` from the matching checkout for Vina tests.
+  Stock search uses the native PostgreSQL database via the API container's host
+  gateway. Keep the Docker database stopped, verify `stockIdLookup` after restores,
+  and rerun `deploy/box/search/parity.py` against both services.
   ESM preparation verifies pinned artifact hashes before deserialization. An approved smaller
   workload requires matching app `DIFFDOCK_NUM_POSES`, never a silent service cap.
   The shared-workstation DiffDock deadlines are compute1800s/app1860s/
