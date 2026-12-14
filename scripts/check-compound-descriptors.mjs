@@ -36,12 +36,27 @@ const keys = (prefix, length) => Array.from({ length }, (_, index) => `${prefix}
 const rdkit = fakeRdkit(1);
 const bulk = counted(rdkit);
 const bulkKeys = [...keys('bulk', 100), 'bad-row', 'bulk-0'];
-let done = false;
-let ranDuringLoad = false;
-setImmediate(() => { ranDuringLoad = !done; });
-const results = await loadAll(bulkKeys, bulk);
-done = true;
-assert.equal(ranDuringLoad, true, 'bulk work must yield before finishing');
+// Bun can drain MessageChannel tasks before setImmediate. Observe the scheduler
+// handoff itself, rather than racing two unrelated task queues.
+const originalScheduler = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
+const checkpoints = [];
+Object.defineProperty(globalThis, 'scheduler', {
+  configurable: true,
+  value: {
+    yield: () => new Promise(resolve => setImmediate(() => {
+      checkpoints.push(parsed.length);
+      resolve();
+    })),
+  },
+});
+let results;
+try {
+  results = await loadAll(bulkKeys, bulk);
+} finally {
+  if (originalScheduler) Object.defineProperty(globalThis, 'scheduler', originalScheduler);
+  else delete globalThis.scheduler;
+}
+assert.ok(checkpoints.some(count => count > 0 && count < parsed.length), 'bulk work must yield before finishing');
 assert.equal(bulk.calls, 1);
 assert.equal(parsed.length, 101);
 assert.equal(deleted, 101);
