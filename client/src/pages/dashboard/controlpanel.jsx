@@ -22,6 +22,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { ClockIcon } from "@heroicons/react/24/solid";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
+import { HISTORY_BATCH, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
 import { LinkFragmentHistory } from "@/components/LinkFragmentHistory";
 import { SearchHistory, queueSavedSearchRestore } from "@/components/SearchHistory";
 
@@ -29,16 +30,14 @@ const CONTROL_PANEL_FETCH_TIMEOUT_MS = 15_000;
 
 export function ControlPanel() {
   const navigate = useNavigate();
-  const [activityData, setActivityData] = React.useState(null);
   const [userSimulationLogs, setUserSimulationLogs] = React.useState([]);
-  const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState(null);
+  const [filter, setFilter] = React.useState("");
+  const [visibleCount, setVisibleCount] = React.useState(HISTORY_BATCH);
   // Honest loading/error/empty states for the simulation table — a failed or
   // empty fetch used to leave the rows showing "Loading..." forever.
   const [logsLoading, setLogsLoading] = React.useState(true);
   const [logsError, setLogsError] = React.useState(null);
   const panelFetchControllerRef = React.useRef(null);
-  const panelFetchTimeoutRef = React.useRef(null);
   
   // Price popup state
   const [showPricePopup, setShowPricePopup] = React.useState(false);
@@ -52,40 +51,19 @@ export function ControlPanel() {
   const [admetLoading, setAdmetLoading] = React.useState(false);
   const [currentSimulationId, setCurrentSimulationId] = React.useState('');
 
-  // Function to fetch activities from API
-  const fetchActivities = async (signal, didTimeout) => {
-    try {
-      setLoading(true);
-      setError(null);
-      const token = getAuthToken();
-      const response = await fetch(API_CONFIG.buildApiUrl('/activity'), {
-        signal,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const data = await response.json();
-      setActivityData(data);
-    } catch (err) {
-      if (err.name === 'AbortError') {
-        if (didTimeout?.()) setError('Request timed out');
-        return;
-      }
-      console.error('Error fetching activities:', err);
-      setError(err.message);
-    } finally {
-      if (!signal?.aborted || didTimeout?.()) setLoading(false);
-    }
-  };
-
-  // Function to fetch simulation logs for current user
-  const fetchUserSimulationLogs = async (signal) => {
+  // History only needs the logs. Refresh, retry and initial load all share
+  // the same deadline and supersede any older request.
+  const fetchUserSimulationLogs = async () => {
+    panelFetchControllerRef.current?.abort();
+    const controller = new AbortController();
+    panelFetchControllerRef.current = controller;
+    const { signal } = controller;
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setLogsError("Request timed out");
+      setLogsLoading(false);
+    }, CONTROL_PANEL_FETCH_TIMEOUT_MS);
+    signal.addEventListener("abort", () => window.clearTimeout(timeout), { once: true });
     try {
       setLogsLoading(true);
       setLogsError(null);
@@ -104,36 +82,22 @@ export function ControlPanel() {
       
       const data = await response.json();
       
-      setUserSimulationLogs(data);
+      if (!Array.isArray(data)) throw new Error("Unexpected history response");
+      if (!signal.aborted) setUserSimulationLogs(data);
     } catch (err) {
-      if (err.name === 'AbortError') return;
+      if (signal.aborted) return;
       console.error('Error fetching simulation logs:', err);
       setLogsError(err.message);
     } finally {
-      if (!signal?.aborted) setLogsLoading(false);
+      window.clearTimeout(timeout);
+      if (!signal.aborted) setLogsLoading(false);
     }
   };
 
-  const startPanelFetches = () => {
-    panelFetchControllerRef.current?.abort();
-    window.clearTimeout(panelFetchTimeoutRef.current);
-    const controller = new AbortController();
-    panelFetchControllerRef.current = controller;
-    let timedOut = false;
-    panelFetchTimeoutRef.current = window.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, CONTROL_PANEL_FETCH_TIMEOUT_MS);
-    fetchActivities(controller.signal, () => timedOut);
-    fetchUserSimulationLogs(controller.signal);
-  };
-
-  // Fetch activities and simulation logs on component mount
   React.useEffect(() => {
-    startPanelFetches();
+    fetchUserSimulationLogs();
     return () => {
       panelFetchControllerRef.current?.abort();
-      window.clearTimeout(panelFetchTimeoutRef.current);
       window.clearTimeout(admetRefreshTimerRef.current);
     };
   }, []);
@@ -156,18 +120,6 @@ export function ControlPanel() {
     return log.admet && typeof log.admet === 'object' && Object.keys(log.admet).length > 0;
   };
 
-  // Helper function to decode URL-encoded SMILES
-  const decodeSmiles = (smiles) => {
-    if (!smiles || smiles === 'N/A') return 'N/A';
-    try {
-      return decodeURIComponent(smiles);
-    } catch (error) {
-      // If decoding fails, return original string
-      console.warn('Failed to decode SMILES:', smiles, error);
-      return smiles;
-    }
-  };
-
   // Read the server's explanatory error (e.g. 403 DEMO_MODE_DISABLED text)
   // instead of surfacing a bare status number in the popups/table.
   const responseErrorText = async (response) => {
@@ -179,10 +131,12 @@ export function ControlPanel() {
     }
   };
 
+  const { query, matches, visibleLogs } = simulationHistoryRows(userSimulationLogs, filter, visibleCount);
+
   const exportSimulationLogs = () => {
-    if (!userSimulationLogs.length) return;
+    if (!matches.length) return;
     const csvCell = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const rows = userSimulationLogs.map((log) => [
+    const rows = matches.map((log) => [
       log.simulationKey || log.id || '',
       log.pdbid || log.pdbId || '',
       decodeSmiles(log.smiles || log.SMILES || ''),
@@ -275,14 +229,6 @@ export function ControlPanel() {
       />
       <LinkFragmentHistory />
 
-      {loading ? (
-        <div className="flex items-center justify-center gap-2 py-12">
-          <Spinner className="h-8 w-8" />
-          <Typography variant="small" color="gray">
-            Loading your activity...
-          </Typography>
-        </div>
-      ) : activityData ? (
         <div className="space-y-8">
           {/* User Simulation Logs Table */}
           <Card className="border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20">
@@ -290,18 +236,21 @@ export function ControlPanel() {
               floated={false}
               shadow={false}
               color="transparent"
-              className="m-0 flex items-center justify-between p-6"
+              className="m-0 flex flex-wrap items-center justify-between gap-2 p-[1rem] sm:p-6"
             >
               <div>
                 <Typography variant="h6" color="blue-gray" className="mb-1 dark:text-slate-50">
-                  Past simulations — choose Open to inspect a stored result.
+                  Past simulations
                 </Typography>
                 <Typography
                   variant="small"
                   className="flex items-center gap-1 font-normal text-blue-gray-600 dark:text-slate-400"
                 >
                   <ClockIcon strokeWidth={3} className="h-4 w-4 text-blue-gray-200 dark:text-slate-600" />
-                  <strong>{userSimulationLogs?.length || 0}</strong> simulation records
+                  <span role="status">
+                    {logsLoading ? "Loading…" : logsError ? "History unavailable" :
+                      `Showing ${visibleLogs.length} of ${matches.length} ${query ? "matches" : "recent simulations"}`}
+                  </span>
                 </Typography>
                 <Typography
                   variant="small"
@@ -320,12 +269,12 @@ export function ControlPanel() {
                 <Button
                   variant="outlined"
                   size="sm"
-                  disabled={userSimulationLogs.length === 0}
+                  disabled={logsLoading || !!logsError || matches.length === 0}
                   onClick={exportSimulationLogs}
                   className="flex items-center gap-2 dark:border-slate-600 dark:text-slate-200"
                 >
                   <ArrowDownTrayIcon className="h-4 w-4" />
-                  Export
+                  {query ? "Export matches" : "Export all"}
                 </Button>
                 <Menu placement="left-start">
                   <MenuHandler>
@@ -339,7 +288,22 @@ export function ControlPanel() {
                 </Menu>
               </div>
             </CardHeader>
-            <CardBody className="overflow-x-scroll px-0 pt-0 pb-2" style={{ maxHeight: "70vh", overflowY: "auto" }}>
+            {userSimulationLogs.length > 0 && (
+              <label className="mx-4 mb-3 flex flex-col gap-1 text-sm font-medium text-blue-gray-800 dark:text-slate-100">
+                Filter recent simulations
+                <input
+                  type="search"
+                  placeholder="Simulation ID, PDB ID, status or SMILES"
+                  className="w-full rounded-lg border border-slate-300 bg-transparent px-2 py-2 text-sm dark:border-slate-600"
+                  value={filter}
+                  onChange={(event) => {
+                    setFilter(event.target.value);
+                    setVisibleCount(HISTORY_BATCH);
+                  }}
+                />
+              </label>
+            )}
+            <CardBody className="overflow-x-auto px-0 pt-0 pb-2" style={{ maxHeight: "70vh", overflowY: "auto" }}>
               <table className="w-full min-w-[640px] table-auto" id="results">
                 <thead className="sticky top-0 z-10 bg-white shadow-sm dark:bg-slate-900 dark:shadow-black/20">
                   <tr>
@@ -383,17 +347,17 @@ export function ControlPanel() {
                         </Alert>
                       </td>
                     </tr>
-                  ) : userSimulationLogs?.length === 0 ? (
+                  ) : matches.length === 0 ? (
                     <tr>
                       <td colSpan="8" className="py-8 text-center">
                         <Typography variant="small" color="gray" className="text-sm">
-                          No simulation runs yet — run one from Home to see its history here.
+                          {query ? "No recent simulations match this filter." : "No simulation runs yet — run one from Home to see its history here."}
                         </Typography>
                       </td>
                     </tr>
                   ) : (
-                    userSimulationLogs?.map((log, key) => {
-                      const className = `py-3 px-5 ${key === userSimulationLogs.length - 1 ? "" : "border-b border-blue-gray-50"}`;
+                    visibleLogs.map((log, key) => {
+                      const className = `py-3 px-5 ${key === visibleLogs.length - 1 ? "" : "border-b border-blue-gray-50"}`;
                       const status = log.status || 'completed';
                       
                       return (
@@ -517,27 +481,18 @@ export function ControlPanel() {
                 </tbody>
               </table>
             </CardBody>
+            {!logsLoading && !logsError && visibleLogs.length < matches.length && (
+              <div className="flex justify-center gap-4 py-3 text-sm font-semibold text-brand-700 dark:text-brand-200">
+                <button type="button" onClick={() => setVisibleCount((count) => count + HISTORY_BATCH)}>
+                  Show more
+                </button>
+                <button type="button" onClick={() => setVisibleCount(matches.length)}>
+                  Show all ({matches.length})
+                </button>
+              </div>
+            )}
           </Card>
-
-         
-
-
         </div>
-      ) : (
-        <div className="text-center py-12">
-          <Typography variant="h6" color="gray">
-            No data available
-          </Typography>
-          <Typography variant="small" color="gray" className="mt-2">
-            {error === 'Request timed out'
-              ? 'The activity feed did not answer in time. Retry to load it.'
-              : 'Please ensure your API is running and accessible.'}
-          </Typography>
-          <Button variant="outlined" className="mt-4" onClick={startPanelFetches}>
-            Retry Loading
-          </Button>
-        </div>
-      )}
 
       {/* Price Popup Modal */}
       {showPricePopup && (

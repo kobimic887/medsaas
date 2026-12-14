@@ -1,3 +1,4 @@
+import { simulationHistoryRows } from '../client/src/utils/simulationHistory.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -26,7 +27,8 @@ const checks = [
   ['navbar validation fetch receives its signal', navbar.includes('method: "POST",\n        signal,')],
   ['navbar validation has a hard timeout', navbar.includes('NAVBAR_VALIDATE_TIMEOUT_MS') && navbar.includes('window.setTimeout(() => controller.abort(), NAVBAR_VALIDATE_TIMEOUT_MS)')],
   ['home activity fetch has a hard timeout', dashboardhome.includes('DASHBOARD_FETCH_TIMEOUT_MS') && dashboardhome.includes('controller.abort()')],
-  ['control panel activity fetch has a hard timeout', controlpanel.includes('CONTROL_PANEL_FETCH_TIMEOUT_MS') && controlpanel.includes('startPanelFetches')],
+  ['History loads logs independently of the activity feed', controlpanel.includes("buildApiUrl('/simulation-logs')") && !controlpanel.includes("'/activity'") && !controlpanel.includes('activityData')],
+  ['History timeout leaves loading and allows retry', /setLogsError\("Request timed out"\);\s*setLogsLoading\(false\);\s*}, CONTROL_PANEL_FETCH_TIMEOUT_MS/.test(controlpanel) && controlpanel.includes('Retry')],
   ['Home opens Simulation and prior activity is labeled History', /name: "home",\s*path: "\/simulation"/.test(routes) && /name: "history",\s*path: "\/controlpanel"/.test(routes) && navbar.includes('simulation: "Home"') && navbar.includes('controlpanel: "History"')],
   ['Scaffolding Hop retains the linker route and mobile destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && navbar.includes('"link-fragments": "Scaffolding Hop"') && navbar.includes('{ label: "Scaffolding Hop", path: "/dashboard/link-fragments" }')],
   ['home page does not show compute-admin URLs', !controlpanel.includes('Compute services') && !controlpanel.includes('fetchComputeEndpoints')],
@@ -58,6 +60,14 @@ const checks = [
   ['company feedback timer clears on route exit', companyAdmin.includes('window.clearTimeout(messageTimerRef.current)')],
   ['company admin fetches abort on route exit', companyAdmin.includes('refreshAll(controller.signal)') && companyAdmin.includes('return () => controller.abort()')],
 ];
+
+const runs = Array.from({ length: 500 }, (_, id) => ({ id: String(id), status: 'completed' }));
+runs[499] = { simulationKey: 'long-run-identifier-499', pdbId: 'TEST', SMILES: 'N%23C', status: 'failed' };
+const initial = simulationHistoryRows(runs, ' ');
+checks.push(['History renders a bounded batch and retains all rows for export', initial.visibleLogs.length === 25 && initial.matches.length === 500]);
+checks.push(['History expands without losing the final record', simulationHistoryRows(runs, '', 500).visibleLogs.at(-1) === runs[499]]);
+checks.push(['History filters beyond the first batch and displayed prefixes', ['identifier-499', 'test', ' FAILED ', 'N#C'].every((q) => simulationHistoryRows(runs, q).visibleLogs[0] === runs[499])]);
+checks.push(['History preserves SMILES case and omits missing placeholders', ['n#c', 'N/A'].every((q) => !simulationHistoryRows(runs, q).matches.length)]);
 
 // Exercise the visited latch across routes without loading a page or retaining
 // any account state outside the authenticated DashboardShell instance.

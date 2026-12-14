@@ -46,6 +46,15 @@ const assetRefs = [...indexHtml.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => 
 const entryRefs = assetRefs.filter((r) => r.includes('/assets/'));
 check('bundled assets are rooted at /staging/assets/', entryRefs.length > 0 && entryRefs.every((r) => r.startsWith('/staging/assets/')), entryRefs.join(','));
 
+const styles = [...indexHtml.matchAll(/<link[^>]+rel="stylesheet"[^>]*>/g)]
+  .map(([tag]) => tag.match(/href="([^"]+)"/)?.[1]);
+check('first paint uses only bundled stylesheets', styles.length > 0 && styles.every((href) => href?.startsWith('/staging/assets/')));
+const css = styles.filter((href) => href?.startsWith('/staging/assets/'))
+  .map((href) => fs.readFileSync(path.join(distAssets, path.basename(href)), 'utf8')).join('\n');
+check('Bootstrap precedes app overrides and Roboto uses staged font files',
+  css.includes('--bs-blue:') && css.indexOf('--bs-blue:') < css.indexOf('.skip-link') &&
+  /url\(["']?\/staging\/assets\/roboto-latin-wght-normal-[^)]*\.woff2/.test(css));
+
 const appEnvFiles = fs.readdirSync(distAssets).filter((f) => f.startsWith('appEnv-'));
 const appEnv = appEnvFiles.map((f) => fs.readFileSync(path.join(distAssets, f), 'utf8')).join('\n');
 check('runtime base path compiled to /staging/', appEnv.includes('`/staging/`'));

@@ -18,6 +18,8 @@ Navigation names: Home is the former Simulation (`/dashboard/simulation`) and
 the login/default dashboard destination. History is the former Home
 (`/dashboard/controlpanel`). Scaffolding Hop is the former Link Fragments
 (`/dashboard/link-fragments`). Preserve these URLs for saved links.
+For History changes run `bun run test:shell-ux`. Verify a run beyond the first
+25 rows can be found and exported without loading more or waiting for activity.
 
 ## Slice checklist
 

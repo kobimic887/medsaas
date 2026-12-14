@@ -5,6 +5,7 @@ module.exports = withMT({
   darkMode: "class",
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
+    fontFamily: { sans: ["Roboto Variable", "sans-serif"] },
     extend: {
       // withMT sets 2xl to 1320px, but the sidebar controller docks the menu at
       // 1536px (context/index.jsx SIDENAV_DOCK_MIN_WIDTH). Mismatched, 1320–1535px

@@ -11,9 +11,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/roboto": "5.3.1",
     "@heroicons/react": "2.0.18",
     "@material-tailwind/react": "2.1.4",
     "apexcharts": "3.44.0",
+    "bootstrap": "5.3.3",
     "dompurify": "^3.2.6",
     "prop-types": "15.8.1",
     "react": "18.2.0",

@@ -8,6 +8,10 @@ import { initializeThemeMode, ThemeModeProvider } from "@/context/theme";
 import { installAuthInterceptor } from "@/utils/authInterceptor";
 import { APP_BASE_PATH } from "@/utils/appEnv";
 import { installStorageNamespace } from "@/utils/storageNamespace";
+// Keep Bootstrap before Tailwind. Marketing uses its components and the
+// dashboard relies on its global spacing utilities. Only the CSS is needed.
+import "bootstrap/dist/css/bootstrap.min.css";
+import "@fontsource-variable/roboto";
 import "./tailwind.css";
 
 // Auto-redirect to sign-in when any same-origin API call returns 401 (expired/invalid token).

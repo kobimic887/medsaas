@@ -230,7 +230,7 @@
     background-color: #143430 !important;
   }
 
-  /* Bootstrap 5's stylesheet (kept for the marketing pages, see index.html) ships
+  /* Bootstrap 5's stylesheet (kept for the marketing pages, see main.jsx) ships
      `.border { border: … var(--bs-border-color) !important }`. Every Tailwind
      `border` element therefore drew Bootstrap's light-mode #dee2e6 hairline in dark
      mode too — the bright outlines around Home's panels — and no Tailwind

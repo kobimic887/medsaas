@@ -107,6 +107,8 @@ when a path or trap moves.
   History (formerly Home) stays at `/dashboard/controlpanel`; Scaffolding Hop
   (formerly Link Fragments) stays at `/dashboard/link-fragments`. Keep these
   existing URLs for saved links. Use the current labels in user-facing navigation.
+  History loads simulation logs independently of the activity feed. Filter the
+  latest 500 before rendering batches of 25. CSV includes all matches.
 - Simulation sources (catalog, stock, macrocycles, open compounds), pricing and
   checkout: read [the search/checkout contract](.agents/skills/pyxis-feature-slice/references/search-and-checkout.md)
   before changing these flows. Stock/RPX/VPX purchase through signed Pyxis offers
