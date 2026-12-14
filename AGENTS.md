@@ -248,6 +248,9 @@ when a path or trap moves.
 - Full staging at `/staging/` uses `PYXIS_STAGING_MODE=true` and
   `PYXIS_DEMO_MODE=false`. It shares production Atlas, accounts, history, credits,
   orders, and providers. Browser storage is namespaced, but data is not isolated.
+  Staging scopes Storage methods on the document's prototype before auth.
+  Instance overrides become string keys in Chromium. Use getItem/setItem/removeItem,
+  never property access or unprefixed fallbacks for staging sessions.
   See `docs/STAGING.md` and `deploy/staging/README.md`.
 - Host identities, release evidence, and backup locations belong in private operator
   records. Read `docs/OPERATIONS.md` before remote work and measure current state.

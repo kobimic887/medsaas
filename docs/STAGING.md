@@ -30,6 +30,11 @@ bun --cwd=client run build:staging
 This writes `client/dist` with `/staging/` asset URLs, a matching router base, and
 namespaced browser storage. Sign-in is separate in the browser even when the same
 account is used. The consumer app does not redirect to staging.
+Staging reads only `pxstg__` keys through the Storage methods. Anyone who previously
+shared a consumer session must sign in again on staging. Never migrate an
+unprefixed token automatically. When checking a release, start with only a
+consumer session, verify staging asks for sign-in, then verify staging logout
+leaves the consumer session intact.
 
 A staging build and a normal build overwrite the same local output directory.
 Before packaging a consumer release, restore the normal build:

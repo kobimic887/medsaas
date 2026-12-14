@@ -21,6 +21,11 @@ the login/default dashboard destination. History is the former Home
 For History changes run `bun run test:shell-ux`. Verify a run beyond the first
 25 rows can be found and exported without loading more or waiting for activity.
 
+For staging browser storage run `bun run test:staging-build` and verify both
+builds in Chromium on one origin. A root-only token must leave staging signed
+out. Removing staging keys must preserve root data in both stores. Chromium
+treats overrides on individual Storage instances as string writes.
+
 ## Slice checklist
 
 1. **Outcome** — one user-visible path (e.g. “researcher runs X and sees Y”).

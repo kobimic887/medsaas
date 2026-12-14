@@ -19,7 +19,7 @@ installAuthInterceptor();
 // On the /staging/ build, transparently namespace every localStorage /
 // sessionStorage key so staging and production never read or clear each
 // other's sessions on the shared origin. No-op on the production build.
-installStorageNamespace();
+if (APP_BASE_PATH) installStorageNamespace(window.Storage);
 initializeThemeMode();
 
 // Material Tailwind's ThemeProvider and the sidenav controller used to wrap the

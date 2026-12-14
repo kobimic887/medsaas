@@ -11,6 +11,7 @@
 // Run: bun scripts/check-staging-build.mjs
 
 import { execFileSync } from 'node:child_process';
+import { installStorageNamespace } from '../client/src/utils/storageNamespace.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +66,36 @@ const allJs = fs.readdirSync(distAssets)
   .join('\n');
 check('staging namespace prefix present', allJs.includes('pxstg__'));
 check('folding history client present', allJs.includes('folding-history'));
+
+// Browser Storage ignores method overrides on individual instances. Freeze the
+// test stores so only the shared prototype can intercept both kinds of storage.
+class BrowserStorage {
+  #values = new Map();
+  get length() { return this.#values.size; }
+  key(i) { return [...this.#values.keys()][i] ?? null; }
+  getItem(k) { return this.#values.get(k) ?? null; }
+  setItem(k, value) { this.#values.set(k, String(value)); }
+  removeItem(k) { this.#values.delete(k); }
+  clear() { this.#values.clear(); }
+}
+
+const stores = [Object.freeze(new BrowserStorage()), Object.freeze(new BrowserStorage())];
+const rawGet = BrowserStorage.prototype.getItem;
+for (const store of stores) store.setItem('access_token', 'root');
+installStorageNamespace(BrowserStorage);
+installStorageNamespace(BrowserStorage);
+for (const [i, store] of stores.entries()) {
+  const label = i ? 'sessionStorage' : 'localStorage';
+  check(label + ' ignores an existing root session', store.getItem('access_token') === null);
+  store.setItem('access_token', 'stage');
+  store.setItem('cart', 'item');
+  store.setItem('viewer', 'result');
+  check(label + ' prefixes once', store.getItem('access_token') === 'stage' && rawGet.call(store, 'pxstg__access_token') === 'stage');
+  store.removeItem('access_token');
+  check(label + ' logout preserves root', rawGet.call(store, 'access_token') === 'root' && store.getItem('access_token') === null);
+  store.clear();
+  check(label + ' clears only staging keys', store.length === 1 && rawGet.call(store, 'access_token') === 'root');
+}
 
 // Source-level guard: any app-authored literal for the in-app iframes/samples
 // must be routed through withAppBase() so it cannot escape the staging scope.
