@@ -2,11 +2,6 @@ import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Link, NavLink } from "react-router-dom";
 import { XMarkIcon } from "@heroicons/react/24/outline";
-import {
-  Button,
-  IconButton,
-  Typography,
-} from "@material-tailwind/react";
 import { useMaterialTailwindController, setOpenSidenav, SIDENAV_DOCK_MIN_WIDTH } from "@/context";
 import { useAuth } from "@/context/auth";
 
@@ -26,6 +21,8 @@ export function Sidenav({ brandImg, brandName, routes }) {
   }, [brandImg]);
 
   const showBrandImage = Boolean(brandImg) && !brandImageFailed;
+
+  const isDarkSidenav = sidenavType === "dark";
 
   return (
     <>
@@ -47,7 +44,7 @@ export function Sidenav({ brandImg, brandName, routes }) {
       >
         {/* Sidebar Header */}
         <div id="sidebar-header" className="relative z-50 shrink-0">
-          <Link to="/" className="flex min-h-[104px] flex-col items-center justify-center gap-2 px-8 py-5 text-center">
+          <Link to="/" className="flex min-h-[104px] flex-col items-center justify-center gap-2 px-8 py-5 text-center no-underline">
             {showBrandImage && (
               <img
                 src={brandImg}
@@ -56,75 +53,79 @@ export function Sidenav({ brandImg, brandName, routes }) {
                 onError={() => setBrandImageFailed(true)}
               />
             )}
-            <Typography
-              variant="h6"
-              color={sidenavType === "dark" ? "white" : "blue-gray"}
-              className="dark:text-slate-100"
+            <h6
+              className={`m-0 block font-sans text-base font-semibold leading-relaxed tracking-normal antialiased ${
+                isDarkSidenav ? "text-white" : "text-blue-gray-900"
+              } dark:text-slate-100`}
             >
               {brandName}
-            </Typography>
+            </h6>
           </Link>
-          <IconButton
+          <button
+            type="button"
             aria-label="Close navigation menu"
             id="sidebar-close-button"
-            variant="text"
-            color={sidenavType === "dark" ? "white" : "blue-gray"}
-            size="sm"
-            ripple={false}
-            className="absolute right-0 top-0 grid rounded-br-none rounded-tl-none dark:text-slate-200 2xl:hidden"
+            className={`absolute right-0 top-0 grid h-8 w-8 place-items-center rounded-lg rounded-br-none rounded-tl-none font-sans text-xs font-medium transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${
+              isDarkSidenav
+                ? "text-white hover:bg-white/10 active:bg-white/30"
+                : "text-blue-gray-500 hover:bg-blue-gray-500/10 active:bg-blue-gray-500/30"
+            } dark:text-slate-200 2xl:hidden`}
             onClick={() => setOpenSidenav(dispatch, false)}
           >
             <XMarkIcon strokeWidth={2.5} className="h-5 w-5" />
-          </IconButton>
+          </button>
         </div>
         
         {/* Sidebar Navigation Menu */}
-        <div id="sidebar-menu" className="min-h-0 flex-1 overflow-y-auto m-4 pr-1">
-          {routes.map(({ layout, title, pages }, key) => (
-            <ul key={key} className="mb-4 flex flex-col gap-1">
-              {title && (
-                <li className="mx-3.5 mt-4 mb-2">
-                  <Typography
-                    variant="small"
-                    color={sidenavType === "dark" ? "white" : "blue-gray"}
-                    className="font-black uppercase opacity-75 dark:text-slate-400"
-                  >
-                    {title}
-                  </Typography>
-                </li>
-              )}
-              {pages.filter(page => !page.hideFromMenu && (!page.adminOnly || isAdmin())).map(({ icon, name, path }) => (
-                <li key={name}>
-                  <NavLink to={`/${layout}${path}`}>
-                    {({ isActive }) => (
-                      <Button
-                        id={`sidebar-link-${name.replace(/\s+/g, '-').toLowerCase()}`}
-                        variant="text"
-                        color={isActive ? undefined : (sidenavType === "dark" ? "white" : "blue-gray")}
-                        className={`flex items-center gap-4 px-4 capitalize dark:hover:bg-slate-800/80${isActive ? ' !bg-brand-500 !text-white' : ' dark:text-slate-300'}`}
-                        fullWidth
-                        onClick={() => {
-                          // Close mobile menu when item is clicked
-                          if (window.innerWidth < SIDENAV_DOCK_MIN_WIDTH) {
-                            setOpenSidenav(dispatch, false);
-                          }
-                        }}
-                      >
-                        {icon}
-                        <Typography
-                          color="inherit"
-                          className="font-medium capitalize"
-                        >
-                          {name}
-                        </Typography>
-                      </Button>
-                    )}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          ))}
-        </div>
+        <nav id="sidebar-menu" aria-label="Dashboard navigation" className="min-h-0 flex-1 overflow-y-auto m-4 pr-1">
+          {routes.map(({ layout, title, pages }, key) => {
+            const visiblePages = pages.filter((page) => !page.hideFromMenu && (!page.adminOnly || isAdmin()));
+            if (!visiblePages.length && !title) return null;
+            return (
+              <ul key={key} className="m-0 mb-4 flex list-none flex-col gap-1 p-0">
+                {title && (
+                  <li className="mx-3.5 mt-4 mb-2">
+                    <p
+                      className={`m-0 block font-sans text-sm font-black uppercase leading-normal opacity-75 antialiased ${
+                        isDarkSidenav ? "text-white" : "text-blue-gray-900"
+                      } dark:text-slate-400`}
+                    >
+                      {title}
+                    </p>
+                  </li>
+                )}
+                {visiblePages.map(({ icon, name, path }) => (
+                  <li key={name}>
+                    <NavLink
+                      id={`sidebar-link-${name.replace(/\s+/g, '-').toLowerCase()}`}
+                      to={`/${layout}${path}`}
+                      className={({ isActive }) =>
+                        `flex w-full select-none items-center gap-4 rounded-lg px-4 py-3 text-left font-sans text-xs font-bold capitalize no-underline transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:hover:bg-slate-800/80 ${
+                          isActive
+                            ? "!bg-brand-500 !text-white"
+                            : isDarkSidenav
+                              ? "text-white hover:bg-white/10 active:bg-white/30 dark:text-slate-300"
+                              : "text-blue-gray-500 hover:bg-blue-gray-500/10 active:bg-blue-gray-500/30 dark:text-slate-300"
+                        }`
+                      }
+                      onClick={() => {
+                        // Close mobile menu when item is clicked
+                        if (window.innerWidth < SIDENAV_DOCK_MIN_WIDTH) {
+                          setOpenSidenav(dispatch, false);
+                        }
+                      }}
+                    >
+                      {icon}
+                      <span className="block font-sans text-base font-medium leading-relaxed capitalize text-inherit antialiased">
+                        {name}
+                      </span>
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            );
+          })}
+        </nav>
       </aside>
     </>
   );

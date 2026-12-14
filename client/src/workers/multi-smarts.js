@@ -1,25 +1,6 @@
 /* Local-only structure matching. This classic worker keeps expensive SMARTS
  * matches off the UI thread and can be terminated at the caller's deadline.
- * No structures or patterns are sent to the CDN: only the RDKit runtime loads.
  */
-let rdkitPending;
-function loadSmartsRdkit() {
-  if (!rdkitPending) rdkitPending = (async () => {
-    let lastError;
-    for (const base of [
-      'https://unpkg.com/@rdkit/rdkit@2026.9.1/dist/',
-      'https://cdn.jsdelivr.net/npm/@rdkit/rdkit@2026.9.1/dist/',
-    ]) {
-      try {
-        importScripts(`${base}RDKit_minimal.js`);
-        return await self.initRDKitModule({ locateFile: (filename) => base + filename });
-      } catch (error) { lastError = error; }
-    }
-    throw lastError || new Error('RDKit could not load.');
-  })();
-  return rdkitPending;
-}
-
 // Exposed as a function so the real WASM matcher can be tested independently
 // of network/worker startup. Every query and molecule is freed on every path.
 async function matchSmartsRows(rdkit, patterns, rows, progress = () => {}) {
@@ -55,12 +36,14 @@ async function matchSmartsRows(rdkit, patterns, rows, progress = () => {}) {
       if ((index + 1) % 25 === 0) progress(index + 1);
     }
     return annotations;
-  } finally { queries.forEach((query) => query.delete()); }
+  } finally { for (const query of queries) query.delete(); }
 }
 
 self.onmessage = async ({ data }) => {
   try {
-    const rdkit = await loadSmartsRdkit();
+    const { script, wasm } = data.rdkitAssets;
+    importScripts(script);
+    const rdkit = await self.initRDKitModule({ locateFile: () => wasm });
     const annotations = await matchSmartsRows(rdkit, data.patterns, data.rows,
       (completed) => self.postMessage({ type: 'progress', completed }));
     self.postMessage({ type: 'result', annotations });

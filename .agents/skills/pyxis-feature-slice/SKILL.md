@@ -27,6 +27,10 @@ out. Removing staging keys must preserve root data in both stores. Chromium
 treats overrides on individual Storage instances as string writes.
 
 For startup changes run `test:staging-build` for the shared JavaScript budget.
+Check the shared and Home budgets. Keep the dashboard shell independent of
+Material Tailwind. Smoke-test menu keyboard focus, Escape and cart quantity.
+For Home check normal Enter adds a line, Ctrl/Command+Enter runs only enabled
+searches, and saved-search list/delete failures can be retried.
 Check direct Home entry, signed-out sign-in and History in a browser. Only Home
 entry should request the simulation chunk. For result rows verify pack choices
 and keyboard previews survive selection, including equal IDs across collections.

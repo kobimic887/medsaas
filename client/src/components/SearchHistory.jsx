@@ -67,18 +67,23 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
   const [filter, setFilter] = useState('');
   const [deleting, setDeleting] = useState('');
 
+  const [deleteError, setDeleteError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+
   const load = useCallback(async (signal) => {
     try {
       const params = new URLSearchParams({ limit: String(limit), ...(filter.trim() ? { search: filter.trim() } : {}) });
       const response = await fetch(`${API_CONFIG.buildApiUrl('/compound-searches')}?${params}`, { headers: authHeaders(), signal });
       const payload = await response.json().catch(() => null);
+      if (signal.aborted) return;
       if (!response.ok || !Array.isArray(payload?.items)) {
         setState((previous) => ({ ...previous, status: 'unavailable' }));
         return;
       }
       setState({ status: 'ready', items: payload.items, total: payload.total ?? payload.items.length });
     } catch (error) {
-      if (error.name !== 'AbortError') setState((previous) => ({ ...previous, status: 'unavailable' }));
+      if (!signal.aborted && error.name !== 'AbortError') setState((previous) => ({ ...previous, status: 'unavailable' }));
     }
   }, [limit, filter]);
 
@@ -87,28 +92,34 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => load(controller.signal), filter ? 250 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [active, load, filter]);
+  }, [active, load, filter, revision]);
 
   useEffect(() => {
-    const refresh = () => load();
     window.addEventListener(RECORDED_EVENT, refresh);
     return () => window.removeEventListener(RECORDED_EVENT, refresh);
-  }, [load]);
+  }, [refresh]);
 
   const remove = async (searchId) => {
+    setDeleteError('');
     setDeleting(searchId);
     try {
       const response = await fetch(API_CONFIG.buildApiUrl(`/compound-searches/${encodeURIComponent(searchId)}`), { method: 'DELETE', headers: authHeaders() });
-      if (response.ok || response.status === 404) {
-        setState((previous) => ({ ...previous, items: previous.items.filter((item) => item.searchId !== searchId), total: Math.max(0, previous.total - 1) }));
-      }
+      if (!response.ok && response.status !== 404) throw new Error('Delete failed');
+      setState((previous) => ({
+        ...previous,
+        items: previous.items.filter((item) => item.searchId !== searchId),
+        total: previous.items.some((item) => item.searchId === searchId) ? previous.total - 1 : previous.total,
+      }));
+      refresh();
+    } catch {
+      setDeleteError(searchId);
     } finally {
       setDeleting('');
     }
   };
 
   const empty = state.status === 'ready' && state.total === 0 && !filter;
-  if (!isPage && (state.status === 'unavailable' || empty)) return null;
+  if (!isPage && empty) return null;
 
   const headingId = isPage ? 'compound-search-history-heading' : 'search-history-heading';
   return (
@@ -129,7 +140,11 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
         </div>
       </div>
       {isPage && <p className="-mt-1 mb-3 text-xs text-slate-500 dark:text-slate-300">Every Home search is saved automatically: your 100 most recent distinct searches. Choose one to load it into Home.</p>}
-      {isPage && state.status === 'unavailable' && <p role="alert" className="text-sm text-red-700 dark:text-red-300">Saved searches could not be loaded. Try again later.</p>}
+      {state.status === 'unavailable' && (
+        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+          Saved searches could not be loaded. <button type="button" className="underline" onClick={refresh}>Retry loading</button>
+        </p>
+      )}
       {isPage && empty && <p className="text-sm text-slate-600 dark:text-slate-300">No saved searches yet. Searches you run on Home appear here.</p>}
       {(state.total > 5 || filter) && (
         <input
@@ -155,7 +170,12 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
                   {searchSourceLabel(item.source)} · {modeLabel}{Number.isFinite(item.settings?.threshold) && item.mode === 'similarity' ? ` ≥ ${item.settings.threshold.toFixed(1)}` : ''} · {relativeTime(item.lastRunAt)}{item.runCount > 1 ? ` · ${item.runCount} runs` : ''}
                 </span>
               </button>
-              <button type="button" aria-label={`Delete saved search ${item.queries[0]}`} disabled={deleting === item.searchId} onClick={() => remove(item.searchId)}
+              {deleteError === item.searchId && (
+                <span role="alert" className="text-xs text-red-700 dark:text-red-300">
+                  Couldn’t delete. <button type="button" className="underline" disabled={Boolean(deleting)} onClick={() => remove(item.searchId)}>Retry delete</button>
+                </span>
+              )}
+              <button type="button" aria-label={`Delete saved search ${item.queries[0]}`} disabled={Boolean(deleting)} onClick={() => remove(item.searchId)}
                 className={`shrink-0 rounded p-1 text-slate-400 transition-opacity hover:text-slate-900 disabled:opacity-40 dark:hover:text-slate-50 ${isPage ? '' : 'opacity-0 focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100'}`}>
                 <XMarkIcon className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

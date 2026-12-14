@@ -124,7 +124,11 @@ when a path or trap moves.
   index (file named Asinex_Virtual, not a supplier route), never part of `both`.
   Result selection never overwrites query text; docking uses selected rows, with
   query fallback only when none are selected and explicit DiffDock ligand precedence.
-  Structure previews depict exact SMILES with browser RDKit. Checkout currency is
+  Home query controls and result tables live in `client/src/pages/dashboard/simulation/`.
+  Keep Home and the dashboard shell free of eager Material Tailwind imports.
+  Structure previews and the SMARTS worker load the same pinned client RDKit
+  on demand via `client/src/utils/rdkitLoader.js`. Ship both hashed JS and WASM
+  with the frontend. Structure previews depict exact SMILES with browser RDKit. Checkout currency is
   automatic from the browser time zone (EU pays EUR, others USD). Stock uses
   Dmitry’s December 2025 USD list (1–10 tier, not LAS / LAS / PRO). Macrocycles
   use the Pyxis EUR workbook’s 1–3 tier; smallvirtual uses VPX. Convert only

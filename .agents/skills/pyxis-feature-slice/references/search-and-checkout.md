@@ -18,6 +18,10 @@ Tanimoto only and ranks one list; RPX + VPX stay one combined scan inside it. So
 supplier. Failed/new searches clear old rows and disable stale pagination.
 Retired catalog browsing cannot run from an owned source.
 
+Home controls and tables are in `client/src/pages/dashboard/simulation/`.
+The lazy loader in `client/src/utils/rdkitLoader.js` shares hashed, same-origin
+JS and WASM URLs with `client/src/workers/multi-smarts.js`. Verify a real
+preview, TPSA, and SMARTS match with external assets blocked.
 Result previews render the exact SMILES locally with the shared lazy RDKit loader;
 do not look up proprietary structures in PubChem or change their SMILES on failure.
 Identifier and SMILES cells open the preview on hover or keyboard focus. Stock and

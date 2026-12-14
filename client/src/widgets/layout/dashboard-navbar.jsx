@@ -1,19 +1,5 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  Navbar,
-  Typography,
-  Button,
-  IconButton,
-  Breadcrumbs,
-  Menu,
-  MenuHandler,
-  MenuList,
-  MenuItem,
-  Avatar,
-  Chip,
-  Alert,
-} from "@material-tailwind/react";
-import {
   BellIcon,
   CreditCardIcon,
   Bars3Icon,
@@ -32,6 +18,7 @@ import { useState, useEffect, useRef } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { withAppBase, IS_STAGING_BUILD } from "@/utils/appEnv";
 import { readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
+import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
 
 const NAVBAR_VALIDATE_TIMEOUT_MS = 15_000;
 const CART_FETCH_TIMEOUT_MS = 15_000;
@@ -349,52 +336,65 @@ Please contact the customer at ${userEmail} to process this order.
     navigate("/auth/sign-in", { replace: true });
   };
 
+  const iconButtonBase =
+    "relative inline-grid h-10 w-10 select-none place-items-center rounded-lg font-sans text-xs font-medium text-blue-gray-500 transition-all hover:bg-blue-gray-500/10 active:bg-blue-gray-500/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:pointer-events-none disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800/80";
+
+  const alertToneClass =
+    actionMessageType === "error"
+      ? "bg-red-500 text-white"
+      : actionMessageType === "warning"
+        ? "bg-amber-500 text-black"
+        : "bg-green-500 text-white";
+
   return (
-    <Navbar
+    <nav
       id="top-navbar"
-      color="white"
-      className="rounded-none border-b border-blue-gray-100 bg-white/95 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90"
-      fullWidth
-      blurred={true}
+      aria-label="Top bar"
+      className="block w-full max-w-full rounded-none border-b border-blue-gray-100 bg-white/95 px-4 py-3 text-blue-gray-900 shadow-md backdrop-blur backdrop-saturate-200 dark:border-slate-800 dark:bg-slate-950/90 dark:text-slate-100"
     >
       {actionMessage && (
         <div className="fixed right-4 top-20 z-[70] w-[min(24rem,calc(100vw-2rem))]" role="status" aria-live="polite">
-          <Alert
-            color={actionMessageType === "error" ? "red" : actionMessageType === "warning" ? "amber" : "green"}
-            dismissible
-            onClose={() => setActionMessage("")}
-          >
-            {actionMessage}
-          </Alert>
+          <div className={`relative block w-full rounded-lg py-4 pl-4 pr-11 font-sans text-base font-normal shadow-md ${alertToneClass}`}>
+            <div>{actionMessage}</div>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              className="absolute right-3 top-3 grid h-7 w-7 place-items-center rounded-md text-current opacity-85 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+              onClick={() => setActionMessage("")}
+            >
+              <XMarkIcon className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
       <div id="navbar-content" className="flex min-w-0 items-center justify-between gap-3 px-4">
         {/* Left Side - Mobile Menu Toggle and Breadcrumbs */}
         <div id="navbar-left" className="flex min-w-0 items-center gap-4">
           {/* Mobile Menu Toggle */}
-          <IconButton
+          <button
             id="mobile-menu-toggle"
-            variant="text"
-            color="blue-gray"
-            className="grid dark:text-slate-300 2xl:hidden"
+            type="button"
+            className={`${iconButtonBase} grid 2xl:hidden`}
             aria-label={openSidenav ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={openSidenav}
+            aria-controls="left-sidebar"
             onClick={() => setOpenSidenav(dispatch, !openSidenav)}
           >
             <Bars3Icon strokeWidth={3} className="h-6 w-6 text-blue-gray-500 dark:text-slate-300" />
-          </IconButton>
+          </button>
 
           {/* Current page label. The old parent crumb exposed the internal route
               layout name ("Dashboard") and raw slugs ("Deep-Similarity"). */}
           <div id="breadcrumbs" className="hidden min-w-0 lg:block">
-            <Breadcrumbs className="bg-transparent p-0">
-              <Typography
-                variant="small"
-                color="blue-gray"
-                className="truncate font-medium opacity-100 dark:text-slate-100"
-              >
-                {pageLabel}
-              </Typography>
-            </Breadcrumbs>
+            <nav aria-label="Breadcrumb" className="w-max">
+              <ol className="m-0 flex w-full list-none flex-wrap items-center rounded-md bg-transparent p-0">
+                <li className="flex items-center font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased">
+                  <span className="block truncate font-sans text-sm font-medium leading-normal text-blue-gray-900 opacity-100 antialiased dark:text-slate-100">
+                    {pageLabel}
+                  </span>
+                </li>
+              </ol>
+            </nav>
           </div>
         </div>
 
@@ -417,11 +417,10 @@ Please contact the customer at ${userEmail} to process this order.
         {/* Right Side - Actions and User Menu */}
         <div id="navbar-right" className="flex shrink-0 items-center gap-2">
           {/* Mobile Search Toggle */}
-          <IconButton
+          <button
             id="mobile-search-toggle"
-            variant="text"
-            color="blue-gray"
-            className="grid dark:text-slate-300 md:hidden"
+            type="button"
+            className={`${iconButtonBase} grid md:hidden`}
             aria-label={showMobileSearch ? "Close page finder" : "Open page finder"}
             aria-expanded={showMobileSearch}
             onClick={() => setShowMobileSearch(!showMobileSearch)}
@@ -431,25 +430,24 @@ Please contact the customer at ${userEmail} to process this order.
             ) : (
               <MagnifyingGlassIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
             )}
-          </IconButton>
+          </button>
 
           {/* Simulation Tokens Display */}
           <div className="hidden items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 dark:border-blue-500/30 dark:bg-blue-950/50 md:flex">
             <svg aria-hidden="true" className="h-4 w-4 text-blue-600 dark:text-blue-300" fill="currentColor" viewBox="0 0 20 20">
               <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
             </svg>
-            <Typography variant="small" color="blue-gray" className="font-medium dark:text-slate-200">
-             Remaining Tokens: {user.simulationTokens}
-            </Typography>
+            <span className="block font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-200">
+              Remaining Tokens: {user.simulationTokens}
+            </span>
           </div>
 
-          <IconButton
+          <button
             id="theme-toggle-button"
-            variant="text"
-            color="blue-gray"
+            type="button"
             aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
             title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-            className="dark:text-slate-300"
+            className={iconButtonBase}
             onClick={toggleTheme}
           >
             {isDark ? (
@@ -457,172 +455,201 @@ Please contact the customer at ${userEmail} to process this order.
             ) : (
               <MoonIcon className="h-5 w-5 text-blue-gray-500" />
             )}
-          </IconButton>
+          </button>
 
           {/* Cart Menu */}
-          <Menu dismiss={{ itemPress: false }}>
-            <MenuHandler>
-              <IconButton id="cart-menu-button" variant="text" color="blue-gray" className="dark:text-slate-300" aria-label={`Open molecule cart with ${cartItems.length} items`}>
-                <div className="relative">
-                  <CreditCardIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
-                  {cartItems.length > 0 && (
-                    <Chip
-                      value={cartItems.length}
-                      size="sm"
-                      className="absolute -top-2 -right-2 h-5 w-5 bg-red-500 text-white text-xs flex items-center justify-center"
-                    />
-                  )}
-                </div>
-              </IconButton>
-            </MenuHandler>
-            <MenuList id="cart-menu-list" className="w-96 max-w-[calc(100vw-2rem)] border-0 bg-white shadow-lg dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-              <div className="border-b border-blue-gray-100 p-3 dark:border-slate-800">
-                <Typography variant="h6" color="blue-gray" className="dark:text-slate-50">
-                  Molecule Cart ({cartItems.length} {cartItems.length === 1 ? 'item' : 'items'})
-                </Typography>
-                <div className="flex justify-between items-center mt-1">
-                  <Typography variant="small" color="blue-gray" className="font-normal dark:text-slate-300">
-                    Total Amount: {cartItems.reduce((sum, item) => sum + (item.amountMg || item.amount || 0) * (item.quantity || 1), 0)}mg
-                  </Typography>
-                  <Typography variant="small" className="font-bold text-lg text-brand-500">
-                    Total: {shopMoney(Math.round(cartTotal * 100), shopCurrency())}
-                  </Typography>
-                </div>
-              </div>
-              <div className="max-h-64 overflow-y-auto">
-                {cartItems.length === 0 ? (
-                  <div className="p-4 text-center">
-                    <Typography variant="small" color="blue-gray" className="font-normal dark:text-slate-300">
-                      Your cart is empty
-                    </Typography>
-                  </div>
-                ) : (
-                  cartItems.map((item, index) => (
-                    <div key={index} className="flex items-center justify-between border-b border-blue-gray-50 p-3 dark:border-slate-800 dark:text-slate-100">
-                      <div className="flex-1">
-                        <Typography variant="small" color="blue-gray" className="font-medium dark:text-slate-100">
-                          {item.name || `Molecule ${index + 1}`}
-                        </Typography>
-                        <div className="flex items-center gap-2 mt-1">
-                          <Typography variant="small" color="blue-gray" className="text-xs font-normal dark:text-slate-300">
-                            {item.amountMg || item.amount} mg × {item.quantity || 1}
-                          </Typography>
-                          <Typography variant="small" className="font-bold text-xs text-brand-500">
-                            {isOwnedCartItem(item) ? shopMoney(shopUnitCents(item) * item.quantity, shopCurrency()) : 'Unavailable legacy item'}
-                          </Typography>
-                        </div>
-                        {isOwnedCartItem(item) && <label className="mt-2 flex items-center gap-2 text-xs">Packs
-                          <select aria-label={`Quantity for ${item.name}`} value={item.quantity} disabled={cartAction !== null} onChange={(event) => updateQuantity(index, Number(event.target.value))} className="rounded border bg-white p-1 text-slate-900 dark:bg-slate-800 dark:text-white">
-                            {Array.from({ length: 10 }, (_, index) => index + 1).map((quantity) => <option key={quantity} value={quantity}>{quantity}</option>)}
-                          </select>
-                        </label>}
-                        {item.smiles && (
-                          <Typography variant="small" color="gray" className="max-w-48 truncate font-mono text-xs dark:text-slate-400">
-                            {item.smiles.length > 30 ? `${item.smiles.substring(0, 30)}...` : item.smiles}
-                          </Typography>
-                        )}
-                      </div>
-                      <IconButton
-                        variant="text"
-                        color="red"
-                        size="sm"
-                        aria-label={`Remove ${item.name || `molecule ${index + 1}`} from cart`}
-                        disabled={cartAction !== null}
-                        onClick={() => removeFromCart(index)}
-                      >
-                        <TrashIcon className="h-4 w-4" />
-                      </IconButton>
-                    </div>
-                  ))
+          <NavbarDropdown
+            id="cart-menu-list"
+            triggerId="cart-menu-button"
+            triggerLabel={`Open molecule cart with ${cartItems.length} items`}
+            triggerClassName={iconButtonBase}
+            panelRole="dialog"
+            mobilePinRight
+            closeOnSelect={false}
+            panelClassName="w-96 max-w-[calc(100vw-2rem)] border-0 bg-white shadow-lg dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+            trigger={
+              <div className="relative">
+                <CreditCardIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
+                {cartItems.length > 0 && (
+                  <span className="absolute -top-2 -right-2 flex h-5 w-5 select-none items-center justify-center rounded-md bg-red-500 font-sans text-xs font-bold leading-none text-white">
+                    {cartItems.length}
+                  </span>
                 )}
               </div>
-              <button type="button" className="w-full p-3 text-left text-sm font-semibold text-teal-700 dark:text-teal-300" onClick={() => navigate('/dashboard/compound-orders')}>View compound orders</button>
-              {cartItems.length > 0 && (
-                <div className="space-y-2 border-t border-blue-gray-100 p-3 dark:border-slate-800">
-                  <div className="space-y-1 text-xs">
-                    <p>Up to 3 distinct compounds per order.</p>
-                    <p>{shopConfig?.shippingNote || 'Shipping terms will be shown when you review your order.'}</p>
+            }
+          >
+            {({ close }) => (
+              <>
+                <div className="border-b border-blue-gray-100 p-3 dark:border-slate-800">
+                  <h6 className="m-0 block font-sans text-base font-semibold leading-relaxed tracking-normal text-blue-gray-900 antialiased dark:text-slate-50">
+                    Molecule Cart ({cartItems.length} {cartItems.length === 1 ? 'item' : 'items'})
+                  </h6>
+                  <div className="mt-1 flex items-center justify-between">
+                    <p className="m-0 block font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased dark:text-slate-300">
+                      Total Amount: {cartItems.reduce((sum, item) => sum + (item.amountMg || item.amount || 0) * (item.quantity || 1), 0)}mg
+                    </p>
+                    <p className="m-0 block font-sans text-lg font-bold leading-normal text-brand-500 antialiased">
+                      Total: {shopMoney(Math.round(cartTotal * 100), shopCurrency())}
+                    </p>
                   </div>
-                  <Button 
-                    fullWidth 
-                    color="blue" 
-                    size="sm"
-                    onClick={() => navigate('/dashboard/review-order')}
-                    disabled={cartAction !== null || shopConfig?.enabled === false || cartItems.some((item) => !isOwnedCartItem(item))}
-                  >
-                    Review order
-                  </Button>
-                  <Button
-                    fullWidth
-                    size="sm"
-                    onClick={handleSendEnquiry}
-                    disabled={cartAction !== null}
-                    className="bg-brand-500 text-white shadow-md shadow-brand-500/20 hover:shadow-lg hover:shadow-brand-500/40 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none"
-                  >
-                    {cartAction === "enquiry" ? "Sending enquiry…" : "Send Enquiry"}
-                  </Button>
                 </div>
-              )}
-            </MenuList>
-          </Menu>
+                <div className="max-h-64 overflow-y-auto">
+                  {cartItems.length === 0 ? (
+                    <div className="p-4 text-center">
+                      <p className="m-0 block font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased dark:text-slate-300">
+                        Your cart is empty
+                      </p>
+                    </div>
+                  ) : (
+                    cartItems.map((item, index) => (
+                      <div key={index} className="flex items-center justify-between border-b border-blue-gray-50 p-3 dark:border-slate-800 dark:text-slate-100">
+                        <div className="flex-1">
+                          <p className="m-0 block font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-100">
+                            {item.name || `Molecule ${index + 1}`}
+                          </p>
+                          <div className="mt-1 flex items-center gap-2">
+                            <span className="block font-sans text-xs font-normal leading-normal text-blue-gray-900 antialiased dark:text-slate-300">
+                              {item.amountMg || item.amount} mg × {item.quantity || 1}
+                            </span>
+                            <span className="block font-sans text-xs font-bold leading-normal text-brand-500 antialiased">
+                              {isOwnedCartItem(item) ? shopMoney(shopUnitCents(item) * item.quantity, shopCurrency()) : 'Unavailable legacy item'}
+                            </span>
+                          </div>
+                          {isOwnedCartItem(item) && <label className="mt-2 flex items-center gap-2 text-xs">Packs
+                            <select aria-label={`Quantity for ${item.name}`} value={item.quantity} disabled={cartAction !== null} onChange={(event) => updateQuantity(index, Number(event.target.value))} className="rounded border bg-white p-1 text-slate-900 dark:bg-slate-800 dark:text-white">
+                              {Array.from({ length: 10 }, (_, idx) => idx + 1).map((quantity) => <option key={quantity} value={quantity}>{quantity}</option>)}
+                            </select>
+                          </label>}
+                          {item.smiles && (
+                            <p className="m-0 block max-w-48 truncate font-mono text-xs font-light leading-normal text-gray-700 antialiased dark:text-slate-400">
+                              {item.smiles.length > 30 ? `${item.smiles.substring(0, 30)}...` : item.smiles}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.name || `molecule ${index + 1}`} from cart`}
+                          disabled={cartAction !== null}
+                          onClick={() => removeFromCart(index)}
+                          className="inline-grid h-8 w-8 shrink-0 select-none place-items-center rounded-lg text-red-500 transition-all hover:bg-red-500/10 active:bg-red-500/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:pointer-events-none disabled:opacity-50"
+                        >
+                          <TrashIcon className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="w-full p-3 text-left text-sm font-semibold text-teal-700 hover:bg-blue-gray-50/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-500 dark:text-teal-300 dark:hover:bg-slate-800"
+                  onClick={() => {
+                    close();
+                    navigate('/dashboard/compound-orders');
+                  }}
+                >
+                  View compound orders
+                </button>
+                {cartItems.length > 0 && (
+                  <div className="space-y-2 border-t border-blue-gray-100 p-3 dark:border-slate-800">
+                    <div className="space-y-1 text-xs">
+                      <p className="m-0">Up to 3 distinct compounds per order.</p>
+                      <p className="m-0">{shopConfig?.shippingNote || 'Shipping terms will be shown when you review your order.'}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close();
+                        navigate('/dashboard/review-order');
+                      }}
+                      disabled={cartAction !== null || shopConfig?.enabled === false || cartItems.some((item) => !isOwnedCartItem(item))}
+                      className="block w-full select-none rounded-lg bg-blue-500 px-4 py-2 text-center font-sans text-xs font-bold uppercase text-white shadow-md shadow-blue-500/20 transition-all hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 active:opacity-[0.85] active:shadow-none disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none"
+                    >
+                      Review order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSendEnquiry}
+                      disabled={cartAction !== null}
+                      className="block w-full select-none rounded-lg bg-brand-500 px-4 py-2 text-center font-sans text-xs font-bold uppercase text-white shadow-md shadow-brand-500/20 transition-all hover:shadow-lg hover:shadow-brand-500/40 focus:opacity-[0.85] focus:shadow-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 active:opacity-[0.85] active:shadow-none disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none"
+                    >
+                      {cartAction === "enquiry" ? "Sending enquiry…" : "Send Enquiry"}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </NavbarDropdown>
 
           {/* Notifications Menu */}
-          <Menu>
-            <MenuHandler>
-              <IconButton id="notifications-menu-button" variant="text" color="blue-gray" className="dark:text-slate-300" aria-label="Open notifications">
-                <BellIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
-              </IconButton>
-            </MenuHandler>
-            <MenuList id="notifications-menu-list" className="w-max border-0 bg-white dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-              <MenuItem className="dark:hover:bg-slate-800">No new notifications</MenuItem>
-            </MenuList>
-          </Menu>
+          <NavbarDropdown
+            id="notifications-menu-list"
+            triggerId="notifications-menu-button"
+            triggerLabel="Open notifications"
+            triggerClassName={iconButtonBase}
+            panelRole="menu"
+            panelClassName="w-max border-0 bg-white dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+            trigger={<BellIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />}
+          >
+            {({ select }) => (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={select()}
+                className="block w-full cursor-pointer select-none rounded-md px-3 pt-[9px] pb-2 text-start leading-tight text-inherit outline-none transition-all hover:bg-blue-gray-50 hover:bg-opacity-80 hover:text-blue-gray-900 focus:bg-blue-gray-50 focus:bg-opacity-80 focus:text-blue-gray-900 dark:hover:bg-slate-800 dark:hover:text-slate-100 dark:focus:bg-slate-800 dark:focus:text-slate-100"
+              >
+                No new notifications
+              </button>
+            )}
+          </NavbarDropdown>
 
           {/* User Menu */}
-          <Menu>
-            <MenuHandler>
-              <Button
-                id="user-menu-button"
-                variant="text"
-                color="blue-gray"
-                className="flex items-center gap-2 rounded-full py-0.5 pr-2 pl-0.5 dark:text-slate-300 lg:ml-auto"
-              >
-                <Avatar
-                  variant="circular"
-                  size="sm"
+          <NavbarDropdown
+            id="user-menu-list"
+            triggerId="user-menu-button"
+            triggerClassName="flex select-none items-center gap-2 rounded-full py-0.5 pr-2 pl-0.5 font-sans text-xs font-bold text-blue-gray-500 transition-all hover:bg-blue-gray-500/10 active:bg-blue-gray-500/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:text-slate-300 dark:hover:bg-slate-800/80 lg:ml-auto"
+            triggerLabel={`Open user menu${user.name ? ` for ${user.name}` : ""}`}
+            panelRole="menu"
+            panelClassName="bg-white p-1 dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+            trigger={
+              <>
+                <img
                   alt="User Avatar"
-                  className="border border-gray-900 p-0.5"
                   src={withAppBase("/img/team-1.jpeg")}
+                  className="relative inline-block h-9 w-9 !rounded-full border border-gray-900 object-cover object-center p-0.5"
                 />
-                <Typography
-                  variant="small"
-                  color="blue-gray"
-                  className="hidden font-medium dark:text-slate-100 lg:block"
+                <span className="hidden font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-100 lg:block">
+                  {user.name}
+                </span>
+              </>
+            }
+          >
+            {({ select }) => (
+              <>
+                <div className="border-b border-blue-gray-100 p-2 dark:border-slate-800">
+                  <p className="m-0 block font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-100">
+                    {user.name}
+                  </p>
+                  <p className="m-0 block font-sans text-xs font-normal leading-normal tabular-nums text-blue-gray-900 antialiased dark:text-slate-300">
+                    Simulation Tokens: {user.simulationTokens}
+                  </p>
+                </div>
+                {/* The Profile entry is gone with the page it opened. It was Creative Tim
+                    filler — fabricated colleagues with stock photos and dead reply buttons,
+                    social-network toggles, an invented bio — and nothing on it was this
+                    product's. The two facts it did carry that users want, name and token
+                    balance, are already in this menu directly above. */}
+                <hr className="my-2 border-blue-gray-50 dark:border-slate-800" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md px-3 pt-[9px] pb-2 text-start leading-tight text-red-500 outline-none transition-all hover:bg-blue-gray-50 hover:bg-opacity-80 focus:bg-blue-gray-50 focus:bg-opacity-80 dark:hover:bg-slate-800 dark:focus:bg-slate-800"
+                  onClick={select(logout)}
                 >
-                  {user.name}
-                </Typography>
-              </Button>
-            </MenuHandler>
-            <MenuList id="user-menu-list" className="bg-white p-1 dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-              <div className="border-b border-blue-gray-100 p-2 dark:border-slate-800">
-                <Typography variant="small" color="blue-gray" className="font-medium dark:text-slate-100">
-                  {user.name}
-                </Typography>
-                <Typography variant="small" color="blue-gray" className="text-xs font-normal tabular-nums dark:text-slate-300">
-                  Simulation Tokens: {user.simulationTokens}
-                </Typography>
-              </div>
-              {/* The Profile entry is gone with the page it opened. It was Creative Tim
-                  filler — fabricated colleagues with stock photos and dead reply buttons,
-                  social-network toggles, an invented bio — and nothing on it was this
-                  product's. The two facts it did carry that users want, name and token
-                  balance, are already in this menu directly above. */}
-              <hr className="my-2 border-blue-gray-50 dark:border-slate-800" />
-              <MenuItem className="flex items-center gap-2 text-red-500 dark:hover:bg-slate-800" onClick={logout}>
-                Sign Out
-              </MenuItem>
-            </MenuList>
-          </Menu>
+                  Sign Out
+                </button>
+              </>
+            )}
+          </NavbarDropdown>
         </div>
       </div>
       {showMobileSearch && (
@@ -659,7 +686,7 @@ Please contact the customer at ${userEmail} to process this order.
           </nav>
         </div>
       )}
-    </Navbar>
+    </nav>
   );
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { withAppBase } from '@/utils/appEnv';
+import workerUrl from '../workers/multi-smarts.js?worker&url';
+import { rdkitAssets } from '@/utils/rdkitLoader';
 import { MACROCYCLE_SMARTS_TEXT } from '@/data/macrocycleSmarts';
 import { MAX_SMARTS_FILE_BYTES, MAX_SMARTS_ROWS, parseMultiSmarts, resultSmiles } from '@/utils/multiSmarts';
 
@@ -50,7 +51,7 @@ export function MultiSmartsFilter({ rows, active = true, onChange, onFilteringCh
       setResult(null);
     };
     try {
-      worker = new Worker(withAppBase('/workers/multi-smarts.js'));
+      worker = new Worker(workerUrl);
       setStatus('Checking');
       setProgress(0);
       setError('');
@@ -69,7 +70,7 @@ export function MultiSmartsFilter({ rows, active = true, onChange, onFilteringCh
         setStatus('Complete');
       };
       worker.onerror = () => fail('The local chemistry worker could not load. Please retry; no filter was applied.');
-      worker.postMessage({ patterns: applied, rows: rows.map(resultSmiles) });
+      worker.postMessage({ rdkitAssets, patterns: applied, rows: rows.map(resultSmiles) });
     } catch { fail('Your browser could not start local SMARTS matching; no filter was applied.'); }
     return () => { cancelled = true; clearTimeout(deadline); worker?.terminate(); };
   }, [rows, applied, active]);

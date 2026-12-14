@@ -5,11 +5,11 @@ import vm from 'node:vm';
 import { MACROCYCLE_SMARTS_TEXT } from '../client/src/data/macrocycleSmarts.js';
 import { parseMultiSmarts, resultSmiles, selectVisibleSmartsRows, smartsVisibleIndices } from '../client/src/utils/multiSmarts.js';
 
-const require = createRequire(new URL('../server/package.json', import.meta.url));
+const require = createRequire(new URL('../client/package.json', import.meta.url));
 const rdkit = await require(process.env.RDKIT_MODULE || '@rdkit/rdkit')();
 const worker = { self: {} };
 vm.createContext(worker);
-vm.runInContext(readFileSync(new URL('../client/public/workers/multi-smarts.js', import.meta.url), 'utf8'), worker);
+vm.runInContext(readFileSync(new URL('../client/src/workers/multi-smarts.js', import.meta.url), 'utf8'), worker);
 const matchRows = async (patterns, rows) => JSON.parse(JSON.stringify(await worker.matchSmartsRows(rdkit, patterns, rows)));
 
 const patterns = parseMultiSmarts(MACROCYCLE_SMARTS_TEXT);

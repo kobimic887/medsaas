@@ -1,13 +1,10 @@
 import React, { Suspense, useState } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
-import {
-  Sidenav,
-  DashboardNavbar,
-  Footer,
-} from "@/widgets/layout";
+import { Sidenav } from "@/widgets/layout/sidenav";
+import { DashboardNavbar } from "@/widgets/layout/dashboard-navbar";
+import { Footer } from "@/widgets/layout/footer";
 import routes from "@/routes";
-import { ThemeProvider } from "@material-tailwind/react";
 import { useMaterialTailwindController, MaterialTailwindControllerProvider } from "@/context";
 import { useBranding } from "@/hooks/useBranding";
 import { SkipLink } from "@/components/SkipLink";
@@ -55,16 +52,15 @@ function DashboardRouteBoundary({ children }) {
   return <DashboardErrorBoundary key={pathname}>{children}</DashboardErrorBoundary>;
 }
 
-// The providers Material Tailwind needs live here rather than in main.jsx, so the
-// library is pulled in with this lazy chunk instead of the entry. DashboardShell
-// consumes the controller, so it has to sit *below* the provider — hence the split.
+// The sidenav controller lives here rather than in main.jsx, and lazy pages
+// that still use Material Tailwind fall back to its built-in default theme
+// context without forcing the dashboard shell to bundle @material-tailwind/react.
+// DashboardShell consumes the controller, so it has to sit *below* the provider.
 export function Dashboard() {
   return (
-    <ThemeProvider>
-      <MaterialTailwindControllerProvider>
-        <DashboardShell />
-      </MaterialTailwindControllerProvider>
-    </ThemeProvider>
+    <MaterialTailwindControllerProvider>
+      <DashboardShell />
+    </MaterialTailwindControllerProvider>
   );
 }
 

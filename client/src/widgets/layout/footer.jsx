@@ -1,5 +1,4 @@
 import PropTypes from "prop-types";
-import { Typography } from "@material-tailwind/react";
 
 export function Footer({ brandName, brandLink, routes }) {
   const year = new Date().getFullYear();
@@ -7,7 +6,7 @@ export function Footer({ brandName, brandLink, routes }) {
   return (
     <footer className="w-full border-t border-blue-gray-100 bg-gray-100/90 py-3 dark:border-slate-800 dark:bg-slate-950/95 dark:text-slate-300">
       <div className="flex w-full flex-wrap items-center justify-center gap-6 px-2 md:justify-between">
-        <Typography variant="small" className="font-normal text-inherit">
+        <p className="m-0 block font-sans text-sm font-normal leading-normal text-inherit antialiased">
           &copy; {year}{" "}
           <a
             href={brandLink}
@@ -26,20 +25,18 @@ export function Footer({ brandName, brandLink, routes }) {
           >
             Outwize inc
           </a>
-        </Typography>
-        <ul className="flex items-center gap-4">
+        </p>
+        <ul className="m-0 flex list-none items-center gap-4 p-0">
           {routes.map(({ name, path }) => (
             <li key={name}>
-              <Typography
-                as="a"
+              <a
                 href={path}
                 target="_blank"
                 rel="noopener noreferrer"
-                variant="small"
-                className="px-1 py-0.5 font-normal text-inherit transition-colors hover:text-blue-500 dark:hover:text-brand-300"
+                className="block px-1 py-0.5 font-sans text-sm font-normal leading-normal text-inherit antialiased transition-colors hover:text-blue-500 dark:hover:text-brand-300"
               >
                 {name}
-              </Typography>
+              </a>
             </li>
           ))}
         </ul>

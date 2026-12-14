@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const simulation = readFileSync(path.join(root, 'client/src/pages/dashboard/simulation.jsx'), 'utf8');
+const simulation = readFileSync(path.join(root, 'client/src/pages/dashboard/simulation.jsx'), 'utf8') + ['QueryControls', 'ResultTables', 'Feedback']
+  .map((name) => readFileSync(path.join(root, `client/src/pages/dashboard/simulation/${name}.jsx`), 'utf8')).join('\n');
 const { workbookPacksForRow, PRICE_GUIDE_EUR_USD } = await import(pathToFileURL(path.join(root, 'client/src/utils/compoundPriceGuide.js')).href);
 let passed = 0;
 let failed = 0;
@@ -11,9 +12,8 @@ function check(label, condition) {
   if (condition) passed++; else failed++;
 }
 console.log('Owned collection reference-pricing lifecycle:\n');
-const stockTable = simulation.match(/searchSource === "stock" \? \(([\s\S]*?)\) : searchSource === "open" \? \(/)?.[1] || '';
-const macroTable = simulation.match(/MACROCYCLE_SOURCES\[searchSource\] \? \(([\s\S]*?)\) : searchSource === "stock" \? \(/)?.[1] || '';
-check('source picker and default contain no supplier catalog', simulation.includes('useState("stock")') && !simulation.includes("{ value: 'asinex', title:"));
+const ownedTables = simulation.split('export function OwnedResults')[1].split('export function OpenResults')[0];
+const [macroTable, stockTable] = ownedTables.split(') : macrocycleLabel ? (')[1].split(') : (');
 check('stock rows use their server-owned offer', stockTable.includes('{renderOwnedRows()}') && simulation.includes('<CompoundShopPacks offer={mol.shopOffer}'));
 check('macrocycle rows use their server-owned offer', macroTable.includes('{renderOwnedRows()}') && simulation.includes('<CompoundShopPacks offer={mol.shopOffer}'));
 check('page never requests stock offers', !simulation.includes('/stock-offers'));

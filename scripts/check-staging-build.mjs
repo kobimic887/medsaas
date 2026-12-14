@@ -70,6 +70,26 @@ const allJs = fs.readdirSync(distAssets)
   .filter((f) => f.endsWith('.js'))
   .map((f) => fs.readFileSync(path.join(distAssets, f), 'utf8'))
   .join('\n');
+// Follow static imports only. Home must not pull other routes' UI library or
+// chemistry runtime into the initial load. The browser exercises lazy requests.
+const homeFiles = new Set();
+function collectStatic(file) {
+  if (homeFiles.has(file)) return;
+  homeFiles.add(file);
+  const source = fs.readFileSync(path.join(distAssets, file), 'utf8');
+  for (const match of source.matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)) collectStatic(match[1]);
+}
+const assets = fs.readdirSync(distAssets);
+for (const file of assets.filter((name) => /^(dashboard|simulation|routes)-.*\.js$/.test(name))) collectStatic(file);
+for (const href of initialJs) collectStatic(path.basename(href));
+const homeBytes = [...homeFiles].reduce((sum, name) => sum + fs.statSync(path.join(distAssets, name)).size, 0);
+check('Home and shell static imports stay under 480 KiB',
+  [...homeFiles].some((name) => name.startsWith('simulation-')) && homeBytes < 480 * 1024, String(homeBytes));
+for (const ext of ['js', 'wasm']) {
+  const file = assets.find((name) => name.startsWith('RDKit_minimal-') && name.endsWith('.' + ext));
+  check('RDKit ' + ext + ' is local, compressed and lazy', file && assets.includes(file + '.br')
+    && assets.includes(file + '.gz') && allJs.includes('/staging/assets/' + file) && !homeFiles.has(file));
+}
 check('staging namespace prefix present', allJs.includes('pxstg__'));
 check('folding history client present', allJs.includes('folding-history'));
 
