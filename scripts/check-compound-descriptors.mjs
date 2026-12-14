@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import {
+  DESCRIPTOR_CACHE_LIMIT,
+  calculateCompoundDescriptors,
+  loadCompoundDescriptors,
+  peekCompoundDescriptors,
+} from '../client/src/utils/compoundDescriptors.js';
+
+const json = JSON.stringify({ defaults: { atom: { z: 6, impHs: 0, chg: 0 } }, molecules: [{ atoms: [{ impHs: 4 }] }] });
+let parsed = [];
+let deleted = 0;
+function fakeRdkit(costMs = 0) {
+  return {
+    get_mol: (smiles) => {
+      parsed.push(smiles);
+      const end = performance.now() + costMs;
+      while (performance.now() < end) { /* simulate synchronous WASM work */ }
+      return {
+        is_valid: () => !smiles.startsWith('bad'),
+        get_json: () => json,
+        get_descriptors: () => JSON.stringify({ amw: 16.043, tpsa: 0 }),
+        delete: () => { deleted++; },
+      };
+    },
+  };
+}
+const counted = (rdkit) => {
+  const loader = async () => { loader.calls++; return rdkit; };
+  loader.calls = 0;
+  return loader;
+};
+const loadAll = (keys, loader, options) => Promise.allSettled(keys.map((key) => loadCompoundDescriptors(key, loader, options)));
+const keys = (prefix, length) => Array.from({ length }, (_, index) => `${prefix}-${index}`);
+
+// A bulk load parses each structure once, yields to other tasks and isolates bad rows.
+const rdkit = fakeRdkit(1);
+const bulk = counted(rdkit);
+const bulkKeys = [...keys('bulk', 100), 'bad-row', 'bulk-0'];
+let done = false;
+let ranDuringLoad = false;
+setImmediate(() => { ranDuringLoad = !done; });
+const results = await loadAll(bulkKeys, bulk);
+done = true;
+assert.equal(ranDuringLoad, true, 'bulk work must yield before finishing');
+assert.equal(bulk.calls, 1);
+assert.equal(parsed.length, 101);
+assert.equal(deleted, 101);
+assert.deepEqual(results.map((result) => result.status).filter((status) => status === 'rejected'), ['rejected']);
+assert.equal(results[100].status, 'rejected');
+assert.deepEqual(results[0].value, calculateCompoundDescriptors(rdkit, 'bulk-0'));
+assert.equal(peekCompoundDescriptors('bulk-0'), results[0].value);
+assert.equal(peekCompoundDescriptors('bad-row'), undefined);
+
+// Failed rows and failed runtime loads are not cached.
+parsed = [];
+await loadAll(['bad-row'], bulk);
+assert.deepEqual(parsed, ['bad-row']);
+let attempts = 0;
+const flaky = async () => { if (attempts++ === 0) throw new Error('offline'); return fakeRdkit(); };
+assert.deepEqual((await loadAll(['retry-a', 'retry-b'], flaky)).map((result) => result.status), ['rejected', 'rejected']);
+assert.deepEqual((await loadAll(['retry-a', 'retry-b'], flaky)).map((result) => result.status), ['fulfilled', 'fulfilled']);
+const throwing = () => { throw new Error('no runtime'); };
+assert.equal((await loadAll(['sync-throw'], throwing))[0].status, 'rejected');
+
+// Rows that left the screen are dropped, but not when another caller still needs them.
+parsed = [];
+const gone = new AbortController();
+const abandoned = loadAll(['gone-only', 'gone-shared'], counted(fakeRdkit()), { signal: gone.signal });
+const exported = loadCompoundDescriptors('gone-shared');
+gone.abort();
+assert.deepEqual((await abandoned).map((result) => result.status), ['rejected', 'fulfilled']);
+assert.equal((await exported).formula, 'CH4');
+assert.deepEqual(parsed, ['gone-shared']);
+assert.equal((await loadAll(['gone-only'], counted(fakeRdkit())))[0].status, 'fulfilled');
+
+// The cache is bounded, keeps a full loaded list and evicts the least recently used row.
+const small = counted(fakeRdkit());
+await loadAll(keys('full', DESCRIPTOR_CACHE_LIMIT), small);
+assert.ok(peekCompoundDescriptors('full-0'));
+await loadAll(['full-0', 'one-more'], small);
+assert.ok(peekCompoundDescriptors('full-0'));
+assert.equal(peekCompoundDescriptors('full-1'), undefined);
+
+console.log('compound descriptor batching checks passed');

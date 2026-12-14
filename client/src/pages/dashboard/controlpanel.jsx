@@ -1,21 +1,6 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Typography,
-  Card,
-  CardHeader,
-  CardBody,
-  IconButton,
-  Menu,
-  MenuHandler,
-  MenuList,
-  MenuItem,
-  Chip,
-  Spinner,
-  Alert,
-  Button,
-} from "@material-tailwind/react";
-import {
   EllipsisVerticalIcon,
   ArrowDownTrayIcon,
   CheckIcon,
@@ -27,6 +12,182 @@ import { LinkFragmentHistory } from "@/components/LinkFragmentHistory";
 import { SearchHistory, queueSavedSearchRestore } from "@/components/SearchHistory";
 
 const CONTROL_PANEL_FETCH_TIMEOUT_MS = 15_000;
+
+// Plain-markup equivalents of the Material Tailwind components this page used
+// (same utility classes, conflicts already resolved), so History does not pull
+// @material-tailwind/react into its chunk.
+const TEXT_SMALL = "block antialiased font-sans text-sm font-light leading-normal";
+const TEXT_SMALL_MONO = "block antialiased text-sm font-light leading-normal text-gray-700 font-mono dark:text-slate-400";
+const BUTTON_BASE =
+  "align-middle select-none font-sans font-bold text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none rounded-lg";
+const BUTTON_FILLED_BLUE =
+  "bg-blue-500 text-white shadow-md shadow-blue-500/20 hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none";
+const BUTTON_OUTLINED_BLUE =
+  "border border-blue-500 text-blue-500 hover:opacity-75 focus:ring focus:ring-blue-200 active:opacity-[0.85]";
+const BUTTON_OUTLINED_GRAY =
+  "border border-gray-900 text-gray-900 hover:opacity-75 focus:ring focus:ring-gray-300 active:opacity-[0.85]";
+const STATUS_CHIP_GRADIENTS = {
+  green: "from-green-600 to-green-400",
+  blue: "from-blue-600 to-blue-400",
+  red: "from-red-600 to-red-400",
+  gray: "from-gray-900 to-gray-800",
+};
+const ALERT_TONES = {
+  red: "bg-red-500",
+  blue: "bg-blue-500",
+};
+
+const score = (value) => (value ? value.toFixed(3) : "N/A");
+
+function Notice({ tone, className = "", children }) {
+  return (
+    <div
+      role="alert"
+      className={`relative flex w-full text-base px-4 py-4 rounded-lg ${ALERT_TONES[tone]} text-white ${className}`}
+    >
+      <div className="mr-12">{children}</div>
+    </div>
+  );
+}
+
+function CloseButton({ onClick }) {
+  return (
+    <button
+      type="button"
+      aria-label="Close"
+      onClick={onClick}
+      className="relative align-middle select-none font-sans font-medium text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none w-10 max-w-[40px] h-10 max-h-[40px] rounded-lg text-xs text-gray-900 hover:bg-gray-900/10 active:bg-gray-900/20 dark:text-slate-300"
+    >
+      <span className="absolute top-1/2 left-1/2 transform -translate-y-1/2 -translate-x-1/2">
+        <span className="text-xl">×</span>
+      </span>
+    </button>
+  );
+}
+
+function LoadingSpinner() {
+  return (
+    <svg
+      className="text-gray-300 animate-spin h-8 w-8"
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M32 3C35.8083 3 39.5794 3.75011 43.0978 5.20749C46.6163 6.66488 49.8132 8.80101 52.5061 11.4939C55.199 14.1868 57.3351 17.3837 58.7925 20.9022C60.2499 24.4206 61 28.1917 61 32C61 35.8083 60.2499 39.5794 58.7925 43.0978C57.3351 46.6163 55.199 49.8132 52.5061 52.5061C49.8132 55.199 46.6163 57.3351 43.0978 58.7925C39.5794 60.2499 35.8083 61 32 61C28.1917 61 24.4206 60.2499 20.9022 58.7925C17.3837 57.3351 14.1868 55.199 11.4939 52.5061C8.801 49.8132 6.66487 46.6163 5.20749 43.0978C3.7501 39.5794 3 35.8083 3 32C3 28.1917 3.75011 24.4206 5.2075 20.9022C6.66489 17.3837 8.80101 14.1868 11.4939 11.4939C14.1868 8.80099 17.3838 6.66487 20.9022 5.20749C24.4206 3.7501 28.1917 3 32 3L32 3Z"
+        stroke="currentColor"
+        strokeWidth="5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M32 3C36.5778 3 41.0906 4.08374 45.1692 6.16256C49.2477 8.24138 52.7762 11.2562 55.466 14.9605C58.1558 18.6647 59.9304 22.9531 60.6448 27.4748C61.3591 31.9965 60.9928 36.6232 59.5759 40.9762"
+        stroke="currentColor"
+        strokeWidth="5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="text-gray-900"
+      />
+    </svg>
+  );
+}
+
+// Disclosure menu with Material Tailwind Menu's behavior: opens to the left of
+// its trigger, closes on item press, outside press, Escape and Tab, and
+// returns focus to the trigger.
+function HistoryMenu({ onRefresh }) {
+  const [open, setOpen] = React.useState(false);
+  const rootRef = React.useRef(null);
+  const triggerRef = React.useRef(null);
+  const itemRef = React.useRef(null);
+  const menuId = React.useId();
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    itemRef.current?.focus();
+    const closeOnOutsidePress = (event) => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const closeOnKey = (event) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      } else if (event.key === "Tab") {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePress);
+    document.addEventListener("keydown", closeOnKey);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePress);
+      document.removeEventListener("keydown", closeOnKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative flex">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label="History actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((current) => !current)}
+        className="relative align-middle select-none font-sans font-medium text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none w-8 max-w-[32px] h-8 max-h-[32px] rounded-lg text-xs text-blue-gray-500 hover:bg-blue-gray-500/10 active:bg-blue-gray-500/30 dark:text-slate-300"
+      >
+        <span className="absolute top-1/2 left-1/2 transform -translate-y-1/2 -translate-x-1/2">
+          <EllipsisVerticalIcon strokeWidth={3} className="h-6 w-6" />
+        </span>
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          className="absolute right-full top-0 mr-[5px] min-w-[180px] p-3 border border-blue-gray-50 rounded-md shadow-lg shadow-blue-gray-500/10 font-sans text-sm font-normal text-blue-gray-500 overflow-auto focus:outline-none z-[999] bg-white dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+        >
+          <button
+            ref={itemRef}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            onClick={() => {
+              setOpen(false);
+              triggerRef.current?.focus();
+              onRefresh();
+            }}
+            className="block w-full pt-[9px] pb-2 px-3 rounded-md text-start leading-tight cursor-pointer select-none transition-all hover:bg-blue-gray-50 hover:bg-opacity-80 focus:bg-blue-gray-50 focus:bg-opacity-80 active:bg-blue-gray-50 active:bg-opacity-80 hover:text-blue-gray-900 focus:text-blue-gray-900 active:text-blue-gray-900 outline-none dark:hover:bg-slate-800"
+          >
+            Refresh Data
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdmetCard({ title, className = "", children }) {
+  return (
+    <div className={`relative flex flex-col bg-clip-border rounded-xl bg-white text-gray-700 shadow-sm ${className}`}>
+      <div className="relative bg-clip-border mt-4 mx-4 rounded-xl overflow-hidden bg-white text-gray-700 p-4">
+        <h6 className="block antialiased tracking-normal font-sans text-base font-semibold leading-relaxed text-blue-gray-900">
+          {title}
+        </h6>
+      </div>
+      <div className="p-4 pt-0">{children}</div>
+    </div>
+  );
+}
+
+function AdmetRow({ label, value }) {
+  return (
+    <div className="flex justify-between">
+      <p className={`${TEXT_SMALL} text-gray-700`}>{label}</p>
+      <p className="block antialiased font-sans text-sm leading-normal text-inherit font-medium">{value}</p>
+    </div>
+  );
+}
 
 export function ControlPanel() {
   const navigate = useNavigate();
@@ -231,31 +392,20 @@ export function ControlPanel() {
 
         <div className="space-y-8">
           {/* User Simulation Logs Table */}
-          <Card className="border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20">
-            <CardHeader
-              floated={false}
-              shadow={false}
-              color="transparent"
-              className="m-0 flex flex-wrap items-center justify-between gap-2 p-[1rem] sm:p-6"
-            >
+          <div className="relative flex flex-col bg-clip-border rounded-xl text-gray-700 border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20">
+            <div className="relative bg-clip-border rounded-xl bg-transparent text-gray-700 shadow-none m-0 flex flex-wrap items-center justify-between gap-2 p-[1rem] sm:p-6">
               <div>
-                <Typography variant="h6" color="blue-gray" className="mb-1 dark:text-slate-50">
+                <h6 className="block antialiased tracking-normal font-sans text-base font-semibold leading-relaxed text-blue-gray-900 mb-1 dark:text-slate-50">
                   Past simulations
-                </Typography>
-                <Typography
-                  variant="small"
-                  className="flex items-center gap-1 font-normal text-blue-gray-600 dark:text-slate-400"
-                >
+                </h6>
+                <p className="antialiased font-sans text-sm leading-normal flex items-center gap-1 font-normal text-blue-gray-600 dark:text-slate-400">
                   <ClockIcon strokeWidth={3} className="h-4 w-4 text-blue-gray-200 dark:text-slate-600" />
                   <span role="status">
                     {logsLoading ? "Loading…" : logsError ? "History unavailable" :
                       `Showing ${visibleLogs.length} of ${matches.length} ${query ? "matches" : "recent simulations"}`}
                   </span>
-                </Typography>
-                <Typography
-                  variant="small"
-                  className="mt-1 text-blue-gray-500 dark:text-slate-400"
-                >
+                </p>
+                <p className={`${TEXT_SMALL} mt-1 text-blue-gray-500 dark:text-slate-400`}>
                   <button
                     type="button"
                     onClick={() => navigate('/dashboard/simulation')}
@@ -263,31 +413,21 @@ export function ControlPanel() {
                   >
                     Run a new simulation
                   </button>
-                </Typography>
+                </p>
               </div>
               <div className="flex items-center gap-2">
-                <Button
-                  variant="outlined"
-                  size="sm"
+                <button
+                  type="button"
                   disabled={logsLoading || !!logsError || matches.length === 0}
                   onClick={exportSimulationLogs}
-                  className="flex items-center gap-2 dark:border-slate-600 dark:text-slate-200"
+                  className={`${BUTTON_BASE} ${BUTTON_OUTLINED_GRAY} text-xs py-2 px-4 flex items-center gap-2 dark:border-slate-600 dark:text-slate-200`}
                 >
                   <ArrowDownTrayIcon className="h-4 w-4" />
                   {query ? "Export matches" : "Export all"}
-                </Button>
-                <Menu placement="left-start">
-                  <MenuHandler>
-                    <IconButton size="sm" variant="text" color="blue-gray" className="dark:text-slate-300">
-                      <EllipsisVerticalIcon strokeWidth={3} className="h-6 w-6" />
-                    </IconButton>
-                  </MenuHandler>
-                  <MenuList className="bg-white dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-                    <MenuItem className="dark:hover:bg-slate-800" onClick={() => fetchUserSimulationLogs()}>Refresh Data</MenuItem>
-                  </MenuList>
-                </Menu>
+                </button>
+                <HistoryMenu onRefresh={() => fetchUserSimulationLogs()} />
               </div>
-            </CardHeader>
+            </div>
             {userSimulationLogs.length > 0 && (
               <label className="mx-4 mb-3 flex flex-col gap-1 text-sm font-medium text-blue-gray-800 dark:text-slate-100">
                 Filter recent simulations
@@ -303,7 +443,7 @@ export function ControlPanel() {
                 />
               </label>
             )}
-            <CardBody className="overflow-x-auto px-0 pt-0 pb-2" style={{ maxHeight: "70vh", overflowY: "auto" }}>
+            <div className="overflow-x-auto px-0 pt-0 pb-2" style={{ maxHeight: "70vh", overflowY: "auto" }}>
               <table className="w-full min-w-[640px] table-auto" id="results">
                 <thead className="sticky top-0 z-10 bg-white shadow-sm dark:bg-slate-900 dark:shadow-black/20">
                   <tr>
@@ -314,9 +454,9 @@ export function ControlPanel() {
                         style={index === 1 ? { width: '60px', minWidth: '60px', maxWidth: '60px' } : {}}
                         title={el === "ADMET" ? "ADMET-AI is a simple, fast, and accurate web interface for predicting the Absorption, Distribution, Metabolism, Excretion, and Toxicity (ADMET) properties of molecules using machine learning models" : ""}
                       >
-                        <Typography variant="small" className="text-[12px] font-medium uppercase text-blue-gray-400 dark:text-slate-500">
+                        <p className="block antialiased font-sans text-[12px] font-medium uppercase text-blue-gray-400 dark:text-slate-500">
                           {el}
-                        </Typography>
+                        </p>
                       </th>
                     ))}
                   </tr>
@@ -325,17 +465,17 @@ export function ControlPanel() {
                   {logsLoading ? (
                     <tr>
                       <td colSpan="8" className="py-8 text-center">
-                        <Typography variant="small" color="gray" className="text-sm">Loading simulation logs...</Typography>
+                        <p className="block antialiased font-sans text-sm font-light text-gray-700">Loading simulation logs...</p>
                       </td>
                     </tr>
                   ) : logsError ? (
                     <tr>
                       <td colSpan="8" className="py-8 text-center">
-                        <Alert color="red" className="mx-auto max-w-xl text-left">
+                        <Notice tone="red" className="mx-auto max-w-xl text-left">
                           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                            <Typography variant="small">
+                            <p className={`${TEXT_SMALL} text-inherit`}>
                               Could not load simulation history: {logsError}
-                            </Typography>
+                            </p>
                             <button
                               type="button"
                               className="w-fit shrink-0 text-sm font-semibold underline"
@@ -344,15 +484,15 @@ export function ControlPanel() {
                               Retry
                             </button>
                           </div>
-                        </Alert>
+                        </Notice>
                       </td>
                     </tr>
                   ) : matches.length === 0 ? (
                     <tr>
                       <td colSpan="8" className="py-8 text-center">
-                        <Typography variant="small" color="gray" className="text-sm">
+                        <p className="block antialiased font-sans text-sm font-light text-gray-700">
                           {query ? "No recent simulations match this filter." : "No simulation runs yet — run one from Home to see its history here."}
-                        </Typography>
+                        </p>
                       </td>
                     </tr>
                   ) : (
@@ -363,53 +503,46 @@ export function ControlPanel() {
                       return (
                         <tr key={log.simulationKey || log.id || key} className="transition-colors hover:bg-blue-gray-50 dark:hover:bg-slate-800/60">
                           <td className={className}>
-                            <Typography variant="small" color="blue-gray" className="font-mono text-sm dark:text-slate-100">
+                            <p className="block antialiased text-sm font-light text-blue-gray-900 font-mono dark:text-slate-100">
                               {log.simulationKey?.substring(0, 12) || log.id || 'N/A'}
-                            </Typography>
+                            </p>
                           </td>
                           <td 
                             className={className} 
                             style={{ width: '60px', minWidth: '60px', maxWidth: '60px', padding: '12px 4px' }}
                           >
-                            <Typography variant="small" className="font-mono text-xs font-medium text-blue-gray-600 dark:text-slate-300" style={{ fontSize: '12px', lineHeight: '1.3' }}>
+                            <p className="block antialiased font-mono text-xs font-medium text-blue-gray-600 dark:text-slate-300" style={{ fontSize: '12px', lineHeight: '1.3' }}>
                               {(log.pdbid || log.pdbId || 'N/A').toString().substring(0, 10)}
-                            </Typography>
+                            </p>
                           </td>
                           <td className={className} title={decodeSmiles(log.smiles || log.SMILES || 'N/A')}>
-                            <Typography variant="small" className="font-mono text-xs font-medium text-blue-gray-600 dark:text-slate-300" style={{ fontSize: '12px', lineHeight: '1.3' }}>
+                            <p className="block antialiased font-mono text-xs font-medium text-blue-gray-600 dark:text-slate-300" style={{ fontSize: '12px', lineHeight: '1.3' }}>
                               {decodeSmiles(log.smiles || log.SMILES || 'N/A').toString().substring(0, 15)}
-                            </Typography>
+                            </p>
                           </td>
                           <td className={className}>
-                            <Typography variant="small" className="text-sm font-medium text-blue-gray-600 dark:text-slate-300">
+                            <p className="block antialiased font-sans text-sm font-medium text-blue-gray-600 dark:text-slate-300">
                               {formatDate(log.timestamp || log.createdAt)}
-                            </Typography>
+                            </p>
                           </td>
                           <td className={className}>
-                            <Chip
-                              variant="gradient"
-                              color={getStatusColor({ status })}
-                              value={status.charAt(0).toUpperCase() + status.slice(1)}
-                              className="py-0.5 px-2 text-[12px] font-medium w-fit"
-                            />
+                            <div className={`relative grid items-center font-sans uppercase whitespace-nowrap select-none bg-gradient-to-tr ${STATUS_CHIP_GRADIENTS[getStatusColor({ status })]} text-white rounded-lg py-0.5 px-2 text-[12px] font-medium w-fit`}>
+                              <span>{status.charAt(0).toUpperCase() + status.slice(1)}</span>
+                            </div>
                           </td>
                           <td className={className}>
-                            <Button
-                              variant="filled"
-                              size="sm"
-                              color="blue"
+                            <button
+                              type="button"
                               onClick={() => handleViewInMolstar(log)}
                               disabled={!log.simulationKey && !log.id}
-                              className="px-3 py-1 text-sm"
+                              className={`${BUTTON_BASE} ${BUTTON_FILLED_BLUE} px-3 py-1 text-sm`}
                             >
                               Open
-                            </Button>
+                            </button>
                           </td>
                           <td className={className}>
-                            <Button
-                              variant="outlined"
-                              size="sm"
-                              color="blue"
+                            <button
+                              type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 const smiles = log.smiles || log.SMILES || '';
@@ -418,16 +551,14 @@ export function ControlPanel() {
                                 }
                               }}
                               disabled={!log.smiles && !log.SMILES}
-                              className="px-2 py-1 text-sm dark:border-blue-400 dark:text-blue-200"
+                              className={`${BUTTON_BASE} ${BUTTON_OUTLINED_BLUE} px-2 py-1 text-sm dark:border-blue-400 dark:text-blue-200`}
                             >
                               Show Price
-                            </Button>
+                            </button>
                           </td>
                           <td className={className}>
-                            <Button
-                              variant="outlined"
-                              size="sm"
-                              color="blue"
+                            <button
+                              type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 const simulationId = log.simulationKey || log.id;
@@ -436,7 +567,7 @@ export function ControlPanel() {
                                 }
                               }}
                               disabled={admetLoading || !log.simulationKey && !log.id}
-                              className="flex items-center gap-1 px-2 py-1 text-sm dark:border-blue-400 dark:text-blue-200"
+                              className={`${BUTTON_BASE} ${BUTTON_OUTLINED_BLUE} flex items-center gap-1 px-2 py-1 text-sm dark:border-blue-400 dark:text-blue-200`}
                               title={hasAdmetData(log) ? "ADMET data available" : "Click to calculate ADMET"}
                             >
                               {admetLoading && (currentSimulationId === (log.simulationKey || log.id)) ? (
@@ -451,36 +582,15 @@ export function ControlPanel() {
                                   ADMET
                                 </>
                               )}
-                            </Button>
+                            </button>
                           </td>
-                          {/* <td className={className}>
-                            <div className="flex items-center gap-2">
-                              <IconButton 
-                                variant="text" 
-                                size="sm" 
-                                title="View in Molstar3D"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleViewInMolstar(log);
-                                }}
-                              >
-                                <EyeIcon className="h-4 w-4" />
-                              </IconButton>
-                              <IconButton variant="text" size="sm" title="View Details">
-                                <MagnifyingGlassIcon className="h-4 w-4" />
-                              </IconButton>
-                              <IconButton variant="text" size="sm" title="Download Results">
-                                <ArrowDownTrayIcon className="h-4 w-4" />
-                              </IconButton>
-                            </div>
-                          </td> */}
                         </tr>
                       );
                     })
                   )}
                 </tbody>
               </table>
-            </CardBody>
+            </div>
             {!logsLoading && !logsError && visibleLogs.length < matches.length && (
               <div className="flex justify-center gap-4 py-3 text-sm font-semibold text-brand-700 dark:text-brand-200">
                 <button type="button" onClick={() => setVisibleCount((count) => count + HISTORY_BATCH)}>
@@ -491,7 +601,7 @@ export function ControlPanel() {
                 </button>
               </div>
             )}
-          </Card>
+          </div>
         </div>
 
       {/* Price Popup Modal */}
@@ -500,29 +610,23 @@ export function ControlPanel() {
           <div className="mx-4 max-h-[80vh] w-full max-w-4xl overflow-auto rounded-lg bg-white shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30">
             <div className="p-6">
               <div className="flex justify-between items-center mb-4">
-                <Typography variant="h5" color="blue-gray" className="dark:text-slate-50">
+                <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
                   Price Information
-                </Typography>
-                <IconButton 
-                  variant="text" 
-                  className="dark:text-slate-300"
-                  onClick={() => setShowPricePopup(false)}
-                >
-                  <span className="text-xl">×</span>
-                </IconButton>
+                </h5>
+                <CloseButton onClick={() => setShowPricePopup(false)} />
               </div>
               
               <div className="mb-4">
-                <Typography variant="small" color="gray" className="font-mono dark:text-slate-400">
+                <p className={TEXT_SMALL_MONO}>
                   SMILES: {currentSmiles}
-                </Typography>
+                </p>
               </div>
 
-              <Alert color="blue">
+              <Notice tone="blue">
                 Verified compound purchase offers are currently unavailable. Catalog amounts and workbook
                 estimates are reference information; they cannot be added to a basket or purchased.
                 Your simulation and docking results remain available.
-              </Alert>
+              </Notice>
             </div>
           </div>
         </div>
@@ -534,260 +638,111 @@ export function ControlPanel() {
           <div className="mx-4 max-h-[80vh] w-full max-w-6xl overflow-auto rounded-lg bg-white shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30">
             <div className="p-6">
               <div className="flex justify-between items-center mb-4">
-                <Typography variant="h5" color="blue-gray" className="dark:text-slate-50">
+                <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
                   ADMET Properties
-                </Typography>
-                <IconButton 
-                  variant="text" 
-                  className="dark:text-slate-300"
-                  onClick={() => setShowAdmetPopup(false)}
-                >
-                  <span className="text-xl">×</span>
-                </IconButton>
+                </h5>
+                <CloseButton onClick={() => setShowAdmetPopup(false)} />
               </div>
               
               <div className="mb-4">
-                <Typography variant="small" color="gray" className="font-mono dark:text-slate-400">
+                <p className={TEXT_SMALL_MONO}>
                   Simulation ID: {currentSimulationId}
-                </Typography>
+                </p>
                 {admetData?.simulationKey && (
-                  <Typography variant="small" color="gray" className="font-mono dark:text-slate-400">
+                  <p className={TEXT_SMALL_MONO}>
                     Simulation Key: {admetData.simulationKey}
-                  </Typography>
+                  </p>
                 )}
                 {admetData?.smiles && (
-                  <Typography variant="small" color="gray" className="font-mono dark:text-slate-400">
+                  <p className={TEXT_SMALL_MONO}>
                     SMILES: {admetData.smiles}
-                  </Typography>
+                  </p>
                 )}
               </div>
 
               {admetLoading ? (
                 <div className="flex items-center justify-center py-8">
-                  <Spinner className="h-8 w-8" />
-                  <Typography className="ml-2">Loading ADMET data...</Typography>
+                  <LoadingSpinner />
+                  <p className="block antialiased font-sans text-base font-light leading-relaxed text-inherit ml-2">Loading ADMET data...</p>
                 </div>
               ) : admetData?.error ? (
-                <Alert color="red">
+                <Notice tone="red">
                   Error: {admetData.error}
-                </Alert>
+                </Notice>
               ) : admetData?.admet ? (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* Molecular Properties */}
-                  <Card className="shadow-sm">
-                    <CardHeader floated={false} shadow={false} className="p-4">
-                      <Typography variant="h6" color="blue-gray">
-                        Molecular Properties
-                      </Typography>
-                    </CardHeader>
-                    <CardBody className="p-4 pt-0">
-                      <div className="space-y-2">
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Molecular Weight:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.molecular_weight || 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">LogP:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.logP || 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">TPSA:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.tpsa || 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">H-Bond Acceptors:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.hydrogen_bond_acceptors || 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">H-Bond Donors:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.hydrogen_bond_donors || 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Lipinski:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.Lipinski || 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">QED:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.QED ? admetData.admet.QED.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Stereo Centers:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.stereo_centers || 'N/A'}</Typography>
-                        </div>
-                      </div>
-                    </CardBody>
-                  </Card>
+                  <AdmetCard title="Molecular Properties">
+                    <div className="space-y-2">
+                      <AdmetRow label="Molecular Weight:" value={admetData.admet.molecular_weight || 'N/A'} />
+                      <AdmetRow label="LogP:" value={admetData.admet.logP || 'N/A'} />
+                      <AdmetRow label="TPSA:" value={admetData.admet.tpsa || 'N/A'} />
+                      <AdmetRow label="H-Bond Acceptors:" value={admetData.admet.hydrogen_bond_acceptors || 'N/A'} />
+                      <AdmetRow label="H-Bond Donors:" value={admetData.admet.hydrogen_bond_donors || 'N/A'} />
+                      <AdmetRow label="Lipinski:" value={admetData.admet.Lipinski || 'N/A'} />
+                      <AdmetRow label="QED:" value={score(admetData.admet.QED)} />
+                      <AdmetRow label="Stereo Centers:" value={admetData.admet.stereo_centers || 'N/A'} />
+                    </div>
+                  </AdmetCard>
 
                   {/* Toxicity Predictions */}
-                  <Card className="shadow-sm">
-                    <CardHeader floated={false} shadow={false} className="p-4">
-                      <Typography variant="h6" color="blue-gray">
-                        Toxicity Predictions
-                      </Typography>
-                    </CardHeader>
-                    <CardBody className="p-4 pt-0">
-                      <div className="space-y-2">
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">AMES:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.AMES ? admetData.admet.AMES.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Carcinogens:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.Carcinogens_Lagunin ? admetData.admet.Carcinogens_Lagunin.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Clinical Toxicity:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.ClinTox ? admetData.admet.ClinTox.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">DILI:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.DILI ? admetData.admet.DILI.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Skin Reaction:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.Skin_Reaction ? admetData.admet.Skin_Reaction.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">hERG:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.hERG ? admetData.admet.hERG.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                      </div>
-                    </CardBody>
-                  </Card>
+                  <AdmetCard title="Toxicity Predictions">
+                    <div className="space-y-2">
+                      <AdmetRow label="AMES:" value={score(admetData.admet.AMES)} />
+                      <AdmetRow label="Carcinogens:" value={score(admetData.admet.Carcinogens_Lagunin)} />
+                      <AdmetRow label="Clinical Toxicity:" value={score(admetData.admet.ClinTox)} />
+                      <AdmetRow label="DILI:" value={score(admetData.admet.DILI)} />
+                      <AdmetRow label="Skin Reaction:" value={score(admetData.admet.Skin_Reaction)} />
+                      <AdmetRow label="hERG:" value={score(admetData.admet.hERG)} />
+                    </div>
+                  </AdmetCard>
 
                   {/* Pharmacokinetics */}
-                  <Card className="shadow-sm">
-                    <CardHeader floated={false} shadow={false} className="p-4">
-                      <Typography variant="h6" color="blue-gray">
-                        Pharmacokinetics
-                      </Typography>
-                    </CardHeader>
-                    <CardBody className="p-4 pt-0">
-                      <div className="space-y-2">
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">BBB Martins:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.BBB_Martins ? admetData.admet.BBB_Martins.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Bioavailability:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.Bioavailability_Ma ? admetData.admet.Bioavailability_Ma.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">HIA Hou:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.HIA_Hou ? admetData.admet.HIA_Hou.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">PAMPA NCATS:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.PAMPA_NCATS ? admetData.admet.PAMPA_NCATS.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Pgp Broccatelli:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.Pgp_Broccatelli ? admetData.admet.Pgp_Broccatelli.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">Caco2 Wang:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.Caco2_Wang ? admetData.admet.Caco2_Wang.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                      </div>
-                    </CardBody>
-                  </Card>
+                  <AdmetCard title="Pharmacokinetics">
+                    <div className="space-y-2">
+                      <AdmetRow label="BBB Martins:" value={score(admetData.admet.BBB_Martins)} />
+                      <AdmetRow label="Bioavailability:" value={score(admetData.admet.Bioavailability_Ma)} />
+                      <AdmetRow label="HIA Hou:" value={score(admetData.admet.HIA_Hou)} />
+                      <AdmetRow label="PAMPA NCATS:" value={score(admetData.admet.PAMPA_NCATS)} />
+                      <AdmetRow label="Pgp Broccatelli:" value={score(admetData.admet.Pgp_Broccatelli)} />
+                      <AdmetRow label="Caco2 Wang:" value={score(admetData.admet.Caco2_Wang)} />
+                    </div>
+                  </AdmetCard>
 
                   {/* CYP Enzyme Interactions */}
-                  <Card className="shadow-sm">
-                    <CardHeader floated={false} shadow={false} className="p-4">
-                      <Typography variant="h6" color="blue-gray">
-                        CYP Enzyme Interactions
-                      </Typography>
-                    </CardHeader>
-                    <CardBody className="p-4 pt-0">
-                      <div className="space-y-2">
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP1A2 Veith:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP1A2_Veith ? admetData.admet.CYP1A2_Veith.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP2C19 Veith:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP2C19_Veith ? admetData.admet.CYP2C19_Veith.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP2C9 Substrate:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP2C9_Substrate_CarbonMangels ? admetData.admet.CYP2C9_Substrate_CarbonMangels.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP2C9 Veith:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP2C9_Veith ? admetData.admet.CYP2C9_Veith.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP2D6 Substrate:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP2D6_Substrate_CarbonMangels ? admetData.admet.CYP2D6_Substrate_CarbonMangels.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP2D6 Veith:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP2D6_Veith ? admetData.admet.CYP2D6_Veith.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP3A4 Substrate:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP3A4_Substrate_CarbonMangels ? admetData.admet.CYP3A4_Substrate_CarbonMangels.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                        <div className="flex justify-between">
-                          <Typography variant="small" color="gray">CYP3A4 Veith:</Typography>
-                          <Typography variant="small" className="font-medium">{admetData.admet.CYP3A4_Veith ? admetData.admet.CYP3A4_Veith.toFixed(3) : 'N/A'}</Typography>
-                        </div>
-                      </div>
-                    </CardBody>
-                  </Card>
+                  <AdmetCard title="CYP Enzyme Interactions">
+                    <div className="space-y-2">
+                      <AdmetRow label="CYP1A2 Veith:" value={score(admetData.admet.CYP1A2_Veith)} />
+                      <AdmetRow label="CYP2C19 Veith:" value={score(admetData.admet.CYP2C19_Veith)} />
+                      <AdmetRow label="CYP2C9 Substrate:" value={score(admetData.admet.CYP2C9_Substrate_CarbonMangels)} />
+                      <AdmetRow label="CYP2C9 Veith:" value={score(admetData.admet.CYP2C9_Veith)} />
+                      <AdmetRow label="CYP2D6 Substrate:" value={score(admetData.admet.CYP2D6_Substrate_CarbonMangels)} />
+                      <AdmetRow label="CYP2D6 Veith:" value={score(admetData.admet.CYP2D6_Veith)} />
+                      <AdmetRow label="CYP3A4 Substrate:" value={score(admetData.admet.CYP3A4_Substrate_CarbonMangels)} />
+                      <AdmetRow label="CYP3A4 Veith:" value={score(admetData.admet.CYP3A4_Veith)} />
+                    </div>
+                  </AdmetCard>
 
                   {/* Additional Properties */}
-                  <Card className="shadow-sm lg:col-span-2">
-                    <CardHeader floated={false} shadow={false} className="p-4">
-                      <Typography variant="h6" color="blue-gray">
-                        Additional Properties
-                      </Typography>
-                    </CardHeader>
-                    <CardBody className="p-4 pt-0">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">LD50 Zhu:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.LD50_Zhu ? admetData.admet.LD50_Zhu.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">Lipophilicity:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.Lipophilicity_AstraZeneca ? admetData.admet.Lipophilicity_AstraZeneca.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">Solubility:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.Solubility_AqSolDB ? admetData.admet.Solubility_AqSolDB.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">VDss Lombardo:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.VDss_Lombardo ? admetData.admet.VDss_Lombardo.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                        </div>
-                        <div className="space-y-2">
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">Clearance Hepatocyte:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.Clearance_Hepatocyte_AZ ? admetData.admet.Clearance_Hepatocyte_AZ.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">Clearance Microsome:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.Clearance_Microsome_AZ ? admetData.admet.Clearance_Microsome_AZ.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">Half Life Obach:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.Half_Life_Obach ? admetData.admet.Half_Life_Obach.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                          <div className="flex justify-between">
-                            <Typography variant="small" color="gray">PPBR AZ:</Typography>
-                            <Typography variant="small" className="font-medium">{admetData.admet.PPBR_AZ ? admetData.admet.PPBR_AZ.toFixed(3) : 'N/A'}</Typography>
-                          </div>
-                        </div>
+                  <AdmetCard title="Additional Properties" className="lg:col-span-2">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <AdmetRow label="LD50 Zhu:" value={score(admetData.admet.LD50_Zhu)} />
+                        <AdmetRow label="Lipophilicity:" value={score(admetData.admet.Lipophilicity_AstraZeneca)} />
+                        <AdmetRow label="Solubility:" value={score(admetData.admet.Solubility_AqSolDB)} />
+                        <AdmetRow label="VDss Lombardo:" value={score(admetData.admet.VDss_Lombardo)} />
                       </div>
-                    </CardBody>
-                  </Card>
+                      <div className="space-y-2">
+                        <AdmetRow label="Clearance Hepatocyte:" value={score(admetData.admet.Clearance_Hepatocyte_AZ)} />
+                        <AdmetRow label="Clearance Microsome:" value={score(admetData.admet.Clearance_Microsome_AZ)} />
+                        <AdmetRow label="Half Life Obach:" value={score(admetData.admet.Half_Life_Obach)} />
+                        <AdmetRow label="PPBR AZ:" value={score(admetData.admet.PPBR_AZ)} />
+                      </div>
+                    </div>
+                  </AdmetCard>
                 </div>
               ) : (
-                <Typography color="gray">Calculating...</Typography>
+                <p className="block antialiased font-sans text-base font-light leading-relaxed text-gray-700">Calculating...</p>
               )}
             </div>
           </div>

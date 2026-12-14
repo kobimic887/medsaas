@@ -136,9 +136,14 @@ when a path or trap moves.
   currency and each order allows at most three distinct compounds. Shipping is
   included; Stripe charges immediately.
   Home starts loading alongside the authenticated dashboard only on Home entry.
-  Keep dashboard UI dependencies out of the shared startup bundle. Stock,
+  Keep Material Tailwind out of History and dashboard UI dependencies out of
+  the shared startup bundle. Ctrl/Command+K opens the page finder outside
+  editable fields. Stock,
   macrocycle and mixed results share memoized rows keyed by original identity
-  and index. A scroll queued before Enter must not dismiss the new preview.
+  and index. Progressive rendering limits mounted rows only; select-all and
+  CSV operate on all matching rows. Descriptor calculations yield between
+  batches; unmounting a cell must not cancel an export sharing its work.
+  A scroll queued before Enter must not dismiss the new preview.
   Only legacy catalog pricing uses an IP lookup.
   Owned results omit Formula/MW/SMILES columns but retain exact identifier previews.
   Every owned/open result table shows TPSA (browser RDKit, exact SMILES; Ertl N/O

@@ -70,25 +70,32 @@ const allJs = fs.readdirSync(distAssets)
   .filter((f) => f.endsWith('.js'))
   .map((f) => fs.readFileSync(path.join(distAssets, f), 'utf8'))
   .join('\n');
-// Follow static imports only. Home must not pull other routes' UI library or
-// chemistry runtime into the initial load. The browser exercises lazy requests.
-const homeFiles = new Set();
-function collectStatic(file) {
-  if (homeFiles.has(file)) return;
-  homeFiles.add(file);
-  const source = fs.readFileSync(path.join(distAssets, file), 'utf8');
-  for (const match of source.matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)) collectStatic(match[1]);
-}
+// Follow static imports only. Lazy pages should not force the component
+// library or chemistry runtime onto the dashboard's common entry routes.
 const assets = fs.readdirSync(distAssets);
-for (const file of assets.filter((name) => /^(dashboard|simulation|routes)-.*\.js$/.test(name))) collectStatic(file);
-for (const href of initialJs) collectStatic(path.basename(href));
-const homeBytes = [...homeFiles].reduce((sum, name) => sum + fs.statSync(path.join(distAssets, name)).size, 0);
-check('Home and shell static imports stay under 480 KiB',
-  [...homeFiles].some((name) => name.startsWith('simulation-')) && homeBytes < 480 * 1024, String(homeBytes));
+function dashboardBudget(route, label, limitKiB) {
+  const files = new Set();
+  function collectStatic(file) {
+    if (files.has(file)) return;
+    files.add(file);
+    const source = fs.readFileSync(path.join(distAssets, file), 'utf8');
+    for (const match of source.matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)) collectStatic(match[1]);
+  }
+  for (const href of initialJs) collectStatic(path.basename(href));
+  for (const file of assets) {
+    if (file.endsWith('.js') && ['dashboard-', 'routes-', route + '-'].some(prefix => file.startsWith(prefix))) collectStatic(file);
+  }
+  const bytes = [...files].reduce((sum, name) => sum + fs.statSync(path.join(distAssets, name)).size, 0);
+  check(`${label} and shell static imports stay under ${limitKiB} KiB`,
+    [...files].some(name => name.startsWith(route + '-')) && bytes < limitKiB * 1024, String(bytes));
+  return files;
+}
+const homeFiles = dashboardBudget('simulation', 'Home', 480);
+const historyFiles = dashboardBudget('controlpanel', 'History', 400);
 for (const ext of ['js', 'wasm']) {
   const file = assets.find((name) => name.startsWith('RDKit_minimal-') && name.endsWith('.' + ext));
   check('RDKit ' + ext + ' is local, compressed and lazy', file && assets.includes(file + '.br')
-    && assets.includes(file + '.gz') && allJs.includes('/staging/assets/' + file) && !homeFiles.has(file));
+    && assets.includes(file + '.gz') && allJs.includes('/staging/assets/' + file) && !homeFiles.has(file) && !historyFiles.has(file));
 }
 check('staging namespace prefix present', allJs.includes('pxstg__'));
 check('folding history client present', allJs.includes('folding-history'));

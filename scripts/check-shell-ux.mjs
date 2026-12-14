@@ -41,6 +41,7 @@ const checks = [
   ['gromacs and glioblastoma requests abort on route exit', gromacs.includes('requestControllerRef.current?.abort()') && glioblastoma.includes('requestControllerRef.current?.abort()')],
   ['literature ghost chips stay readable in dark mode', literature.includes('variant="ghost"') && literature.includes('cb-activity-chip')],
   ['navbar initializes from the stored account', navbar.includes('useState(getStoredNavbarUser)')],
+  ['page finder keyboard activation avoids editing and restores focus', navbar.includes('aria-keyshortcuts="Control+k Meta+k"') && navbar.includes("event.target.closest?.('input, textarea, select, [contenteditable]") && navbar.includes('previousFocus.current?.focus') && navbar.includes('onKeyDown={onFinderKey}')],
   ['mobile page finder has real destinations', navbar.includes('PAGE_DESTINATIONS') && navbar.includes('Find a dashboard page')],
   ['cart actions use non-blocking status UI', navbar.includes('showActionMessage') && !navbar.includes('alert(')],
   ['cart actions cannot be double-submitted', navbar.includes('disabled={cartAction !== null}')],

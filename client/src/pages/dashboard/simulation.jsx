@@ -5,6 +5,14 @@ import {
 } from "@heroicons/react/24/outline";
 import { CompoundQueryField, SegmentedControl, queryFieldLabel } from './simulation/QueryControls';
 import { OwnedResultRow, OwnedResults, OpenResults, CatalogResults, moleculeSelectionId } from './simulation/ResultTables';
+import {
+  OWNED_RENDER_INITIAL_BATCH,
+  OWNED_RENDER_STEP,
+  clampRenderedCount,
+  initialRenderedCount,
+  isAppendedResultList,
+  nextRenderedCount,
+} from './simulation/progressiveRows';
 import { Alert, Spinner } from './simulation/Feedback';
 import {
   useCallback,
@@ -279,6 +287,40 @@ export function Simulation({ active = true }) {
   const [selectedMolecules, setSelectedMolecules] = useState(new Set());
   const simStartedAtRef = useRef(0);
   const [selectedPacks, setSelectedPacks] = useState({});
+  // Progressive batch rendering for large owned result lists keeps initial
+  // paint and scroll smooth while keeping every row available to selection,
+  // SMARTS, CSV export, and docking.
+  const [renderedOwnedCount, setRenderedOwnedCount] = useState(0);
+  const [ownedScrollResetKey, setOwnedScrollResetKey] = useState(0);
+  const prevTopMoleculesRef = useRef(topMolecules);
+  const prevVisibleCountRef = useRef(0);
+
+  useEffect(() => {
+    const prevRows = prevTopMoleculesRef.current;
+    const isFreshList = prevRows !== topMolecules && !isAppendedResultList(prevRows, topMolecules, moleculeSelectionId);
+    prevTopMoleculesRef.current = topMolecules;
+    const total = visibleSmartsIndices.length;
+    const prevTotal = prevVisibleCountRef.current;
+    prevVisibleCountRef.current = total;
+    if (isFreshList) {
+      setRenderedOwnedCount(initialRenderedCount(total, OWNED_RENDER_INITIAL_BATCH));
+      setOwnedScrollResetKey((key) => key + 1);
+      return;
+    }
+    setRenderedOwnedCount((current) => (
+      prevTotal === 0 && total > 0
+        ? initialRenderedCount(total, OWNED_RENDER_INITIAL_BATCH)
+        : clampRenderedCount(current, total, OWNED_RENDER_INITIAL_BATCH)
+    ));
+  }, [topMolecules, visibleSmartsIndices.length]);
+
+  const revealMoreOwnedRows = useCallback(() => {
+    setRenderedOwnedCount((current) => nextRenderedCount(current, visibleSmartsIndices.length, OWNED_RENDER_STEP));
+  }, [visibleSmartsIndices.length]);
+
+  const handleSelectPack = useCallback((offerKey, mg) => {
+    setSelectedPacks((previous) => (previous[offerKey] === mg ? previous : { ...previous, [offerKey]: mg }));
+  }, []);
 
   useEffect(() => {
     if (!topMolecules.length) setSelectedPacks({});
@@ -2107,7 +2149,12 @@ export function Simulation({ active = true }) {
     ));
   };
 
-  const renderOwnedRows = () => visibleSmartsIndices.map((idx) => {
+  const effectiveRenderedOwnedCount = useMemo(
+    () => clampRenderedCount(renderedOwnedCount, visibleSmartsIndices.length, OWNED_RENDER_INITIAL_BATCH),
+    [renderedOwnedCount, visibleSmartsIndices.length],
+  );
+
+  const renderOwnedRows = () => visibleSmartsIndices.slice(0, effectiveRenderedOwnedCount).map((idx) => {
     const mol = topMolecules[idx];
     const id = moleculeSelectionId(mol, idx);
     const code = mol.isStockRow ? mol.stockCode : mol.macrocycleCode;
@@ -2116,28 +2163,44 @@ export function Simulation({ active = true }) {
         checked={selectedMolecules.has(id)} expanded={previewExpanded(mol.SMILES_STRING, code)}
         amountMg={mol.shopOffer ? selectedPacks[offerSelectionKey(mol.shopOffer)] : undefined}
         searchType={searchType} smartsSnapshot={smartsSnapshot} handleCheckboxChange={handleCheckboxChange}
-        structurePreviewTrigger={structurePreviewTrigger} showMessage={showMessage} setSelectedPacks={setSelectedPacks} />
+        structurePreviewTrigger={structurePreviewTrigger} showMessage={showMessage} onSelectPack={handleSelectPack} />
     );
   });
 
-  // Determine the state of the select all checkbox
-  const getSelectAllState = () => {
+  // Determine the state of the select all checkbox (memoized to avoid repeated
+  // O(n) scans across renders and header ref callbacks).
+  const selectAllState = useMemo(() => {
     if (visibleSmartsIndices.length === 0) return { checked: false, indeterminate: false };
-    
+
     const totalMolecules = visibleSmartsIndices.length;
-    const selectedCount = visibleSmartsIndices.filter((index) => {
+    let selectedCount = 0;
+    for (let i = 0; i < totalMolecules; i += 1) {
+      const index = visibleSmartsIndices[i];
       const moleculeId = moleculeSelectionId(topMolecules[index], index);
-      return selectedMolecules.has(moleculeId);
-    }).length;
-    
+      if (selectedMolecules.has(moleculeId)) selectedCount += 1;
+    }
+
     if (selectedCount === 0) {
       return { checked: false, indeterminate: false };
-    } else if (selectedCount === totalMolecules) {
-      return { checked: true, indeterminate: false };
-    } else {
-      return { checked: false, indeterminate: true };
     }
-  };
+    if (selectedCount === totalMolecules) {
+      return { checked: true, indeterminate: false };
+    }
+    return { checked: false, indeterminate: true };
+  }, [topMolecules, visibleSmartsIndices, selectedMolecules]);
+
+  const getSelectAllState = useCallback(() => selectAllState, [selectAllState]);
+
+  const hiddenSelectedCount = useMemo(() => {
+    if (!smartsSnapshot || !smartsFiltering || selectedMolecules.size === 0) return 0;
+    let hidden = 0;
+    for (let index = 0; index < topMolecules.length; index += 1) {
+      if (!visibleSmartsIndexSet.has(index) && selectedMolecules.has(moleculeSelectionId(topMolecules[index], index))) {
+        hidden += 1;
+      }
+    }
+    return hidden;
+  }, [smartsSnapshot, smartsFiltering, selectedMolecules, topMolecules, visibleSmartsIndexSet]);
 
   // /api/sanitized* require a bearer token. A same-origin <a href> cannot send
   // Authorization, so these used to open a 401 JSON tab after a successful dock.
@@ -2940,7 +3003,7 @@ export function Simulation({ active = true }) {
           <p role="status" className="mb-3 text-sm text-slate-700 dark:text-slate-300">No loaded results satisfy this SMARTS filter. Unknown structures are not treated as no-match; switch to all rows with annotations to inspect them, or load more results.</p>
         )}
         {smartsSnapshot && smartsFiltering && selectedMolecules.size > 0 && (
-          <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">{topMolecules.filter((mol, index) => !isSmartsRowVisible(index) && selectedMolecules.has(moleculeSelectionId(mol, index))).length} selected rows are hidden by this filter and remain included in docking/orders.</p>
+          <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">{hiddenSelectedCount} selected rows are hidden by this filter and remain included in docking/orders.</p>
         )}
         <div id="results" className="w-full">
           {ownedSearchSummary && (
@@ -2997,6 +3060,8 @@ export function Simulation({ active = true }) {
                 macrocycleResultMethodLabel={macrocycleResultMethodLabel} snapFpLabel={snapFpLabel}
                 snapMetricLabel={snapMetricLabel} renderOwnedRows={renderOwnedRows}
                 macrocycleLabel={MACROCYCLE_SOURCES[searchSource]?.label}
+                renderedCount={effectiveRenderedOwnedCount} totalCount={visibleSmartsIndices.length}
+                onRevealMore={revealMoreOwnedRows} active={active} scrollResetKey={ownedScrollResetKey}
               />
             )
           )}

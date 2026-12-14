@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { EyeIcon } from '@heroicons/react/24/outline';
 import { ShoppingCartIcon } from '@heroicons/react/24/solid';
 import { PolarSurfaceValue } from '@/components/CompoundDescriptorCells';
@@ -7,6 +7,7 @@ import { copyToClipboard } from '@/utils/copyToClipboard';
 import { OWNED_SEARCH_MODES, collectionLabel, collectionsForSource, isMultiSource } from '@/utils/ownedSearch';
 import { offerSelectionKey } from '@/utils/compoundSelection';
 import { addShopPack, cartLineKey, isOwnedCartItem, readShopCart, shopCurrency, shopMoney, shopUnitCents, writeShopCart } from '@/utils/compoundShop';
+import { OWNED_RENDER_STEP, shouldRevealMoreOnScroll } from './progressiveRows';
 
 // Small score readout with a proportional bar, so a ranked column reads at a glance.
 function SimilarityScore({ value }) {
@@ -81,7 +82,7 @@ export const moleculeSelectionId = (molecule, index) => molecule.isMacrocycleRow
 // pack map or preview would invalidate every row on each interaction.
 export const OwnedResultRow = memo(function OwnedResultRow({
   mol, idx, code, mixed, checked, expanded, amountMg, searchType, smartsSnapshot,
-  handleCheckboxChange, structurePreviewTrigger, showMessage, setSelectedPacks,
+  handleCheckboxChange, structurePreviewTrigger, showMessage, onSelectPack,
 }) {
   const collection = mol.isStockRow ? 'stock' : mol.macrocycleSource;
   const madeToOrder = collection === 'virtual' || collection === 'smallvirtual';
@@ -90,6 +91,10 @@ export const OwnedResultRow = memo(function OwnedResultRow({
     : [mol.snapshotMg && `${mol.snapshotMg} mg`, mol.snapshotUm && `${mol.snapshotUm} µmol`].filter(Boolean).join(' · ');
   const label = mixed ? collectionLabel(collection) : collection === 'real' ? 'Real RPX' : 'Virtual VPX';
   const note = mixed || mol.isStockRow ? 'snapshot' : collection === 'real' ? 'stock unverified' : 'virtual';
+  const packOfferKey = mol.shopOffer ? offerSelectionKey(mol.shopOffer) : '';
+  const handlePackChange = useCallback((mg) => {
+    if (packOfferKey) onSelectPack(packOfferKey, mg);
+  }, [onSelectPack, packOfferKey]);
   return (
     <tr className="border-b border-slate-100 transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/40">
       <td className="px-3 py-2.5">
@@ -112,7 +117,7 @@ export const OwnedResultRow = memo(function OwnedResultRow({
       <td className="px-3 py-2.5 text-xs" title="Dated supplier export lead time; unverified now">{mol.snapshotLeadTime || '—'}</td>
       <td className="px-3 py-2.5">
         <CompoundShopPacks offer={mol.shopOffer} onAdded={showMessage} amountMg={amountMg}
-          onPackChange={(mg) => setSelectedPacks((previous) => ({ ...previous, [offerSelectionKey(mol.shopOffer)]: mg }))} />
+          onPackChange={handlePackChange} />
       </td>
       <td className="px-3 py-2.5"><PolarSurfaceValue smiles={mol.SMILES_STRING} /></td>
       <td className="px-3 py-2.5" title={mol.SIMILARITY == null ? undefined : `Similarity: ${mol.SIMILARITY}`}>
@@ -122,10 +127,38 @@ export const OwnedResultRow = memo(function OwnedResultRow({
   );
 });
 
-function ResultsFrame({ children }) {
+function ResultsFrame({ children, frameRef, onScroll }) {
   return (
-    <div className="mb-4 max-h-[min(70vh,44rem)] overflow-auto rounded-xl border border-slate-200 bg-white text-blue-gray-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+    <div
+      ref={frameRef}
+      onScroll={onScroll}
+      className="mb-4 max-h-[min(70vh,44rem)] overflow-auto rounded-xl border border-slate-200 bg-white text-blue-gray-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+    >
       {children}
+    </div>
+  );
+}
+
+// Quiet bottom sentinel for progressive row rendering: reveals the next batch
+// automatically when scrolled near the bottom, and offers an accessible
+// keyboard button when rows remain. Never rendered for small lists.
+function ProgressiveRowsFooter({ renderedCount, totalCount, onRevealMore, sentinelRef }) {
+  const remaining = Math.max(0, totalCount - renderedCount);
+  if (remaining === 0) return null;
+  const nextStep = Math.min(remaining, OWNED_RENDER_STEP);
+  return (
+    <div
+      ref={sentinelRef}
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/80 px-4 py-2 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-300"
+    >
+      <span>Showing {renderedCount} of {totalCount} loaded rows</span>
+      <button
+        type="button"
+        onClick={onRevealMore}
+        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-500"
+      >
+        Show {nextStep} more rows
+      </button>
     </div>
   );
 }
@@ -133,17 +166,62 @@ function ResultsFrame({ children }) {
 export function OwnedResults({
   getSelectAllState, handleSelectAll, searchType, searchSource, ownedSearchSummary,
   macrocycleResultMethodLabel, snapFpLabel, snapMetricLabel, renderOwnedRows, macrocycleLabel,
+  renderedCount = 0, totalCount = 0, onRevealMore, active = true, scrollResetKey = 0,
 }) {
+  const selectAllState = getSelectAllState();
+  const frameRef = useRef(null);
+  const sentinelRef = useRef(null);
+  const hasMoreToRender = totalCount > renderedCount && typeof onRevealMore === 'function';
+
+  // Reset internal table scroll position when a brand-new list starts.
+  useEffect(() => {
+    if (frameRef.current) frameRef.current.scrollTop = 0;
+  }, [scrollResetKey]);
+
+  // Auto-reveal the next batch when the scroll frame reaches near the bottom.
+  // Use IntersectionObserver with a scroll fallback so both smooth scrolling
+  // and programmatic scroll jumps work, while staying inert when Home is hidden.
+  useEffect(() => {
+    if (!active || !hasMoreToRender) return undefined;
+    const root = frameRef.current;
+    const sentinel = sentinelRef.current;
+    if (!root || !sentinel || typeof IntersectionObserver !== 'function') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) onRevealMore();
+      },
+      { root, rootMargin: '0px 0px 320px 0px', threshold: 0 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [active, hasMoreToRender, onRevealMore, renderedCount]);
+
+  // Fallback scroll check for environments without IntersectionObserver or fast
+  // programmatic scroll jumps inside the results frame.
+  const handleFrameScroll = useCallback((event) => {
+    if (!active || !hasMoreToRender) return;
+    if (shouldRevealMoreOnScroll(event.currentTarget)) onRevealMore();
+  }, [active, hasMoreToRender, onRevealMore]);
+
+  const footer = hasMoreToRender ? (
+    <ProgressiveRowsFooter
+      renderedCount={renderedCount}
+      totalCount={totalCount}
+      onRevealMore={onRevealMore}
+      sentinelRef={sentinelRef}
+    />
+  ) : null;
+
   return (
     isMultiSource(searchSource) ? (
-      <ResultsFrame>
+      <ResultsFrame frameRef={frameRef} onScroll={handleFrameScroll}>
         <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400">
           {collectionsForSource(searchSource).map(collectionLabel).join(' + ')} · {ownedSearchSummary ? OWNED_SEARCH_MODES.find((option) => option.value === ownedSearchSummary.mode)?.label : 'Similarity'}{searchType === 'similarity' ? ' · one list ranked by Morgan (ECFP4) binary Tanimoto, each score from its collection\'s engine' : ''} · every row keeps its collection · amounts and lead times are dated. Select rows for docking or ordering.
         </div>
         <table className="w-full min-w-[760px] table-fixed text-left text-sm">
           <thead className="sticky top-0 z-10 bg-white text-xs uppercase tracking-wide text-slate-500 shadow-[0_1px_0_rgb(0_0_0/0.08)] dark:text-slate-400">
             <tr>
-              <th className="w-10 px-3 py-2.5 font-semibold"><input type="checkbox" className="h-4 w-4 cursor-pointer accent-teal-700" aria-label="Select all compounds" checked={getSelectAllState().checked} ref={(el) => { if (el) el.indeterminate = getSelectAllState().indeterminate; }} onChange={(e) => handleSelectAll(e.target.checked)} /></th>
+              <th className="w-10 px-3 py-2.5 font-semibold"><input type="checkbox" className="h-4 w-4 cursor-pointer accent-teal-700" aria-label="Select all compounds" checked={selectAllState.checked} ref={(el) => { if (el) el.indeterminate = selectAllState.indeterminate; }} onChange={(e) => handleSelectAll(e.target.checked)} /></th>
               <th className="w-10 px-3 py-2.5 font-semibold">#</th>
               <th className="w-48 px-3 py-2.5 font-semibold">IDNUMBER · collection</th>
               <th className="w-28 px-3 py-2.5 font-semibold">Lead time</th>
@@ -154,16 +232,17 @@ export function OwnedResults({
           </thead>
           <tbody>{renderOwnedRows()}</tbody>
         </table>
+        {footer}
       </ResultsFrame>
     ) : macrocycleLabel ? (
-      <ResultsFrame>
+      <ResultsFrame frameRef={frameRef} onScroll={handleFrameScroll}>
         <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400">
           {macrocycleLabel} · {ownedSearchSummary ? OWNED_SEARCH_MODES.find((option) => option.value === ownedSearchSummary.mode)?.label : `globally ranked by ${macrocycleResultMethodLabel} over Morgan (ECFP4)`} · RPX/VPX rows keep their source · export amounts and lead times are dated. Select rows for docking or ordering.
         </div>
         <table className="w-full min-w-[760px] table-fixed text-left text-sm">
           <thead className="sticky top-0 z-10 bg-white text-xs uppercase tracking-wide text-slate-500 shadow-[0_1px_0_rgb(0_0_0/0.08)] dark:text-slate-400">
             <tr>
-              <th className="w-10 px-3 py-2.5 font-semibold"><input type="checkbox" className="h-4 w-4 cursor-pointer accent-teal-700" aria-label="Select all macrocycles" checked={getSelectAllState().checked} ref={(el) => { if (el) el.indeterminate = getSelectAllState().indeterminate; }} onChange={(e) => handleSelectAll(e.target.checked)} /></th>
+              <th className="w-10 px-3 py-2.5 font-semibold"><input type="checkbox" className="h-4 w-4 cursor-pointer accent-teal-700" aria-label="Select all macrocycles" checked={selectAllState.checked} ref={(el) => { if (el) el.indeterminate = selectAllState.indeterminate; }} onChange={(e) => handleSelectAll(e.target.checked)} /></th>
               <th className="w-10 px-3 py-2.5 font-semibold">#</th>
               <th className="w-44 px-3 py-2.5 font-semibold">IDNUMBER</th>
               <th className="w-28 px-3 py-2.5 font-semibold">Lead time</th>
@@ -174,9 +253,10 @@ export function OwnedResults({
           </thead>
           <tbody>{renderOwnedRows()}</tbody>
         </table>
+        {footer}
       </ResultsFrame>
     ) : (
-      <ResultsFrame>
+      <ResultsFrame frameRef={frameRef} onScroll={handleFrameScroll}>
         <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400">
           Stock compounds · {ownedSearchSummary ? OWNED_SEARCH_MODES.find((option) => option.value === ownedSearchSummary.mode)?.label : `ranked by ${snapFpLabel} ${snapMetricLabel} similarity`} · quantities and lead times are dated snapshots. Select rows for docking or ordering.
         </div>
@@ -188,9 +268,9 @@ export function OwnedResults({
                   <input
                     type="checkbox"
                     aria-label="Select all stock compounds"
-                    checked={getSelectAllState().checked}
+                    checked={selectAllState.checked}
                     ref={(el) => {
-                      if (el) el.indeterminate = getSelectAllState().indeterminate;
+                      if (el) el.indeterminate = selectAllState.indeterminate;
                     }}
                     onChange={(e) => handleSelectAll(e.target.checked)}
                     className="h-4 w-4 cursor-pointer accent-teal-700"
@@ -207,6 +287,7 @@ export function OwnedResults({
           </thead>
           <tbody>{renderOwnedRows()}</tbody>
         </table>
+        {footer}
       </ResultsFrame>
     )
   );
@@ -218,6 +299,7 @@ export function OpenResults({
   moleculeLimit, showClipboardConfirmation, showMessage, ownedSearchSummary, openExportKind,
   downloadOpenExport, structurePreviewTrigger, previewExpanded, smartsSnapshot,
 }) {
+  const selectAllState = getSelectAllState();
   return (
     <ResultsFrame>
       <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -250,9 +332,9 @@ export function OpenResults({
               <div className="flex items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={getSelectAllState().checked}
+                  checked={selectAllState.checked}
                   ref={(el) => {
-                    if (el) el.indeterminate = getSelectAllState().indeterminate;
+                    if (el) el.indeterminate = selectAllState.indeterminate;
                   }}
                   onChange={(e) => handleSelectAll(e.target.checked)}
                   className="h-4 w-4 cursor-pointer accent-teal-700"
@@ -355,6 +437,7 @@ export function CatalogResults({
   moleculeLimit, showClipboardConfirmation, showMessage, extractSmiles, formatNumericValue,
   formatPriceWithCurrency, addToCart,
 }) {
+  const selectAllState = getSelectAllState();
   return (
     <ResultsFrame>
       <table className="w-full text-left">
@@ -364,9 +447,9 @@ export function CatalogResults({
               <div className="flex items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={getSelectAllState().checked}
+                  checked={selectAllState.checked}
                   ref={(el) => {
-                    if (el) el.indeterminate = getSelectAllState().indeterminate;
+                    if (el) el.indeterminate = selectAllState.indeterminate;
                   }}
                   onChange={(e) => handleSelectAll(e.target.checked)}
                   className="h-4 w-4 cursor-pointer accent-teal-700"

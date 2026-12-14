@@ -750,6 +750,56 @@ checks.push(['Draw preserves the iframe after switching to text', simulation.inc
   checks.push(['Simulation uses the shared gateway retry helper', simulation.includes('from "@/utils/gatewayRetry"') && !simulation.includes('async function fetchWithGatewayRetry')]);
 }
 
+// ── Progressive row rendering for large owned result lists ───────────────────
+{
+  const {
+    OWNED_RENDER_INITIAL_BATCH,
+    OWNED_RENDER_STEP,
+    initialRenderedCount,
+    nextRenderedCount,
+    clampRenderedCount,
+    shouldRevealMoreOnScroll,
+    isAppendedResultList,
+  } = await import(
+    pathToFileURL(path.join(root, 'client/src/pages/dashboard/simulation/progressiveRows.js')).href
+  );
+  const makeRows = (start, count) => Array.from({ length: count }, (_, i) => ({
+    isStockRow: true,
+    stockRowId: start + i,
+    ASINEX_ID: `ASN ${start + i}`,
+    SMILES_STRING: 'CCO',
+  }));
+  const identityBody = simulation.split('const moleculeSelectionId = (molecule, index) => ')[1].split(';')[0];
+  const rowId = new Function('molecule', 'index', `return ${identityBody}`);
+
+  // Small lists render every row with no progressive truncation or extra controls.
+  checks.push(
+    ['small owned lists render all rows immediately without extra batching', initialRenderedCount(10) === 10 && initialRenderedCount(OWNED_RENDER_INITIAL_BATCH) === OWNED_RENDER_INITIAL_BATCH && initialRenderedCount(0) === 0],
+    ['large owned lists start with the initial batch and advance cleanly in steps', initialRenderedCount(250) === OWNED_RENDER_INITIAL_BATCH && nextRenderedCount(OWNED_RENDER_INITIAL_BATCH, 250) === OWNED_RENDER_INITIAL_BATCH + OWNED_RENDER_STEP && nextRenderedCount(240, 250) === 250 && nextRenderedCount(250, 250) === 250],
+    ['clamping shrinks for strict SMARTS filters and restores a batch when rows reappear', clampRenderedCount(150, 12) === 12 && clampRenderedCount(0, 120) === OWNED_RENDER_INITIAL_BATCH && clampRenderedCount(12, 120) === OWNED_RENDER_INITIAL_BATCH && clampRenderedCount(100, 120) === 100 && clampRenderedCount(50, 0) === 0],
+    ['scroll reveal threshold triggers near the bottom of the scroll frame only', !shouldRevealMoreOnScroll({ scrollTop: 0, clientHeight: 600, scrollHeight: 2000 }) && shouldRevealMoreOnScroll({ scrollTop: 1150, clientHeight: 600, scrollHeight: 2000 }) && !shouldRevealMoreOnScroll({ scrollTop: 0, clientHeight: 600, scrollHeight: 500 })],
+  );
+
+  // Append vs fresh-list detection preserves scroll/batch progress across Load more
+  // and resets cleanly on a brand-new search or replaced list.
+  const page1 = makeRows(1, 50);
+  const page1And2 = [...page1, ...makeRows(51, 50)];
+  const freshSearch = makeRows(500, 100);
+  checks.push(
+    ['appended pagination pages are recognized as continuations', isAppendedResultList(page1, page1And2, rowId)],
+    ['fresh search results reset progressive rendering instead of preserving prior depth', !isAppendedResultList(page1, freshSearch, rowId) && !isAppendedResultList([], page1, rowId) && !isAppendedResultList(page1And2, page1, rowId)],
+  );
+
+  // Structural/contract invariants: small lists show no footer, auto-reveal pauses when hidden,
+  // keyboard button exists, and select-all / CSV / SMARTS still operate on full visibleSmartsIndices.
+  checks.push(
+    ['owned results slice only the rendered window while keeping full list for select-all and CSV', simulation.includes('visibleSmartsIndices.slice(0, effectiveRenderedOwnedCount).map') && simulation.includes('const indices = visibleSmartsIndices;') && simulation.includes('selectVisibleSmartsRows(\n      topMolecules, visibleSmartsIndices, previous, moleculeSelectionId, isChecked,')],
+    ['progressive footer hides completely when all rows are already rendered', simulation.includes('const remaining = Math.max(0, totalCount - renderedCount);\n  if (remaining === 0) return null;') && simulation.includes('Show {nextStep} more rows')],
+    ['auto-reveal scroll and observer stay inert when Home is hidden', simulation.includes('if (!active || !hasMoreToRender) return undefined;') && simulation.includes('if (!active || !hasMoreToRender) return;')],
+    ['select-all state is memoized and reused once per table render', simulation.includes('const selectAllState = useMemo(() => {') && simulation.includes('const selectAllState = getSelectAllState();')],
+  );
+}
+
 const failures = checks.filter(([, passed]) => !passed).map(([label]) => label);
 if (failures.length) {
   console.error('Simulation search lifecycle regression check failed:');

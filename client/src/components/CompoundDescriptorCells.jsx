@@ -1,17 +1,32 @@
 import { useEffect, useState } from 'react';
-import { loadCompoundDescriptors } from '@/utils/compoundDescriptors';
+import { loadCompoundDescriptors, peekCompoundDescriptors } from '@/utils/compoundDescriptors';
+
+function knownResult(smiles) {
+  const values = peekCompoundDescriptors(smiles);
+  return values ? { smiles, state: 'ready', ...values } : { smiles, state: 'loading' };
+}
+
+// Aborting on unmount lets a replaced result list drop its queued calculations.
+function useCompoundDescriptors(smiles, enabled = true) {
+  const [result, setResult] = useState(() => knownResult(smiles));
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const controller = new AbortController();
+    const publish = (next) => {
+      if (controller.signal.aborted) return;
+      setResult(previous => (previous.smiles === smiles && previous.state === next.state ? previous : next));
+    };
+    loadCompoundDescriptors(smiles, undefined, { signal: controller.signal }).then(
+      values => publish({ smiles, state: 'ready', ...values }),
+      () => publish({ smiles, state: 'error' }),
+    );
+    return () => controller.abort();
+  }, [smiles, enabled]);
+  return result.smiles === smiles ? result : knownResult(smiles);
+}
 
 export function CompoundDescriptorCells({ smiles }) {
-  const [result, setResult] = useState({ smiles, state: 'loading' });
-  useEffect(() => {
-    let cancelled = false;
-    loadCompoundDescriptors(smiles).then(
-      values => { if (!cancelled) setResult({ smiles, state: 'ready', ...values }); },
-      () => { if (!cancelled) setResult({ smiles, state: 'error' }); },
-    );
-    return () => { cancelled = true; };
-  }, [smiles]);
-  const current = result.smiles === smiles ? result : { state: 'loading' };
+  const current = useCompoundDescriptors(smiles);
   const title = current.state === 'error' ? 'Could not calculate from this exact SMILES' : 'Calculated locally from exact SMILES with RDKit; formula uses element totals, MW includes isotopic masses';
   return (
     <>
@@ -24,17 +39,8 @@ export function CompoundDescriptorCells({ smiles }) {
 // One topological polar surface area readout, calculated locally from the exact
 // SMILES with browser RDKit (loaded on demand, shared cache with other cells).
 export function PolarSurfaceValue({ smiles }) {
-  const [result, setResult] = useState({ smiles, state: smiles ? 'loading' : 'error' });
-  useEffect(() => {
-    if (!smiles) return undefined;
-    let cancelled = false;
-    loadCompoundDescriptors(smiles).then(
-      values => { if (!cancelled) setResult({ smiles, state: Number.isFinite(values.tpsa) ? 'ready' : 'error', tpsa: values.tpsa }); },
-      () => { if (!cancelled) setResult({ smiles, state: 'error' }); },
-    );
-    return () => { cancelled = true; };
-  }, [smiles]);
-  const current = result.smiles === smiles ? result : { state: smiles ? 'loading' : 'error' };
+  const result = useCompoundDescriptors(smiles, Boolean(smiles));
+  const current = !smiles || (result.state === 'ready' && !Number.isFinite(result.tpsa)) ? { state: 'error' } : result;
   if (current.state === 'ready') {
     return <span className="font-mono text-sm tabular-nums" title="Topological polar surface area (Ertl, N and O contributions), calculated with RDKit from the exact SMILES">{current.tpsa.toFixed(1)}</span>;
   }

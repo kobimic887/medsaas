@@ -82,7 +82,7 @@ export function DashboardNavbar() {
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
-  const [showMobileSearch, setShowMobileSearch] = useState(false);
+  const [finderOpen, setFinderOpen] = useState(false);
   const [pageQuery, setPageQuery] = useState("");
 
   // User info state
@@ -101,6 +101,67 @@ export function DashboardNavbar() {
   const matchingPages = PAGE_DESTINATIONS.filter(({ label }) =>
     label.toLowerCase().includes(pageQuery.trim().toLowerCase()),
   );
+
+  const finderRef = useRef(null);
+  const finderToggle = useRef(null);
+  const previousFocus = useRef(null);
+
+  const closeFinder = (restore = false) => {
+    setFinderOpen(false);
+    setPageQuery("");
+    if (restore) previousFocus.current?.focus({ preventScroll: true });
+    previousFocus.current = null;
+  };
+
+  useEffect(() => {
+    const shortcut = (event) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey) return;
+      if (event.key === "Escape" && finderOpen) {
+        event.preventDefault();
+        closeFinder(true);
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      // Preserve native editing commands and shortcuts in other dialogs.
+      if (!finderOpen && event.target.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog')) return;
+      event.preventDefault();
+      if (finderOpen) closeFinder(true);
+      else {
+        previousFocus.current = document.activeElement;
+        setFinderOpen(true);
+      }
+    };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, [finderOpen]);
+
+  useEffect(() => {
+    if (!finderOpen) return;
+    const panel = finderRef.current;
+    panel.querySelector("input").focus({ preventScroll: true });
+    const outside = (event) => {
+      if (!panel.contains(event.target) && !finderToggle.current?.contains(event.target)) closeFinder();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+    };
+  }, [finderOpen]);
+
+  const onFinderKey = (event) => {
+    if (event.nativeEvent.isComposing) return;
+    const controls = [...finderRef.current.querySelectorAll("input, button")];
+    if (event.key === "Enter" && event.target === controls[0]) {
+      event.preventDefault();
+      controls[1]?.click();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const offset = event.key === "ArrowDown" ? 1 : -1;
+      controls[(controls.indexOf(event.target) + offset + controls.length) % controls.length].focus();
+    }
+  };
 
   // durationMs 0 keeps the message until dismissed or replaced — used for the
   // checkout price-review notice, which must survive longer than a glance.
@@ -148,6 +209,7 @@ export function DashboardNavbar() {
   }, []);
 
   useEffect(() => {
+    closeFinder();
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), NAVBAR_VALIDATE_TIMEOUT_MS);
     validateTokenAndLoadUser(controller.signal);
@@ -398,34 +460,28 @@ Please contact the customer at ${userEmail} to process this order.
           </div>
         </div>
 
-        {/* Center - Search Bar */}
-        {/* <div id="navbar-center" className="flex-1 max-w-md mx-4">
-          <div className={`${showMobileSearch ? 'block' : 'hidden md:block'}`}>
-            <Input
-              id="search-input"
-              type="search"
-              placeholder="Search..."
-              className="!border-blue-gray-300 focus:!border-blue-500"
-              labelProps={{
-                className: "before:content-none after:content-none",
-              }}
-              icon={<MagnifyingGlassIcon className="h-5 w-5" />}
-            />
-          </div>
-        </div> */}
-
         {/* Right Side - Actions and User Menu */}
         <div id="navbar-right" className="flex shrink-0 items-center gap-2">
-          {/* Mobile Search Toggle */}
+          {/* Page finder */}
           <button
             id="mobile-search-toggle"
+            ref={finderToggle}
+            title="Find a page (Ctrl or ⌘ + K)"
+            aria-keyshortcuts="Control+k Meta+k"
             type="button"
-            className={`${iconButtonBase} grid md:hidden`}
-            aria-label={showMobileSearch ? "Close page finder" : "Open page finder"}
-            aria-expanded={showMobileSearch}
-            onClick={() => setShowMobileSearch(!showMobileSearch)}
+            className={iconButtonBase}
+            aria-label={finderOpen ? "Close page finder" : "Open page finder"}
+            aria-expanded={finderOpen}
+            aria-controls={finderOpen ? "page-finder-panel" : undefined}
+            onClick={() => {
+              if (finderOpen) closeFinder();
+              else {
+                previousFocus.current = finderToggle.current;
+                setFinderOpen(true);
+              }
+            }}
           >
-            {showMobileSearch ? (
+            {finderOpen ? (
               <XMarkIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
             ) : (
               <MagnifyingGlassIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
@@ -652,13 +708,14 @@ Please contact the customer at ${userEmail} to process this order.
           </NavbarDropdown>
         </div>
       </div>
-      {showMobileSearch && (
-        <div className="mt-3 border-t border-blue-gray-100 px-4 pt-3 dark:border-slate-800 md:hidden">
+      {finderOpen && (
+        <section id="page-finder-panel" ref={finderRef} aria-label="Page finder" className="absolute right-3 top-full z-50 mt-1 w-[min(24rem,calc(100vw-1.5rem))] rounded-xl border border-blue-gray-100 bg-white p-3 shadow-lg dark:border-slate-800 dark:bg-slate-900">
           <label htmlFor="dashboard-page-finder" className="sr-only">Find a dashboard page</label>
           <div className="flex items-center gap-2 rounded-lg border border-blue-gray-200 bg-white px-3 dark:border-slate-700 dark:bg-slate-900">
             <MagnifyingGlassIcon className="h-5 w-5 shrink-0 text-blue-gray-400" aria-hidden="true" />
             <input
               id="dashboard-page-finder"
+              onKeyDown={onFinderKey}
               type="search"
               value={pageQuery}
               onChange={(event) => setPageQuery(event.target.value)}
@@ -666,16 +723,16 @@ Please contact the customer at ${userEmail} to process this order.
               className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-blue-gray-900 outline-none placeholder:text-blue-gray-400 dark:text-slate-100"
             />
           </div>
-          <nav className="mt-2 grid max-h-56 gap-1 overflow-y-auto" aria-label="Matching dashboard pages">
+          <nav className="mt-2 grid max-h-[min(14rem,40dvh)] gap-1 overflow-y-auto" aria-label="Matching dashboard pages">
             {matchingPages.length > 0 ? matchingPages.map((destination) => (
               <button
                 key={destination.path}
+                onKeyDown={onFinderKey}
                 type="button"
                 className="rounded-md px-3 py-2 text-left text-sm text-blue-gray-800 hover:bg-blue-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-slate-200 dark:hover:bg-slate-800"
                 onClick={() => {
                   navigate(destination.path);
-                  setShowMobileSearch(false);
-                  setPageQuery("");
+                  closeFinder();
                 }}
               >
                 {destination.label}
@@ -684,7 +741,7 @@ Please contact the customer at ${userEmail} to process this order.
               <p className="px-3 py-2 text-sm text-blue-gray-500 dark:text-slate-400">No matching pages.</p>
             )}
           </nav>
-        </div>
+        </section>
       )}
     </nav>
   );

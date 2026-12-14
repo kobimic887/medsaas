@@ -51,15 +51,87 @@ export function calculateCompoundDescriptors(rdkit, smiles) {
   }
 }
 
-// Share work across both cells and repeated structures without retaining every
-// page of a large search. Failed loads can retry after the row is remounted.
+// Share work across cells, exports and repeated structures. The LRU bound covers
+// the loaded-row ceiling, so exporting a large list does not evict its own rows.
+export const DESCRIPTOR_CACHE_LIMIT = 2000;
+// One row costs a few milliseconds, so large lists run in short main-thread
+// slices on the page's single RDKit instance instead of loading WASM twice.
+const SLICE_MS = 8;
 const descriptorCache = new Map();
-export function loadCompoundDescriptors(smiles, loadRdkit = () => window.loadRDKit()) {
-  if (!descriptorCache.has(smiles)) {
-    const promise = Promise.resolve().then(loadRdkit).then(rdkit => calculateCompoundDescriptors(rdkit, smiles));
-    descriptorCache.set(smiles, promise);
-    promise.catch(() => { if (descriptorCache.get(smiles) === promise) descriptorCache.delete(smiles); });
-    if (descriptorCache.size > 300) descriptorCache.delete(descriptorCache.keys().next().value);
+const queues = new Map();
+const loadBrowserRdkit = () => window.loadRDKit();
+
+// Not setTimeout: hidden tabs throttle it enough to stall a CSV export.
+function yieldToBrowser() {
+  if (typeof globalThis.scheduler?.yield === 'function') return globalThis.scheduler.yield();
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+  });
+}
+
+// A job is skipped only when every caller passed a signal and all have aborted.
+const isWanted = (entry) => entry.pinned || entry.signals.some((signal) => !signal.aborted);
+
+async function drain(loadRdkit, jobs) {
+  let next = 0;
+  try {
+    const rdkit = await Promise.resolve().then(loadRdkit);
+    let sliceStart = performance.now();
+    while (next < jobs.length) {
+      const { smiles, entry, resolve, reject } = jobs[next++];
+      if (!isWanted(entry)) {
+        reject(new DOMException('No longer displayed', 'AbortError'));
+        continue;
+      }
+      try {
+        entry.value = calculateCompoundDescriptors(rdkit, smiles);
+        resolve(entry.value);
+      } catch (error) {
+        reject(error);
+      }
+      // Settled rows need no cancellation; release the callers' signals.
+      entry.signals = null;
+      if (next < jobs.length && performance.now() - sliceStart >= SLICE_MS) {
+        await yieldToBrowser();
+        sliceStart = performance.now();
+      }
+    }
+  } catch (error) {
+    for (; next < jobs.length; next++) jobs[next].reject(error);
+  } finally {
+    queues.delete(loadRdkit);
   }
-  return descriptorCache.get(smiles);
+}
+
+export function loadCompoundDescriptors(smiles, loadRdkit = loadBrowserRdkit, { signal } = {}) {
+  let entry = descriptorCache.get(smiles);
+  if (entry) {
+    descriptorCache.delete(smiles);
+  } else {
+    entry = { value: undefined, pinned: false, signals: [] };
+    let jobs = queues.get(loadRdkit);
+    const idle = !jobs;
+    if (idle) {
+      jobs = [];
+      queues.set(loadRdkit, jobs);
+    }
+    entry.promise = new Promise((resolve, reject) => { jobs.push({ smiles, entry, resolve, reject }); });
+    // Failures are not cached, so a remounted row can retry.
+    entry.promise.catch(() => { if (descriptorCache.get(smiles) === entry) descriptorCache.delete(smiles); });
+    if (idle) drain(loadRdkit, jobs);
+  }
+  if (entry.signals) {
+    if (signal) entry.signals.push(signal);
+    else entry.pinned = true;
+  }
+  descriptorCache.set(smiles, entry);
+  if (descriptorCache.size > DESCRIPTOR_CACHE_LIMIT) descriptorCache.delete(descriptorCache.keys().next().value);
+  return entry.promise;
+}
+
+// Already calculated values, so a remounted cell renders without a placeholder.
+export function peekCompoundDescriptors(smiles) {
+  return descriptorCache.get(smiles)?.value;
 }
