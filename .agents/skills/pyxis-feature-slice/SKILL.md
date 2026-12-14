@@ -26,6 +26,11 @@ builds in Chromium on one origin. A root-only token must leave staging signed
 out. Removing staging keys must preserve root data in both stores. Chromium
 treats overrides on individual Storage instances as string writes.
 
+For startup changes run `test:staging-build` for the shared JavaScript budget.
+Check direct Home entry, signed-out sign-in and History in a browser. Only Home
+entry should request the simulation chunk. For result rows verify pack choices
+and keyboard previews survive selection, including equal IDs across collections.
+
 ## Slice checklist
 
 1. **Outcome** — one user-visible path (e.g. “researcher runs X and sees Y”).

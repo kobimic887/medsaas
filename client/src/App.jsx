@@ -1,13 +1,24 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
+import { withAppBase } from "@/utils/appEnv";
 import { hasValidToken } from "@/utils/constants";
 
 // Both layouts split too, not just the pages inside them. Each drags in its own
 // navbar, the sidenav and the branding hook, and a signed-out visitor has no use
 // for the dashboard shell. Imported directly rather than through "@/layouts", whose
 // barrel would re-export both into whichever chunk touched it first.
-const Dashboard = lazy(() => import("@/layouts/dashboard"));
+const Dashboard = lazy(() => {
+  const shell = import("@/layouts/dashboard");
+  // RequireAuth has already checked the session. Start the Home chunk alongside
+  // the shell on direct entry and login, leaving other deep links lightweight.
+  const path = window.location.pathname.replace(/\/$/, "");
+  if (path === withAppBase("/dashboard/simulation") || path === withAppBase("/dashboard")) {
+    // The route's lazy import owns error display inside DashboardErrorBoundary.
+    void import("@/pages/dashboard/simulation").catch(() => {});
+  }
+  return shell;
+});
 const Auth = lazy(() => import("@/layouts/auth"));
 const MainPage = lazy(() => import("@/layouts/mainpage"));
 

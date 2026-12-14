@@ -131,6 +131,11 @@ when a path or trap moves.
   the other currency at the fixed rate per pack. A checkout key never switches
   currency and each order allows at most three distinct compounds. Shipping is
   included; Stripe charges immediately.
+  Home starts loading alongside the authenticated dashboard only on Home entry.
+  Keep dashboard UI dependencies out of the shared startup bundle. Stock,
+  macrocycle and mixed results share memoized rows keyed by original identity
+  and index. A scroll queued before Enter must not dismiss the new preview.
+  Only legacy catalog pricing uses an IP lookup.
   Owned results omit Formula/MW/SMILES columns but retain exact identifier previews.
   Every owned/open result table shows TPSA (browser RDKit, exact SMILES; Ertl N/O
   default), and "Download CSV" exports the shown rows (after any SMARTS filter)

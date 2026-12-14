@@ -131,9 +131,10 @@ checks.push(
   ['switching the corpus aborts in-flight work and clears results', simulation.includes('const handleSourceChange = (nextSource) =>') && simulation.includes('searchControllerRef.current?.abort();') && simulation.includes('setTopMolecules([]);')],
   ['unprovisioned stock search is a visible state, not a fallback', simulation.includes('Stock-compound search is not available yet') && simulation.includes('Please try again later or choose another collection.')],
   ['stock rows render no purchase or pricing UI', !simulation.includes('>Purchase</') && !simulation.includes('stockOffersByCode') && !simulation.includes('/stock-offers')],
+  ['owned search never starts the legacy IP currency lookup', /if \(searchSource !== 'asinex'\) return;\s*const initCurrency/.test(simulation)],
   ['stock snapshot quantities are labelled as dated snapshots', simulation.includes('Dated snapshot quantity from the supplier export')],
   ['stock empty/error states are distinct from the catalog', simulation.includes('No stock compounds matched this structure at the current')],
-  ['stock row checkboxes share moleculeSelectionId with the docking handoff', simulation.includes('const stockMoleculeId = moleculeSelectionId(mol, idx)')],
+  ['stock row checkboxes share moleculeSelectionId with the docking handoff', simulation.includes('const id = moleculeSelectionId(mol, idx)')],
   // Fingerprint / metric selectors (binary RDKit only; no count/ctanimoto)
   ['stock fingerprint select is labelled for a11y', simulation.includes('aria-label="Stock fingerprint"')],
   ['stock metric select is labelled for a11y', simulation.includes('aria-label="Stock metric"')],
@@ -176,7 +177,7 @@ try {
   calculateCompoundDescriptors({ get_mol: () => ({ is_valid: () => false, delete: () => { deletedDescriptors++; } }) }, 'broken');
 } catch { invalidDescriptorsRejected = true; }
 checks.push(
-  ['owned result tables show compact identifier, lead-time and pack-price columns with exact structure previews', simulation.includes('>IDNUMBER</th>') && simulation.includes('>Lead time</th>') && simulation.includes('>Pack size · price') && !simulation.includes('<CompoundDescriptorCells') && simulation.includes('structurePreviewTrigger(stockSmiles, mol.stockCode)')],
+  ['owned result tables show compact identifier, lead-time and pack-price columns with exact structure previews', simulation.includes('>IDNUMBER</th>') && simulation.includes('>Lead time</th>') && simulation.includes('>Pack size · price') && !simulation.includes('<CompoundDescriptorCells') && simulation.includes('structurePreviewTrigger(mol.SMILES_STRING, code, { expanded })')],
   ['missing export lead time renders an em dash without invention', simulation.includes("{mol.snapshotLeadTime || '—'}") && mappedRows.every(row => typeof row.snapshotLeadTime === 'string')],
   ['formula derives implicit hydrogens from RDKit atoms', ethanolDescriptors.formula === 'C2H6O' && ethanolDescriptors.mw === 46.069],
   ['charged formula includes charge and explicit hydrogen exactly once', formulaFromRdkitJson({ defaults: ethanolJson.defaults, molecules: [{ atoms: [{ z: 7, impHs: 3, chg: 1 }, { z: 1 }] }] }) === 'H4N+'],
@@ -604,7 +605,7 @@ checks.push(['catalog handler refuses stock/open source and pending searches bef
   const searchCode = 'O=C1NC2C(NCCC2)CC1';
   const setSelectedMolecules = value => { selectedMolecules = typeof value === 'function' ? value(selectedMolecules) : value; };
   const setSearchCode = () => { throw new Error('Result selection overwrote the search query'); };
-  const singleBody = simulation.split('const handleCheckboxChange = (molecule, index, isChecked) => {')[1].split('\n  };')[0];
+  const singleBody = simulation.split('const handleCheckboxChange = useCallback((molecule, index, isChecked) => {')[1].split('\n  }, []);')[0];
   const allBody = simulation.split('const handleSelectAll = (isChecked) => {')[1].split('\n  };')[0];
   const select = new Function('moleculeSelectionId', 'topMolecules', 'setSelectedMolecules', 'setSearchCode', 'molecule', 'index', 'isChecked', singleBody);
   const selectAll = new Function('moleculeSelectionId', 'topMolecules', 'setSelectedMolecules', 'setSearchCode', 'isChecked', 'visibleSmartsIndices', 'selectVisibleSmartsRows', allBody);
@@ -709,7 +710,7 @@ checks.push(['editor releases startup focus before revealing its fixed-height fr
   const libraryHistory = readFileSync(path.join(root, 'client/src/components/SearchHistory.jsx'), 'utf8');
   checks.push(
     ['RDKit TPSA and Lipinski-style attributes come from the same exact-SMILES parse', descriptorWithTpsa.tpsa === 20.23 && descriptorWithTpsa.hbd === 1 && descriptorWithTpsa.clogp === -0.0014 && ethanolDescriptors.tpsa === null],
-    ['every owned and open result table shows a TPSA column', (simulation.match(/<PolarSurfaceValue smiles=/g) || []).length === 4 && !simulation.includes('<CompoundDescriptorCells')],
+    ['every owned and open result table shows a TPSA column', (simulation.match(/<PolarSurfaceValue smiles=/g) || []).length === 2 && (simulation.match(/<tbody>\{renderOwnedRows\(\)\}<\/tbody>/g) || []).length === 3 && !simulation.includes('<CompoundDescriptorCells')],
     ['CSV rows carry identity, collection, score and descriptors without inventing values', csvLines[0].startsWith('rank,id,collection,smiles,score,tpsa_A2') && csvLines[1] === '1,BAS 1,Stock,CCO,0.9123,20.23,46.069,C2H6O,-0.001,1,1,0,3,12 mg,1 week' && csvLines[2].startsWith('2,"\'=HYPERLINK(""x"")",Real RPX,bad,,,,')],
     ['CSV text cells cannot become spreadsheet formulas, numbers stay numeric', csvCell('+SUM(A1)') === "'+SUM(A1)" && csvCell(-1.5) === '-1.5' && resultRowIdentity({ chemblId: 'CHEMBL25' }).collection === 'open'],
     ['CSV export covers the shown rows only, after the SMARTS filter', simulation.includes('const indices = visibleSmartsIndices;') && simulation.includes('buildResultsCsv(rows, descriptors')],

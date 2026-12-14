@@ -79,9 +79,9 @@ export function useStructurePreview() {
     previewRef.current = next;
     setPreview(next);
   }, []);
-  const open = useCallback((smiles, element, label, pinned) => {
+  const open = useCallback((smiles, element, label, pinned, pinnedAt) => {
     triggerRef.current = element;
-    update({ smiles, label, pinned, ...previewPosition(element) });
+    update({ smiles, label, pinned, pinnedAt, ...previewPosition(element) });
   }, [update]);
 
   const show = useCallback((smiles, event, label) => {
@@ -98,7 +98,7 @@ export function useStructurePreview() {
     if (!exact) return;
     const current = previewRef.current;
     if (current?.pinned && current.smiles === exact && current.label === label) close();
-    else open(exact, event.currentTarget, label, true);
+    else open(exact, event.currentTarget, label, true, event.timeStamp);
   }, [close, open]);
 
   const isOpen = Boolean(preview);
@@ -106,11 +106,17 @@ export function useStructurePreview() {
     if (!isOpen) return undefined;
     // Focus can scroll its row into view. Keep transient previews beside that
     // row; pinned previews dismiss on scroll. Never leave a tooltip at old coordinates.
-    const onScroll = () => {
+    const onScroll = event => {
       const current = previewRef.current;
       if (!current) return;
       const trigger = triggerRef.current;
-      if (current.pinned || !trigger?.isConnected) { close(); return; }
+      if (!trigger?.isConnected) { close(); return; }
+      if (current.pinned) {
+        // A focus scroll may be delivered one frame after Enter pinned the
+        // preview. Only a scroll initiated since that click should dismiss it.
+        if (event.timeStamp >= current.pinnedAt) close();
+        return;
+      }
       const rect = trigger.getBoundingClientRect();
       if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) { close(); return; }
       update({ ...current, ...previewPosition(trigger) });
@@ -132,9 +138,13 @@ export function useStructurePreview() {
   // Props for a dedicated preview trigger (a button whose click does nothing
   // else). `hover: false` leaves hover to an enclosing element that already
   // shows the same preview, so leaving the button does not hide it.
-  const triggerProps = (smiles, label, { hover = true } = {}) => {
+  const isExpanded = (smiles, label) => {
     const exact = exactSmiles(smiles);
-    const expanded = Boolean(exact && preview?.smiles === exact && preview.label === label);
+    return Boolean(exact && preview?.smiles === exact && preview.label === label);
+  };
+  // Keep handlers stable across pointer movement. Only the previously and
+  // currently expanded rows need new accessibility attributes.
+  const triggerProps = useCallback((smiles, label, { hover = true, expanded = false } = {}) => {
     return {
       'aria-expanded': expanded,
       'aria-describedby': expanded ? tooltipId : undefined,
@@ -148,9 +158,9 @@ export function useStructurePreview() {
       onBlur: event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); },
       onClick: event => toggle(smiles, event, label),
     };
-  };
+  }, [tooltipId, show, hide, close, toggle]);
 
-  return { preview, tooltipId, show, hide, close, toggle, triggerProps };
+  return { preview, tooltipId, show, hide, close, toggle, triggerProps, isExpanded };
 }
 
 export function MoleculePreviewTooltip({ preview, id }) {

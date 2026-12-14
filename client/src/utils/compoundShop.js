@@ -2,9 +2,11 @@ import { packUnitCents } from '../../../shared/compoundPriceBook.js';
 
 // Display prices are convenient; only the authenticated server validates offers
 // and computes the amount sent to Stripe.
-export const shopMoney = (cents, currency = 'usd') => new Intl.NumberFormat(currency === 'eur' ? 'en-IE' : 'en-US', {
-  style: 'currency', currency: currency === 'eur' ? 'EUR' : 'USD',
-}).format(cents / 100);
+// Each visible offer can have eight packs. Reuse the two currency formatters
+// across all rows and cart updates.
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const eur = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
+export const shopMoney = (cents, currency = 'usd') => (currency === 'eur' ? eur : usd).format(cents / 100);
 
 // IANA time zones of the 27 EU member states, including their outermost regions.
 // Visitors in these zones pay EUR; everyone else pays USD.

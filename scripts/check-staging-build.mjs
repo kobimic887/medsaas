@@ -47,6 +47,12 @@ const assetRefs = [...indexHtml.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => 
 const entryRefs = assetRefs.filter((r) => r.includes('/assets/'));
 check('bundled assets are rooted at /staging/assets/', entryRefs.length > 0 && entryRefs.every((r) => r.startsWith('/staging/assets/')), entryRefs.join(','));
 
+// A catch-all vendor bundle previously made sign-in fetch dashboard UI code.
+// Measure the entry and all its preloads, independent of chunk names.
+const initialJs = [...new Set(entryRefs.filter((href) => href.endsWith('.js')))];
+const initialBytes = initialJs.reduce((sum, href) => sum + fs.statSync(path.join(distAssets, path.basename(href))).size, 0);
+check('shared startup JavaScript stays below 250 KiB', initialBytes > 0 && initialBytes < 250 * 1024, String(initialBytes));
+
 const styles = [...indexHtml.matchAll(/<link[^>]+rel="stylesheet"[^>]*>/g)]
   .map(([tag]) => tag.match(/href="([^"]+)"/)?.[1]);
 check('first paint uses only bundled stylesheets', styles.length > 0 && styles.every((href) => href?.startsWith('/staging/assets/')));

@@ -13,6 +13,9 @@ import {
   Typography,
 } from "@material-tailwind/react";
 import {
+  memo,
+  useCallback,
+  useMemo,
   useEffect,
   useId,
   useRef,
@@ -166,7 +169,7 @@ function SimilarityScore({ value }) {
 // Compact labels for the search-type control; the full names stay in OWNED_SEARCH_MODES.
 const SHORT_MODE_LABELS = Object.freeze({ id: 'ID', exact: 'Exact', substructure: 'Substructure' });
 
-// ⚠ Bootstrap 5's stylesheet is loaded app-wide (index.html, for the marketing
+// ⚠ Bootstrap 5's stylesheet is loaded app-wide (main.jsx, for the marketing
 // pages). Its spacing utilities share Tailwind's names with !important and a
 // different scale: p-3/px-3/gap-3 = 1rem, p-4/gap-4/mb-4 = 1.5rem, p-5 = 3rem,
 // and `.border` forces Bootstrap's border colour. Values 0–2 and fractional steps
@@ -217,6 +220,63 @@ function CompoundShopPacks({ offer, onAdded, amountMg, onPackChange }) {
     </div>
   );
 }
+
+// Snapshot quantities arrive as float32 (92.099998); show them to 0.01 mg.
+const formatSnapshotMg = (value) => {
+  const amount = parseFloat(value);
+  return Number.isFinite(amount) ? `${parseFloat(amount.toFixed(2))} mg` : 'N/A';
+};
+
+const moleculeSelectionId = (molecule, index) => molecule.isMacrocycleRow && molecule.macrocycleRowId !== null && molecule.macrocycleRowId !== undefined
+  ? `macrocycle-${molecule.macrocycleSource}-${molecule.macrocycleRowId}`
+  : molecule.isStockRow && molecule.stockRowId !== null && molecule.stockRowId !== undefined
+    ? `stock-${molecule.stockRowId}`
+    : molecule.ASINEX_ID || molecule.id || `molecule-${index}`;
+
+// Keep the row's inputs local to that compound. Passing the whole selection,
+// pack map or preview would invalidate every row on each interaction.
+const OwnedResultRow = memo(function OwnedResultRow({
+  mol, idx, code, mixed, checked, expanded, amountMg, searchType, smartsSnapshot,
+  handleCheckboxChange, structurePreviewTrigger, showMessage, setSelectedPacks,
+}) {
+  const collection = mol.isStockRow ? 'stock' : mol.macrocycleSource;
+  const madeToOrder = collection === 'virtual' || collection === 'smallvirtual';
+  const amount = mol.isStockRow
+    ? (mol.STOCK_MG === null ? '—' : formatSnapshotMg(mol.STOCK_MG))
+    : [mol.snapshotMg && `${mol.snapshotMg} mg`, mol.snapshotUm && `${mol.snapshotUm} µmol`].filter(Boolean).join(' · ');
+  const label = mixed ? collectionLabel(collection) : collection === 'real' ? 'Real RPX' : 'Virtual VPX';
+  const note = mixed || mol.isStockRow ? 'snapshot' : collection === 'real' ? 'stock unverified' : 'virtual';
+  return (
+    <tr className="border-b border-slate-100 transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/40">
+      <td className="px-3 py-2.5">
+        <input type="checkbox" className="h-4 w-4 cursor-pointer accent-teal-700" aria-label={`Select ${code}`}
+          checked={checked} onChange={(e) => handleCheckboxChange(mol, idx, e.target.checked)} />
+      </td>
+      <td className="px-3 py-2.5">{idx + 1}</td>
+      <td className="px-3 py-2.5 text-xs">
+        <button type="button" className="font-mono text-sm font-semibold break-all text-slate-900 underline decoration-slate-300 decoration-dotted underline-offset-4 hover:decoration-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-slate-50 dark:decoration-slate-500 dark:hover:decoration-slate-50"
+          title={code} aria-label={`Preview ${code}`} {...structurePreviewTrigger(mol.SMILES_STRING, code, { expanded })}>
+          {code}
+        </button>
+        {mol.matchedQueryIndices?.length > 0 && <div className="mt-1 text-xs text-teal-700 dark:text-teal-300">Queries {mol.matchedQueryIndices.map((index) => index + 1).join(', ')}</div>}
+        <SmartsAnnotation result={smartsSnapshot} index={idx} />
+        {(mixed || !mol.isStockRow) && <div className="mt-1 text-xs font-medium text-teal-700 dark:text-teal-300">{label}</div>}
+        <div className="mt-0.5 text-slate-500 dark:text-slate-400" title={mol.isStockRow ? "Dated snapshot quantity from the supplier export — not live availability" : "Dated supplier export; amount and lead time are unverified now"}>
+          {mixed && madeToOrder ? 'made to order' : `${amount || 'No export amount'} · ${note}`}
+        </div>
+      </td>
+      <td className="px-3 py-2.5 text-xs" title="Dated supplier export lead time; unverified now">{mol.snapshotLeadTime || '—'}</td>
+      <td className="px-3 py-2.5">
+        <CompoundShopPacks offer={mol.shopOffer} onAdded={showMessage} amountMg={amountMg}
+          onPackChange={(mg) => setSelectedPacks((previous) => ({ ...previous, [offerSelectionKey(mol.shopOffer)]: mg }))} />
+      </td>
+      <td className="px-3 py-2.5"><PolarSurfaceValue smiles={mol.SMILES_STRING} /></td>
+      <td className="px-3 py-2.5" title={mol.SIMILARITY == null ? undefined : `Similarity: ${mol.SIMILARITY}`}>
+        {searchType !== 'similarity' ? <span className="font-semibold text-green-600 dark:text-green-400">✓</span> : <SimilarityScore value={mol.SIMILARITY} />}
+      </td>
+    </tr>
+  );
+});
 
 function catalogRowsFromResponse(result) {
   if (Array.isArray(result)) return result;
@@ -305,8 +365,8 @@ export function Simulation({ active = true }) {
   // A completed local check belongs to one exact loaded-row snapshot. A new
   // query/page must never inherit another snapshot's matches or row indices.
   const smartsSnapshot = smartsResult?.rows === topMolecules ? smartsResult : null;
-  const visibleSmartsIndices = smartsVisibleIndices(topMolecules, smartsSnapshot);
-  const visibleSmartsIndexSet = new Set(visibleSmartsIndices);
+  const visibleSmartsIndices = useMemo(() => smartsVisibleIndices(topMolecules, smartsSnapshot), [topMolecules, smartsSnapshot]);
+  const visibleSmartsIndexSet = useMemo(() => new Set(visibleSmartsIndices), [visibleSmartsIndices]);
   const isSmartsRowVisible = (index) => visibleSmartsIndexSet.has(index);
   const [topLoading, setTopLoading] = useState(false);
   const [topError, setTopError] = useState("");
@@ -380,6 +440,7 @@ export function Simulation({ active = true }) {
     hide: handleMouseLeave,
     close: closeStructurePreview,
     triggerProps: structurePreviewTrigger,
+    isExpanded: previewExpanded,
   } = useStructurePreview();
 
   useEffect(() => {
@@ -465,7 +526,7 @@ export function Simulation({ active = true }) {
 
   const navigate = useNavigate();
 
-  const showMessage = (text, type = 'success', duration = 4000) => {
+  const showMessage = useCallback((text, type = 'success', duration = 4000) => {
     if (messageTimerRef.current) window.clearTimeout(messageTimerRef.current);
     setMessage(text);
     setMessageType(type);
@@ -476,7 +537,7 @@ export function Simulation({ active = true }) {
         messageTimerRef.current = null;
       }, duration);
     }
-  };
+  }, []);
 
   const showClipboardConfirmation = () => {
     if (clipboardTimerRef.current) window.clearTimeout(clipboardTimerRef.current);
@@ -2033,8 +2094,9 @@ export function Simulation({ active = true }) {
     }
   }, [active, diffDockResult, diffDockPdbId, diffDockLigandId, navigate]);
 
-  // Fetch currency info on mount
+  // Only the retired catalog used IP-based prices. Owned offers use shopCurrency().
   useEffect(() => {
+    if (searchSource !== 'asinex') return;
     const initCurrency = async () => {
       try {
         const result = await convertPriceToEuro(1);
@@ -2046,7 +2108,7 @@ export function Simulation({ active = true }) {
       }
     };
     initCurrency();
-  }, []);
+  }, [searchSource]);
 
   // Auto-fetch on component mount
   useEffect(() => {
@@ -2159,12 +2221,6 @@ export function Simulation({ active = true }) {
     return parseFloat(numValue.toFixed(6)).toString();
   };
 
-  // Snapshot quantities arrive as float32 (92.099998); show them to 0.01 mg.
-  const formatSnapshotMg = (value) => {
-    const amount = parseFloat(value);
-    return Number.isFinite(amount) ? `${parseFloat(amount.toFixed(2))} mg` : 'N/A';
-  };
-
   // Helper function to convert and format price with currency
   const formatPriceWithCurrency = (priceUSD) => {
     if (!priceUSD || priceUSD === "N/A") return "N/A";
@@ -2175,12 +2231,6 @@ export function Simulation({ active = true }) {
     const convertedPrice = numPrice * exchangeRate;
     return formatPrice(convertedPrice, currency);
   };
-
-  const moleculeSelectionId = (molecule, index) => molecule.isMacrocycleRow && molecule.macrocycleRowId !== null && molecule.macrocycleRowId !== undefined
-    ? `macrocycle-${molecule.macrocycleSource}-${molecule.macrocycleRowId}`
-    : molecule.isStockRow && molecule.stockRowId !== null && molecule.stockRowId !== undefined
-      ? `stock-${molecule.stockRowId}`
-      : molecule.ASINEX_ID || molecule.id || `molecule-${index}`;
 
   const activeOwnedStatus = ownedSearchStatus[searchSource];
   let queryCount = 1;
@@ -2209,7 +2259,7 @@ export function Simulation({ active = true }) {
   };
 
   // Handle checkbox selection
-  const handleCheckboxChange = (molecule, index, isChecked) => {
+  const handleCheckboxChange = useCallback((molecule, index, isChecked) => {
     const moleculeId = moleculeSelectionId(molecule, index);
     
     setSelectedMolecules(prev => {
@@ -2222,7 +2272,7 @@ export function Simulation({ active = true }) {
       
       return newSelected;
     });
-  };
+  }, []);
 
   // Handle select all/unselect all functionality
   const handleSelectAll = (isChecked) => {
@@ -2232,6 +2282,19 @@ export function Simulation({ active = true }) {
       topMolecules, visibleSmartsIndices, previous, moleculeSelectionId, isChecked,
     ));
   };
+
+  const renderOwnedRows = () => visibleSmartsIndices.map((idx) => {
+    const mol = topMolecules[idx];
+    const id = moleculeSelectionId(mol, idx);
+    const code = mol.isStockRow ? mol.stockCode : mol.macrocycleCode;
+    return (
+      <OwnedResultRow key={`${id}-${idx}`} mol={mol} idx={idx} code={code} mixed={isMultiSource(searchSource)}
+        checked={selectedMolecules.has(id)} expanded={previewExpanded(mol.SMILES_STRING, code)}
+        amountMg={mol.shopOffer ? selectedPacks[offerSelectionKey(mol.shopOffer)] : undefined}
+        searchType={searchType} smartsSnapshot={smartsSnapshot} handleCheckboxChange={handleCheckboxChange}
+        structurePreviewTrigger={structurePreviewTrigger} showMessage={showMessage} setSelectedPacks={setSelectedPacks} />
+    );
+  });
 
   // Determine the state of the select all checkbox
   const getSelectAllState = () => {
@@ -3096,35 +3159,7 @@ export function Simulation({ active = true }) {
                       <th className="w-20 px-3 py-2.5 font-semibold">{searchType === 'similarity' ? 'Similarity' : 'Match'}</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {topMolecules.map((mol, idx) => {
-                      if (!isSmartsRowVisible(idx)) return null;
-                      const id = moleculeSelectionId(mol, idx);
-                      const code = mol.isStockRow ? mol.stockCode : mol.macrocycleCode;
-                      const collection = mol.isStockRow ? 'stock' : mol.macrocycleSource;
-                      const madeToOrder = collection === 'virtual' || collection === 'smallvirtual';
-                      const amount = mol.isStockRow
-                        ? (mol.STOCK_MG === null ? '' : formatSnapshotMg(mol.STOCK_MG))
-                        : [mol.snapshotMg && `${mol.snapshotMg} mg`, mol.snapshotUm && `${mol.snapshotUm} µmol`].filter(Boolean).join(' · ');
-                      return (
-                        <tr key={`${id}-${idx}`} className="border-b border-slate-100 transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/40">
-                          <td className="px-3 py-2.5"><input type="checkbox" className="h-4 w-4 cursor-pointer accent-teal-700" aria-label={`Select ${code}`} checked={selectedMolecules.has(id)} onChange={(e) => handleCheckboxChange(mol, idx, e.target.checked)} /></td>
-                          <td className="px-3 py-2.5">{idx + 1}</td>
-                          <td className="px-3 py-2.5 text-xs">
-                            <button type="button" className="font-mono text-sm font-semibold break-all text-slate-900 underline decoration-slate-300 decoration-dotted underline-offset-4 hover:decoration-slate-900 dark:text-slate-50 dark:decoration-slate-500 dark:hover:decoration-slate-50" aria-label={`Preview ${code}`} {...structurePreviewTrigger(mol.SMILES_STRING, code)}>{code}</button>
-                            {mol.matchedQueryIndices?.length > 0 && <div className="mt-1 text-xs text-teal-700 dark:text-teal-300">Queries {mol.matchedQueryIndices.map((index) => index + 1).join(', ')}</div>}
-                            <SmartsAnnotation result={smartsSnapshot} index={idx} />
-                            <div className="mt-1 text-xs font-medium text-teal-700 dark:text-teal-300">{collectionLabel(collection)}</div>
-                            <div className="mt-0.5 text-slate-500 dark:text-slate-400" title="Dated supplier export; amount and lead time are unverified now">{madeToOrder ? 'made to order' : `${amount || 'No export amount'} · snapshot`}</div>
-                          </td>
-                          <td className="px-3 py-2.5 text-xs" title="Dated supplier export; amount and lead time are unverified now">{mol.snapshotLeadTime || '—'}</td>
-                          <td className="px-3 py-2.5"><CompoundShopPacks offer={mol.shopOffer} onAdded={showMessage} amountMg={mol.shopOffer ? selectedPacks[offerSelectionKey(mol.shopOffer)] : undefined} onPackChange={(mg) => setSelectedPacks((previous) => ({ ...previous, [offerSelectionKey(mol.shopOffer)]: mg }))} /></td>
-                          <td className="px-3 py-2.5"><PolarSurfaceValue smiles={mol.SMILES_STRING} /></td>
-                          <td className="px-3 py-2.5">{searchType !== 'similarity' ? <span className="font-semibold text-green-600 dark:text-green-400">✓</span> : <SimilarityScore value={mol.SIMILARITY} />}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
+                  <tbody>{renderOwnedRows()}</tbody>
                 </table>
               </CardBody>
             </Card>
@@ -3146,33 +3181,7 @@ export function Simulation({ active = true }) {
                       <th className="w-20 px-3 py-2.5 font-semibold">{searchType === 'similarity' ? 'Similarity' : 'Match'}</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {topMolecules.map((mol, idx) => {
-                      if (!isSmartsRowVisible(idx)) return null;
-                      const id = moleculeSelectionId(mol, idx);
-                      const exportDetails = [
-                        mol.snapshotMg && `${mol.snapshotMg} mg`,
-                        mol.snapshotUm && `${mol.snapshotUm} µmol`,
-                      ].filter(Boolean).join(' · ');
-                      return (
-                        <tr key={`${mol.macrocycleSource}-${mol.macrocycleRowId}-${idx}`} className="border-b border-slate-100 transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/40">
-                          <td className="px-3 py-2.5"><input type="checkbox" className="h-4 w-4 cursor-pointer accent-teal-700" aria-label={`Select ${mol.macrocycleCode}`} checked={selectedMolecules.has(id)} onChange={(e) => handleCheckboxChange(mol, idx, e.target.checked)} /></td>
-                          <td className="px-3 py-2.5">{idx + 1}</td>
-                          <td className="px-3 py-2.5 text-xs">
-                            <button type="button" className="font-mono text-sm font-semibold break-all text-slate-900 underline decoration-slate-300 decoration-dotted underline-offset-4 hover:decoration-slate-900 dark:text-slate-50 dark:decoration-slate-500 dark:hover:decoration-slate-50" aria-label={`Preview ${mol.macrocycleCode}`} {...structurePreviewTrigger(mol.SMILES_STRING, mol.macrocycleCode)}>{mol.macrocycleCode}</button>
-                            {mol.matchedQueryIndices?.length > 0 && <div className="mt-1 text-xs text-teal-700 dark:text-teal-300">Queries {mol.matchedQueryIndices.map((index) => index + 1).join(', ')}</div>}
-                            <SmartsAnnotation result={smartsSnapshot} index={idx} />
-                            <div className="mt-1 text-xs font-medium text-teal-700 dark:text-teal-300">{mol.macrocycleSource === 'real' ? 'Real RPX' : 'Virtual VPX'}</div>
-                            <div className="mt-0.5 text-slate-500 dark:text-slate-400" title="Dated supplier export; amount and lead time are unverified now">{exportDetails || 'No export amount'} · {mol.macrocycleSource === 'real' ? 'stock unverified' : 'virtual'}</div>
-                          </td>
-                          <td className="px-3 py-2.5 text-xs" title="Dated supplier export; amount and lead time are unverified now">{mol.snapshotLeadTime || '—'}</td>
-                          <td className="px-3 py-2.5"><CompoundShopPacks offer={mol.shopOffer} onAdded={showMessage} amountMg={mol.shopOffer ? selectedPacks[offerSelectionKey(mol.shopOffer)] : undefined} onPackChange={(mg) => setSelectedPacks((previous) => ({ ...previous, [offerSelectionKey(mol.shopOffer)]: mg }))} /></td>
-                          <td className="px-3 py-2.5"><PolarSurfaceValue smiles={mol.SMILES_STRING} /></td>
-                          <td className="px-3 py-2.5">{searchType !== 'similarity' ? <span className="font-semibold text-green-600 dark:text-green-400">✓</span> : <SimilarityScore value={mol.SIMILARITY} />}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
+                  <tbody>{renderOwnedRows()}</tbody>
                 </table>
               </CardBody>
             </Card>
@@ -3207,50 +3216,7 @@ export function Simulation({ active = true }) {
                       <th className="px-3 py-2.5 font-semibold bg-white">{searchType === 'similarity' ? 'Similarity' : 'Match'}</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {topMolecules.map((mol, idx) => {
-                      if (!isSmartsRowVisible(idx)) return null;
-                      // Same identity as handleCheckboxChange / docking handoff
-                      // (ASINEX_ID holds the stock code for stock rows).
-                      const stockMoleculeId = moleculeSelectionId(mol, idx);
-                      const isChecked = selectedMolecules.has(stockMoleculeId);
-                      const stockSmiles = mol.SMILES_STRING || "";
-                      return (
-                        <tr key={`${stockMoleculeId}-${idx}`} className="border-b border-slate-100 transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/40">
-                          <td className="px-3 py-2.5">
-                            <input
-                              type="checkbox"
-                              aria-label={`Select ${mol.stockCode}`}
-                              checked={isChecked}
-                              onChange={(e) => handleCheckboxChange(mol, idx, e.target.checked)}
-                              className="h-4 w-4 cursor-pointer accent-teal-700"
-                            />
-                          </td>
-                          <td className="px-3 py-2.5">{idx + 1}</td>
-                          <td className="p-0 font-mono text-xs whitespace-nowrap">
-                            <button
-                              type="button"
-                              className="w-full px-3 pt-2.5 text-left text-sm font-semibold text-slate-900 underline decoration-slate-300 decoration-dotted underline-offset-4 hover:decoration-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-slate-50 dark:decoration-slate-500"
-                              title={mol.stockCode}
-                              aria-label={`Preview ${mol.stockCode}`}
-                              {...structurePreviewTrigger(stockSmiles, mol.stockCode)}
-                            >
-                              {mol.stockCode}
-                            </button>
-                            {mol.matchedQueryIndices?.length > 0 && <div className="mt-1 text-xs text-teal-700 dark:text-teal-300">Queries {mol.matchedQueryIndices.map((index) => index + 1).join(', ')}</div>}
-                            <SmartsAnnotation result={smartsSnapshot} index={idx} />
-                            <div className="px-3 pb-2.5 font-sans text-xs text-slate-500 dark:text-slate-400" title="Dated snapshot quantity from the supplier export — not live availability">{mol.STOCK_MG === null ? '—' : formatSnapshotMg(mol.STOCK_MG)} · snapshot</div>
-                          </td>
-                          <td className="px-3 py-2.5 text-xs" title="Dated supplier export lead time; unverified now">{mol.snapshotLeadTime || '—'}</td>
-                          <td className="px-3 py-2.5"><CompoundShopPacks offer={mol.shopOffer} onAdded={showMessage} amountMg={mol.shopOffer ? selectedPacks[offerSelectionKey(mol.shopOffer)] : undefined} onPackChange={(mg) => setSelectedPacks((previous) => ({ ...previous, [offerSelectionKey(mol.shopOffer)]: mg }))} /></td>
-                          <td className="px-3 py-2.5"><PolarSurfaceValue smiles={mol.SMILES_STRING} /></td>
-                          <td className="px-3 py-2.5" title={mol.SIMILARITY !== null && mol.SIMILARITY !== undefined ? `Similarity: ${mol.SIMILARITY}` : "N/A"}>
-                            {searchType !== 'similarity' ? <span className="font-semibold text-green-600 dark:text-green-400">✓</span> : <SimilarityScore value={mol.SIMILARITY} />}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
+                  <tbody>{renderOwnedRows()}</tbody>
                 </table>
               </CardBody>
             </Card>
@@ -3344,7 +3310,7 @@ export function Simulation({ active = true }) {
                               type="button"
                               className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
                               aria-label={`Preview ${mol.chemblId} structure`}
-                              {...structurePreviewTrigger(openSmiles, mol.chemblId, { hover: false })}
+                              {...structurePreviewTrigger(openSmiles, mol.chemblId, { hover: false, expanded: previewExpanded(openSmiles, mol.chemblId) })}
                             >
                               <EyeIcon className="h-4 w-4" aria-hidden="true" />
                             </button>

@@ -14,8 +14,8 @@ console.log('Owned collection reference-pricing lifecycle:\n');
 const stockTable = simulation.match(/searchSource === "stock" \? \(([\s\S]*?)\) : searchSource === "open" \? \(/)?.[1] || '';
 const macroTable = simulation.match(/MACROCYCLE_SOURCES\[searchSource\] \? \(([\s\S]*?)\) : searchSource === "stock" \? \(/)?.[1] || '';
 check('source picker and default contain no supplier catalog', simulation.includes('useState("stock")') && !simulation.includes("{ value: 'asinex', title:"));
-check('stock rows use their server-owned offer', stockTable.includes('<CompoundShopPacks offer={mol.shopOffer}'));
-check('macrocycle rows use their server-owned offer', macroTable.includes('<CompoundShopPacks offer={mol.shopOffer}'));
+check('stock rows use their server-owned offer', stockTable.includes('{renderOwnedRows()}') && simulation.includes('<CompoundShopPacks offer={mol.shopOffer}'));
+check('macrocycle rows use their server-owned offer', macroTable.includes('{renderOwnedRows()}') && simulation.includes('<CompoundShopPacks offer={mol.shopOffer}'));
 check('page never requests stock offers', !simulation.includes('/stock-offers'));
 check('shop discloses approved tier and review step', simulation.includes('up to 3 distinct compounds') && simulation.includes('review shipping and terms before checkout'));
 // Independently transcribed: stock from the December 2025 USD list (1–10 block),

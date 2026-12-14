@@ -22,7 +22,9 @@ Result previews render the exact SMILES locally with the shared lazy RDKit loade
 do not look up proprietary structures in PubChem or change their SMILES on failure.
 Identifier and SMILES cells open the preview on hover or keyboard focus. Stock and
 macrocycle codes, and the open-compound eye button, also pin it on click/tap/Enter
-for touch users; Escape, pressing elsewhere or scrolling dismisses it. Previews are
+for touch users. Escape, pressing elsewhere or a new scroll dismisses it.
+Test keyboard activation immediately after a focus scroll. A queued scroll event
+from before activation must leave the pinned preview open. Previews are
 cached per exact SMILES and size as image data URLs (`client/src/utils/moleculePreview.js`).
 Stock and macrocycle tables show IDNUMBER, Lead time, Pack size/price and Similarity.
 Formula, MW and SMILES stay out of the main results table; exact structure previews
