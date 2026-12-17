@@ -16,6 +16,7 @@ for host paths, deployed identities and release-specific rollback records.
 | `pyxis-macrocycle-search-staging.service`, `pyxis-macrocycle-search-tunnel.service`, `10-macrocycle-search.conf` | Index on the scientific data host, private SSH transport, staging application URL |
 | `pyxis-open-compounds-ai-proxy.service`, `pyxis-open-compounds-ai-tunnel.service` | Restricted AI bridge and its transport |
 | `pyxis-link-fragments-staging.service`, `pyxis-link-fragments-tunnel.service`, `20-link-fragments.conf` | Owned 3D linker index, private transport and staging application URL |
+| `97-workstation-convertstr.conf`, `pyxis-staging-convertstr.env` | Staging-only SMILES-to-SDF conversion through the [workstation tunnel](../box/tunnels/README.md); production keeps its local converter |
 | `owned-search/pyxis-search-staging.service`, `owned-search/50-combined-search.conf` | Staging-only combined similarity and graph search on 8276, behind the existing 18276 tunnel; replaces the two owned units and the 18280 tunnel. The old owned units stay in this directory for rollback |
 | `nginx-staging.conf` | `/staging/` proxy configuration |
 | `pyxis-web-staging.service`, `env.server.template` | Older isolated demo assets |
@@ -23,6 +24,15 @@ for host paths, deployed identities and release-specific rollback records.
 Unit files contain installation-specific values. Review the intended service, paths,
 environment and access boundaries before installing or changing them. Keep credentials
 in operator-managed configuration and out of source archives and command output.
+
+For convertSTR, compare valid and invalid conversions through loopback port 18001
+with the local converter on 8001 before switching. Install the override file at
+`/etc/pyxis-staging-convertstr.env` and the drop-in only under
+`/etc/systemd/system/pyxis-web-staging.service.d/`. The shared `EnvironmentFile`
+overrides `Environment=`, so the staging file must be read last. Reload systemd,
+restart only `pyxis-web-staging` and check its effective `SDF_CONVERTER_URL`,
+conversion and database health. To revert, remove the drop-in, reload systemd
+and restart staging only. Verify port 8001 is back in use before retiring the tunnel.
 
 ## Build and verify
 

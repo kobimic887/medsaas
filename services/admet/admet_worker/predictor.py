@@ -8,6 +8,7 @@ without one. `ADMET_ENGINE=stub` is what the test suite runs on.
 from __future__ import annotations
 
 import logging
+from argparse import Namespace
 from typing import Protocol
 
 logger = logging.getLogger(__name__)
@@ -63,10 +64,21 @@ class AdmetAiPredictor:
 
     def _load(self):
         if self._model is None:
-            from admet_ai import ADMETModel  # imported here on purpose — see class docstring
+            import numpy as np
+            from admet_ai import ADMETModel
+            from torch.serialization import safe_globals
 
             logger.info("loading ADMET model")
-            self._model = ADMETModel()
+            # Keep PyTorch's weights-only loader; the bundled Chemprop checkpoints
+            # also store training arguments and NumPy scaler arrays.
+            with safe_globals([
+                Namespace,
+                np.ndarray,
+                np.dtype,
+                np.dtypes.Float64DType,
+                np.core.multiarray._reconstruct,
+            ]):
+                self._model = ADMETModel()
             logger.info("ADMET model ready")
         return self._model
 

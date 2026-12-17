@@ -66,7 +66,9 @@ when a path or trap moves.
   2023.09.3). The stock database is also restored into native PostgreSQL 18 + RDKit
   (identical by `stock-db-check.sql`); the stock API uses the native database via the Docker host gateway.
   Keep the fallback database stopped. Production and staging share five
-  loopback tunnels (see `deploy/box/tunnels/`). Only the active search host
+  loopback tunnels; a sixth (convertSTR) serves staging only (see `deploy/box/tunnels/`).
+  Use a later staging-only `EnvironmentFile` for `SDF_CONVERTER_URL`, not
+  `Environment=` or a change to the shared file. Only the active search host
   runs the weekly stock timer. Stop both Link Fragments writers before moving history. Use plain Docker for writable ESM cache
   preparation, since Compose can retain the read-only serving mount. DiffDock writes effective per-request YAML
   because upstream YAML overrides CLI flags; prepare both docking and ESM2

@@ -1,10 +1,11 @@
 # One outbound reverse tunnel from the workstation to the application host, per
 # compute service: the application host's loopback REMOTE_PORT reaches this
 # box's loopback LOCAL_PORT. No inbound ports at the lab, no Tailscale on the
-# application host. Instances: docking, diffdock, search, stockapi, linkfrag
-# (/etc/pyxis/tunnels/<instance>.env). Installed disabled: starting one takes
-# that port over from the host that serves it today, so only start an instance
-# during its approved cutover, after stopping the old host's tunnel.
+# application host. Instances: docking, diffdock, search, stockapi, linkfrag,
+# and staging-only convertstr (/etc/pyxis/tunnels/<instance>.env). Installed
+# disabled: starting one takes that port over from the host that serves it
+# today, so only start an instance during its approved cutover, after stopping
+# the old host's tunnel.
 [Unit]
 Description=Pyxis reverse tunnel to the application host (%i)
 After=network-online.target

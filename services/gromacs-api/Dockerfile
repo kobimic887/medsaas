@@ -39,10 +39,12 @@ ARG GROMACS_VERSION
 ARG GMX_SIMD
 ENV DEBIAN_FRONTEND=noninteractive
 
+# GROMACS 2026.3 requires CMake >= 3.28; Ubuntu 22.04 ships 3.22.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential cmake ninja-build wget ca-certificates \
+      build-essential python3-pip ninja-build wget ca-certificates \
       libfftw3-dev libhwloc-dev \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip install --no-cache-dir --only-binary=:all: "cmake==3.31.10"
 
 WORKDIR /src
 RUN wget -q "https://ftp.gromacs.org/gromacs/gromacs-${GROMACS_VERSION}.tar.gz" \

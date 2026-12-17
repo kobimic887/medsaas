@@ -67,8 +67,10 @@ RUN python - <<'PY'
 import torch
 version = torch.__version__
 assert "cu128" in version, f"torch is not the cu128 build: {version}"
-arches = torch.cuda.get_arch_list()
-assert any(a.startswith("sm_120") for a in arches), f"no sm_120 in {arches}"
+# get_arch_list() is [] without a visible GPU, so read the compiled flags instead
+# (same check as deploy/box/diffdock/Dockerfile).
+arches = torch._C._cuda_getArchFlags().split()
+assert "sm_120" in arches, f"no sm_120 kernels in {arches}"
 print(f"OK: torch {version} targets {arches}")
 PY
 

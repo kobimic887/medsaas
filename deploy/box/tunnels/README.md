@@ -13,15 +13,18 @@ moving a service changes which host serves the port, not application settings.
 | `search` | 18276 | 8276 | combined owned/macrocycle search |
 | `stockapi` | 18277 | 8100 | stock database HTTP API (`TANIMOTO_API_BASE`) |
 | `linkfrag` | 18275 | 8374 | Link Fragments |
+| `convertstr` | 18001 | 8001 | convertSTR, **staging only** |
 
-`stockapi` is the one new port: it replaces a direct plain-HTTP call from the
-application to the stock API, so switching it changes `TANIMOTO_API_BASE`.
+`stockapi` replaces a direct plain-HTTP call to the stock API via `TANIMOTO_API_BASE`.
+The [convertSTR tunnel](convertstr.env) serves only [staging](../../staging/README.md);
+production keeps the application host's local converter on 8001.
 
 On the application host the tunnel user is restricted: remote forwarding only,
-`PermitListen` limited to these ports, no TTY or shell. The workstation's key and
-the pinned application-host key live in `/home/pyxis/.ssh/` (host alias
-`pyxis-app`), outside git. Install new instances disabled. The active workstation enables all five
-instances at boot. Verify that both application processes use the stock API
+no TTY or shell. Both the user's `PermitListen` and the active key's `permitlisten`
+options must allow each exact loopback binding. The workstation's key and the
+pinned application-host key live in `/home/pyxis/.ssh/` (host alias `pyxis-app`),
+outside git. Install new instances disabled and enable at boot only after
+qualification. Verify that both application processes use the stock API
 tunnel and check the actual systemd environment file sources before editing.
 Two hosts cannot hold the
 same port: start an instance only during that service's approved cutover, after
