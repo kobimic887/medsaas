@@ -146,8 +146,9 @@ services:
     container_name: box-gromacs
     ports: ["${BIND_ADDR:-127.0.0.1}:8006:8000"]
     environment:
+      GROMACS_API_SECRET: "${GROMACS_API_SECRET:-}"
       WORK_DIR: /data
-      MAX_UPLOAD_SIZE: "104857600"
+      MAX_UPLOAD_SIZE: "26214400"
       JOB_TIMEOUT: "3600"
     volumes:
       - /srv/gromacs/data:/data
