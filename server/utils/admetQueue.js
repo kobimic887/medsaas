@@ -1,9 +1,15 @@
 // ADMET jobs are stored in MongoDB so queue state is observable with application
-// data. The worker atomically claims a job from admet_jobs and returns its result
+// data. The worker atomically claims a job from its environment's queue and returns its result
 // through the authenticated /api/simulation/:key/admet callback.
 // See docs/BOX-ARCHITECTURE.md for the application/worker boundary.
 
-export const ADMET_JOBS_COLLECTION = 'admet_jobs';
+// Resolve after the API loads its environment. Only production has a legacy default.
+export function admetJobsCollectionName() {
+  const staging = process.env.PYXIS_STAGING_MODE === 'true';
+  const name = process.env.ADMET_JOBS_COLLECTION;
+  if (staging) return name === 'admet_jobs_staging' ? name : null;
+  return name === undefined || name === 'admet_jobs' ? 'admet_jobs' : null;
+}
 
 export const ADMET_JOB_STATUS = Object.freeze({
   QUEUED: 'queued',
@@ -139,7 +145,9 @@ export function normalizeSmiles(input) {
 }
 
 function jobsCollection(db) {
-  return db.collection(ADMET_JOBS_COLLECTION);
+  const name = admetJobsCollectionName();
+  if (!name) throw new Error('ADMET_JOBS_COLLECTION is not configured for this environment');
+  return db.collection(name);
 }
 
 /**
@@ -431,7 +439,7 @@ export async function getQueueStatus(db) {
 
   return {
     transport: 'mongodb',
-    collection: ADMET_JOBS_COLLECTION,
+    collection: jobs.collectionName,
     counts,
     total: counts.queued + counts.running + counts.done + counts.error,
     staleRunning,

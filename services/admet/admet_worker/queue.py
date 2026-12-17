@@ -13,8 +13,6 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-COLLECTION = "admet_jobs"
-
 QUEUED = "queued"
 RUNNING = "running"
 DONE = "done"
@@ -70,8 +68,10 @@ class JobQueue:
     the RabbitMQ version could not do.
     """
 
-    def __init__(self, database, worker_id: str, *, stale_after_seconds: int = STALE_AFTER_SECONDS):
-        self._jobs = database[COLLECTION]
+    def __init__(
+        self, database, worker_id: str, *, collection_name: str, stale_after_seconds: int = STALE_AFTER_SECONDS
+    ):
+        self._jobs = database[collection_name]
         self._worker_id = worker_id
         self._stale_after = stale_after_seconds
 

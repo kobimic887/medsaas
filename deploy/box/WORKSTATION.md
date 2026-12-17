@@ -4,9 +4,13 @@ The workstation is a Threadripper 9960X / 64 GB ECC / RTX 5070 Ti 16 GB (Blackwe
 `sm_120`) / 2 TB NVMe tower running bare-metal **Ubuntu 26.04 LTS Server**. It
 replaced a retired RTX 3060 under WSL2; the DiffDock image only requires `sm_120`.
 
-Use the standalone [`compose.workstation.yml`](compose.workstation.yml) to prepare only CPU Vina,
+Use the standalone [`compose.workstation.yml`](compose.workstation.yml) to prepare CPU Vina,
 convertSTR and OSS DiffDock. Folding remains hosted NVIDIA. This is preparation,
 not evidence of working GPU inference or permission to change the live application.
+The separate `admet-staging` profile is off by default, with no GPU reservation.
+Do not target `admet` directly or enable that profile before the
+[ADMET go-live checklist](../../services/admet/README.md#staging-go-live-checklist):
+its queue is private to staging but its callback changes production-visible records.
 Run these gates directly in a workstation terminal, or through private SSH for
 assisted setup; remote access is optional.
 Do not install this scientific toolchain on an ARM laptop or VPS.

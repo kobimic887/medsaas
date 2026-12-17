@@ -1,7 +1,19 @@
-# Standalone workstation preparation: no application, Atlas, search DB or extras.
+# Standalone workstation preparation. Only the opt-in ADMET profile needs Atlas access.
 # Usage: docker compose -f deploy/box/compose.workstation.yml ...
 # Keep ports private; an application cutover requires separate owner approval.
 services:
+  admet:
+    profiles: ["admet-staging"]
+    build: ../../services/admet
+    dns: ["1.1.1.1"]
+    environment:
+      ADMET_JOBS_COLLECTION: admet_jobs_staging
+      MONGODB_URI: "${ADMET_STAGING_MONGODB_URI:-}"
+      ADMET_CALLBACK_URL: "${ADMET_STAGING_CALLBACK_URL:-}"
+      ADMET_CALLBACK_SECRET: "${ADMET_STAGING_CALLBACK_SECRET:-}"
+      ADMET_ENGINE: admet-ai
+      NVIDIA_VISIBLE_DEVICES: "void"
+    restart: "no"
   docking:
     build: ./docking/service
     environment:

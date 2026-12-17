@@ -13,7 +13,6 @@ import { MongoClient } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 import {
-  ADMET_JOBS_COLLECTION,
   ADMET_MAX_ATTEMPTS,
   ADMET_MAX_REVIVALS,
   ADMET_STALE_AFTER_MS,
@@ -44,7 +43,9 @@ const mongod = await MongoMemoryServer.create();
 const client = new MongoClient(mongod.getUri());
 await client.connect();
 const db = client.db('admet_queue_test');
-const jobs = db.collection(ADMET_JOBS_COLLECTION);
+delete process.env.PYXIS_STAGING_MODE;
+delete process.env.ADMET_JOBS_COLLECTION;
+const jobs = db.collection('admet_jobs');
 
 await ensureAdmetQueueIndexes(db);
 
@@ -53,6 +54,34 @@ async function reset() {
 }
 
 console.log('ADMET queue');
+
+await test('staging indexes, enqueues, reaps, resets and counts only its own jobs', async () => {
+  const task = { simulationKey: 'shared', smiles: 'CCO' };
+  await createAdmetTask(db, task);
+  await jobs.updateOne({}, { $set: { status: 'running', heartbeatAt: new Date(0) } });
+  const before = await jobs.findOne({});
+  assert.equal((await getQueueStatus(db)).collection, 'admet_jobs');
+  process.env.PYXIS_STAGING_MODE = 'true';
+  try {
+    await assert.rejects(createAdmetTask(db, task), /ADMET_JOBS_COLLECTION/);
+    process.env.ADMET_JOBS_COLLECTION = 'admet_jobs';
+    await assert.rejects(reapStaleAdmetJobs(db), /ADMET_JOBS_COLLECTION/);
+    process.env.ADMET_JOBS_COLLECTION = 'admet_jobs_staging';
+    const staging = await ensureAdmetQueueIndexes(db);
+    await createAdmetTask(db, task);
+    await assert.rejects(staging.insertOne(task), { code: 11000 });
+    const status = await getQueueStatus(db);
+    assert.equal(status.collection, 'admet_jobs_staging');
+    assert.equal(status.counts.queued, 1);
+    assert.equal((await reapStaleAdmetJobs(db)).examined, 0);
+    await staging.updateOne({}, { $set: { status: 'done' } });
+    assert.equal((await resetAdmetJob(db, task.simulationKey)).reset, true);
+    assert.deepEqual(await jobs.findOne({}), before);
+  } finally {
+    delete process.env.PYXIS_STAGING_MODE;
+    delete process.env.ADMET_JOBS_COLLECTION;
+  }
+});
 
 // ── normalizeSmiles: the quoting bug ────────────────────────────────────────
 
@@ -215,7 +244,7 @@ await test('reviving an error job is capped, so a broken job stops costing GPU t
   for (let i = 0; i < ADMET_MAX_REVIVALS; i += 1) {
     await jobs.updateOne(
       { simulationKey: 'sim-rev' },
-      { $set: { status: 'error', attempts: ADMET_MAX_ATTEMPTS, error: 'callback 401' } },
+      { $set: { status: 'error', attempts: ADMET_MAX_ATTEMPTS, error: 'callback 403' } },
     );
     const result = await createAdmetTask(db, { simulationKey: 'sim-rev', smiles: 'CCO' });
     assert.equal(result.revived, true, `revival ${i + 1} should be allowed`);
@@ -223,14 +252,14 @@ await test('reviving an error job is capped, so a broken job stops costing GPU t
 
   await jobs.updateOne(
     { simulationKey: 'sim-rev' },
-    { $set: { status: 'error', attempts: ADMET_MAX_ATTEMPTS, error: 'callback 401' } },
+    { $set: { status: 'error', attempts: ADMET_MAX_ATTEMPTS, error: 'callback 403' } },
   );
   const exhausted = await createAdmetTask(db, { simulationKey: 'sim-rev', smiles: 'CCO' });
 
   assert.equal(exhausted.revived, false);
   assert.equal(exhausted.exhausted, true);
   assert.equal(exhausted.status, 'error');
-  assert.equal(exhausted.error, 'callback 401', 'the failure text must survive');
+  assert.equal(exhausted.error, 'callback 403', 'the failure text must survive');
 
   const stored = await jobs.findOne({ simulationKey: 'sim-rev' });
   assert.equal(stored.status, 'error', 'and it must STAY parked');

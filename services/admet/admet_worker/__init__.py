@@ -1,4 +1,4 @@
-"""ADMET worker — polls the `admet_jobs` collection, predicts, writes results back."""
+"""ADMET worker — polls its configured MongoDB queue, predicts, writes results back."""
 
 from __future__ import annotations
 

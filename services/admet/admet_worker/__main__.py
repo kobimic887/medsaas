@@ -8,6 +8,7 @@ import os
 import signal
 import socket
 import sys
+from urllib.parse import urlsplit
 
 from .callback import PlatformCallback
 from .predictor import create_predictor
@@ -49,6 +50,19 @@ def report_accelerator() -> None:
 
 
 def build_worker():
+    collection_name = os.environ.get("ADMET_JOBS_COLLECTION")
+    if collection_name not in ("admet_jobs", "admet_jobs_staging"):
+        raise SystemExit("ADMET_JOBS_COLLECTION must explicitly select admet_jobs or admet_jobs_staging")
+
+    callback_url = os.environ.get("ADMET_CALLBACK_URL", "")
+    base = urlsplit(callback_url)
+    expected_path = "/staging" if collection_name == "admet_jobs_staging" else ""
+    if not base.hostname or base.scheme not in ("http", "https") or base.query or base.fragment:
+        raise SystemExit("ADMET_CALLBACK_URL must be an HTTP(S) application base URL")
+    if base.path.rstrip("/") != expected_path:
+        raise SystemExit("ADMET_JOBS_COLLECTION and ADMET_CALLBACK_URL disagree about the application base")
+    callback = PlatformCallback(callback_url, os.environ.get("ADMET_CALLBACK_SECRET", ""))
+
     from pymongo import MongoClient
 
     mongodb_uri = os.environ.get("MONGODB_URI")
@@ -66,13 +80,10 @@ def build_worker():
     queue = JobQueue(
         database,
         worker_id,
+        collection_name=collection_name,
         stale_after_seconds=int(_float_env("ADMET_STALE_AFTER_SECONDS", STALE_AFTER_SECONDS)),
     )
     predictor = create_predictor(os.environ.get("ADMET_ENGINE") or "admet-ai")
-    callback = PlatformCallback(
-        os.environ.get("ADMET_CALLBACK_URL", ""),
-        os.environ.get("ADMET_CALLBACK_SECRET", ""),
-    )
 
     return Worker(
         queue,
@@ -97,8 +108,8 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
 
-    report_accelerator()
     worker = build_worker()
+    report_accelerator()
 
     if arguments.once:
         processed = worker.run_once()

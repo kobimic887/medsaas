@@ -97,7 +97,12 @@ when a path or trap moves.
   never enter the shared map cache. `RUN_VINA=1` covers both 1CX7 and 1CX8.
 - Missing `ADMET_CALLBACK_SECRET` refuses new ADMET queue work with 503 after
   ownership checks. Existing saved predictions remain readable; never advertise
-  an unconfigured pipeline as a queued prediction that will finish.
+  an unconfigured pipeline as a queued prediction that will finish. A bad callback
+  secret is 403. Only the production API defaults to `admet_jobs`; workers require
+  explicit `ADMET_JOBS_COLLECTION`. Full staging requires `admet_jobs_staging`,
+  a staging-only secret and `/staging` callback base. Queue isolation does not
+  isolate `simulation_logs.admet`; follow the [owner gate](services/admet/README.md#staging-go-live-checklist)
+  before enabling the workstation's opt-in, CPU-only `admet-staging` profile.
 
 ## Architecture
 

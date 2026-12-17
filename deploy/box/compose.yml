@@ -129,6 +129,7 @@ services:
     build: ../../services/admet
     container_name: box-admet
     environment:
+      ADMET_JOBS_COLLECTION: "${ADMET_JOBS_COLLECTION:-}"
       MONGODB_URI: "${MONGODB_URI}"
       ADMET_CALLBACK_URL: "${ADMET_CALLBACK_URL}"
       ADMET_CALLBACK_SECRET: "${ADMET_CALLBACK_SECRET}"
