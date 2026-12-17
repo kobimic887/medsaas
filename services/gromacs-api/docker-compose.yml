@@ -5,11 +5,12 @@ services:
     build: .
     container_name: gromacs-api
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./data:/data
     environment:
       - WORK_DIR=/data
-      - MAX_UPLOAD_SIZE=104857600  # 100MB
+      - GROMACS_API_SECRET=${GROMACS_API_SECRET:-}  # required; unset refuses with 503
+      - MAX_UPLOAD_SIZE=26214400  # 25MB
       - JOB_TIMEOUT=3600  # 1 hour
     restart: unless-stopped

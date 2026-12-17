@@ -1,10 +1,14 @@
 # GROMACS API
 
-FastAPI wrapper for GROMACS commands, molecular-dynamics workflows, input files,
-and asynchronous jobs. The Docker image includes a CUDA-enabled GROMACS build.
+Authenticated, multi-user FastAPI wrapper for validated GROMACS molecular-dynamics
+workflows, private per-user workspaces, size-limited file uploads, and single-job
+background execution. The Docker image includes a CUDA-enabled GROMACS build.
 
-This service has no built-in authentication and can run commands and manage
-files. Keep direct access local or behind an authenticated application proxy.
+All endpoints except `/` and `/health` require the shared service secret header
+`X-Gromacs-Secret` (configured via `GROMACS_API_SECRET`). Open CORS and generic
+`/gromacs/execute*` command endpoints are removed. Keep direct access local or
+behind the authenticated Pyxis application proxy (`server/routes/scientificServices.js`),
+which derives `X-Pyxis-Owner` from the verified `(companyId, username)` session.
 
 ## Run on a GPU development host
 
@@ -18,58 +22,57 @@ From the repository root:
 docker build -t pyxis-gromacs services/gromacs-api
 docker run --rm --gpus all \
   -p 127.0.0.1:8000:8000 \
+  -e GROMACS_API_SECRET='replace-with-shared-secret' \
   -v pyxis-gromacs-data:/data \
   pyxis-gromacs
 ```
 
-Use a persistent volume for input files, results, job metadata, and templates.
-The image provides templates in `/data/.templates`; a bind mount over `/data`
-hides them unless that directory is populated in the mount.
+Use a persistent volume for private workspaces (`$WORK_DIR/workspaces/<owner>`),
+job metadata (`.jobs.json`), job logs (`.job_logs/`), and read-only MDP templates
+(`.templates/`). The image provides templates in `/data/.templates`; a bind mount
+over `/data` hides them unless that directory is populated in the mount.
 
-Once running, [Swagger UI](http://localhost:8000/docs) provides the complete API
-schema and interactive requests. `GET /health` and `GET /gromacs/version` report
-service and GROMACS status.
+`GET /health` reports service availability and current `busy` state without
+blocking while a simulation is running.
 
 ## Example workflow
 
-Upload a local PDB file, then start topology generation. **Workflow parameters
-are query parameters**; the generic command endpoints accept JSON bodies.
+All workflow endpoints accept **validated JSON request bodies** (never query
+parameters), and every file, job, and workflow operation requires both
+`X-Gromacs-Secret` and a 64-hex-character `X-Pyxis-Owner` workspace key.
 
 ```bash
-curl --fail-with-body http://localhost:8000/files/upload \
+OWNER="$(printf 'gromacs\0company-a\0alice' | shasum -a 256 | awk '{print $1}')"
+
+curl --fail-with-body http://127.0.0.1:8000/files/upload \
+  -H "X-Gromacs-Secret: $GROMACS_API_SECRET" \
+  -H "X-Pyxis-Owner: $OWNER" \
   -F 'file=@protein.pdb'
 
-curl --fail-with-body -X POST \
-  'http://localhost:8000/workflows/pdb2gmx?pdb_file=protein.pdb&force_field=oplsaa&water=spce&output_prefix=processed'
+curl --fail-with-body -X POST http://127.0.0.1:8000/workflows/pdb2gmx \
+  -H "Content-Type: application/json" \
+  -H "X-Gromacs-Secret: $GROMACS_API_SECRET" \
+  -H "X-Pyxis-Owner: $OWNER" \
+  -d '{"pdb_file":"protein.pdb","force_field":"oplsaa","water":"spce","output_prefix":"processed","ignh":true}'
 ```
 
-Use the returned `job_id` to poll `GET /jobs/{job_id}`. After the job completes,
-download outputs from `/files/download/processed.gro` and
-`/files/download/processed.top`. Inspect failed-job details and
-`GET /jobs/{job_id}/logs` when a command fails.
-
-For a synchronous command:
-
-```bash
-curl --fail-with-body http://localhost:8000/gromacs/execute/sync \
-  -H 'Content-Type: application/json' \
-  -d '{"command":"editconf","args":["-f","processed.gro","-o","boxed.gro","-bt","cubic","-d","1.0"],"working_dir":"."}'
-```
-
-The [Python client example](examples_python_client.py) implements upload, workflow
-submission, polling, and download calls.
+Use the returned `job_id` to poll `GET /jobs/{job_id}` (the dashboard page polls
+automatically and stops when the job finishes or the page closes). While one job
+is active, overlapping workflow submissions receive `503 GROMACS_BUSY` with
+`Retry-After: 5` while `/health`, `/info`, and status/log reads remain responsive.
+After the job completes, download outputs from `/files/download/processed.gro`
+and `/files/download/processed.top`, or inspect `GET /jobs/{job_id}/logs`.
 
 ## API areas
 
 | Path family | Purpose |
 |---|---|
-| `/files/*` | Upload, list, view, download, and delete files |
-| `/gromacs/*` | Run commands asynchronously or synchronously; inspect version and help |
-| `/jobs/*` | List jobs, inspect status and logs, cancel or delete jobs |
-| `/workflows/*` | `pdb2gmx`, `editconf`, `solvate`, `genion`, `grompp`, `mdrun`, `energy`, `trjconv` |
-| `/templates/*` | List, read, and create MDP templates |
-| `/workspaces/*` | Create, list, and delete working directories |
-| `/health`, `/info`, `/metrics` | Service health, configuration, and resource usage |
+| `/health`, `/` | Unauthenticated liveness and busy status probe |
+| `/info`, `/metrics`, `/gromacs/version` | Service configuration, resource usage, and GROMACS version (secret required) |
+| `/files/*` | Owner-scoped size-limited upload, list, view, download, and delete inside the caller's private workspace (rejects `..`, absolute paths, hidden paths, leading `-`, and symlinks) |
+| `/workflows/*` | Validated JSON workflows: `pdb2gmx`, `editconf`, `solvate`, `genion`, `grompp`, `mdrun`, `energy`, `trjconv` |
+| `/jobs/*` | Owner-scoped job listing, status, logs, cancel, and delete |
+| `/templates/*` | Read-only MDP template list/read and copy into the caller's workspace |
 
 Included MDP templates cover energy minimization (`em.mdp`), NVT (`nvt.mdp`),
 NPT (`npt.mdp`), and production dynamics (`md.mdp`). Review their parameters for
@@ -79,11 +82,18 @@ the intended simulation before use.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WORK_DIR` | `/data` | Files, `.jobs.json`, job logs, and `.templates` |
-| `MAX_UPLOAD_SIZE` | `104857600` | Maximum upload size in bytes |
+| `GROMACS_API_SECRET` | *(required)* | Shared secret required in `X-Gromacs-Secret` (fails closed with `503` when unset) |
+| `WORK_DIR` | `/data` | Private workspaces (`workspaces/<owner>`), `.jobs.json`, `.job_logs`, and `.templates` |
+| `MAX_UPLOAD_SIZE` | `26214400` (25 MB) | Maximum upload size in bytes (enforced while streaming; excess returns `413`) |
 | `JOB_TIMEOUT` | `3600` | Command timeout in seconds |
+| `GMX_BIN` | `gmx` | GROMACS executable path (overridable for testing) |
+
+The application server (`server/routes/scientificServices.js`) requires
+`GROMACS_API_BASE` and `GROMACS_API_SECRET` (and optionally
+`GROMACS_MAX_UPLOAD_BYTES`, default 25 MB).
 
 For development with an existing Python environment and GROMACS installation,
-run `python app.py` from this directory after installing [requirements.txt](requirements.txt).
-`gmx` must be on `PATH` and `WORK_DIR` must be writable. The API implementation
-is in [app.py](app.py).
+run `python app.py` from this directory after installing [requirements.txt](requirements.txt)
+with `GROMACS_API_SECRET` set. `gmx` must be on `PATH` and `WORK_DIR` must be
+writable. The API implementation is in [app.py](app.py) and its unit tests are in
+[test_app.py](test_app.py).

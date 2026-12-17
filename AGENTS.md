@@ -98,6 +98,17 @@ when a path or trap moves.
 - Missing `ADMET_CALLBACK_SECRET` refuses new ADMET queue work with 503 after
   ownership checks. Existing saved predictions remain readable; never advertise
   an unconfigured pipeline as a queued prediction that will finish.
+- GROMACS (`services/gromacs-api/app.py`, `server/routes/scientificServices.js`,
+  `client/src/pages/dashboard/gromacs-md.jsx`) requires both `GROMACS_API_BASE`
+  and `GROMACS_API_SECRET` (sent as `X-Gromacs-Secret`); missing configuration
+  refuses with 503 and upstream 401 remaps to 502. Generic command execution and
+  open CORS stay removed. Workflows accept validated JSON bodies only, every path
+  stays inside a session-derived per-(user, company) workspace (`X-Pyxis-Owner`,
+  rejecting `..`, absolute paths, and symlinks), uploads are size-limited, and
+  one job runs at a time on a worker thread so `/health` and status checks stay
+  responsive while overlapping submissions return `503 GROMACS_BUSY`. `grompp`
+  opens files named inside its inputs, so `check_grompp_references` must keep
+  covering `#include` and mdp paths. Stream downloads; never buffer them.
 
 ## Architecture
 
