@@ -3,6 +3,9 @@ import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { admetJobsCollectionName } from '../utils/admetQueue.js';
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+const callback = source.split('\n').find(line => line.startsWith("app.put('/api/simulation/:simulationKey/admet'"));
+assert.ok(callback && source.indexOf(callback) < source.indexOf("app.use('/api', ensureMongoConnected, authenticateToken"),
+  'the worker callback must run before the browser-session middleware');
 function route(prefix) {
   const start = source.indexOf(prefix);
   assert.notEqual(start, -1);
@@ -27,7 +30,8 @@ new Function(...Object.keys(dependencies), [
   guards,
   route("app.get('/api/simulation/:simulationKey/admet'"),
   route("app.post('/api/admet/create-task'"),
-  route("app.put('/api/simulation/:simulationKey/admet'"),
+  'function saveAdmetResult() {}',
+  callback,
 ].join('\n'))(...Object.values(dependencies));
 async function invoke(fn = handler, secret) {
   const res = { code: 200, status(n) { this.code = n; return this; }, json(body) { this.body = body; return this; } };

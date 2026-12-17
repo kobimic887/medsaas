@@ -100,6 +100,8 @@ when a path or trap moves.
 - Missing `ADMET_CALLBACK_SECRET` refuses new ADMET queue work with 503 after
   ownership checks. Existing saved predictions remain readable; never advertise
   an unconfigured pipeline as a queued prediction that will finish. A bad callback
+  Register the secret-authenticated ADMET callback PUT before the session-protected
+  `/api` scientific router; the worker has no browser session. A bad callback
   secret is 403. Only the production API defaults to `admet_jobs`; workers require
   explicit `ADMET_JOBS_COLLECTION`. Full staging requires `admet_jobs_staging`,
   a staging-only secret and `/staging` callback base. Queue isolation does not

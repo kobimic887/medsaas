@@ -5309,6 +5309,9 @@ app.post('/api/asinex/search', ensureMongoConnected, authenticateToken, requireA
 // Retired supplier endpoint: authenticated local 503 CATALOG_RETIRED.
 app.get('/api/asinex/health', ensureMongoConnected, authenticateToken, requireActiveUser, refuseRetiredCatalog);
 
+// The worker authenticates with its callback secret, not a browser session.
+app.put('/api/simulation/:simulationKey/admet', ensureMongoConnected, requireAdmetCallbackAuth, saveAdmetResult);
+
 // Require a valid session for the scientific microservice proxies. These were
 // previously mounted with no auth, exposing compute (GROMACS/glioblastoma) and
 // the upstream URL path params to anonymous callers.
@@ -6319,7 +6322,7 @@ app.get('/api/molecules/price-range', ensureMongoConnected, async (req, res) => 
  *       500:
  *         description: Server error
  */
-app.put('/api/simulation/:simulationKey/admet', ensureMongoConnected, requireAdmetCallbackAuth, async (req, res) => {
+async function saveAdmetResult(req, res) {
   try {
     const { simulationKey } = req.params;
     const { admet } = req.body;
@@ -6398,7 +6401,7 @@ app.put('/api/simulation/:simulationKey/admet', ensureMongoConnected, requireAdm
       simulationKey: req.params.simulationKey
     });
   }
-});
+}
 
 /**
  * @swagger
