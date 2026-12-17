@@ -27,8 +27,10 @@ import { getBrandName, getPlatformName, } from './config/branding.js';
 import { sendTitanEmail, testEmailConfiguration } from './utils/emailService.js';
 import { validateEmailCredentials, getTitanMailHelp } from './utils/emailDebug.js';
 import {
+  admetJobsCollectionName,
   admetQueueHealthCheck,
   createAdmetTask,
+  ensureAdmetQueueIndexes,
   getQueueStatus,
 } from './utils/admetQueue.js';
 // "De-SaaS" branding does not remove plans, checkout, roles, or credits.
@@ -1230,6 +1232,7 @@ async function initializeDatabase() {
       await billingEventsCollection.createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true });
       await billingEventsCollection.createIndex({ username: 1, createdAt: -1 });
       await client.db().collection('compound_orders').createIndex({ username: 1, companyId: 1, createdAt: -1 });
+      if (STAGING_MODE && admetJobsCollectionName()) await ensureAdmetQueueIndexes(client.db());
       console.log('✓ Database indexes created/verified');
     } catch (indexErr) {
       console.log('Note: Database indexes already exist or creation failed:', indexErr.message);
@@ -1901,7 +1904,19 @@ function requireAdmetCallbackAuth(req, res, next) {
   if (!secretsEqual(providedSecret, expectedSecret)) {
     return res.status(403).json({ error: 'Invalid ADMET callback secret' });
   }
+  if (!admetJobsCollectionName()) {
+    return res.status(503).json({ error: 'ADMET queue is not configured' });
+  }
   next();
+}
+
+function requireAdmetQueue(res) {
+  if (process.env.ADMET_CALLBACK_SECRET && admetJobsCollectionName()) return true;
+  res.status(503).json({
+    code: 'SERVICE_NOT_CONFIGURED',
+    error: 'ADMET prediction is not configured on this server. No credits were charged.'
+  });
+  return false;
 }
 
 function getPublicAppUrl() {
@@ -6452,16 +6467,9 @@ app.get('/api/simulation/:simulationKey/admet', ensureMongoConnected, authentica
       });
     }
 
-    // If ADMET data is not present, create a RabbitMQ task for processing
+    // If ADMET data is not present, enqueue a prediction.
     if (!simulation.admet) {
-      // A worker cannot deliver results without the callback secret. Refuse
-      // before enqueuing; keep already saved predictions readable above.
-      if (!process.env.ADMET_CALLBACK_SECRET) {
-        return res.status(503).json({
-          code: 'SERVICE_NOT_CONFIGURED',
-          error: 'ADMET prediction is not configured on this server. No credits were charged.'
-        });
-      }
+      if (!requireAdmetQueue(res)) return;
       try {
         console.log(`No ADMET data found for simulation ${simulationKey}, creating RabbitMQ task...`);
         
@@ -6697,6 +6705,7 @@ app.post('/api/admet/create-task', ensureMongoConnected, authenticateToken, requ
       });
     }
     
+    if (!requireAdmetQueue(res)) return;
     const taskResult = await createAdmetTask(client.db(), {
       simulationKey,
       smiles,

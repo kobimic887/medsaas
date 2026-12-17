@@ -23,7 +23,7 @@ def collection() -> FakeCollection:
 
 @pytest.fixture()
 def queue(collection: FakeCollection) -> JobQueue:
-    return JobQueue(FakeDatabase(collection), worker_id="test:1")
+    return JobQueue(FakeDatabase(collection), worker_id="test:1", collection_name="admet_jobs")
 
 
 def _queued(collection: FakeCollection, key="sim1", smiles=("CCO",), attempts=0):
@@ -60,8 +60,8 @@ def test_claim_marks_running_and_counts_the_attempt(queue, collection) -> None:
 def test_two_workers_cannot_claim_the_same_job(collection) -> None:
     """The status is in the FILTER, so the loser's filter stops matching."""
     _queued(collection)
-    first = JobQueue(FakeDatabase(collection), "worker-a")
-    second = JobQueue(FakeDatabase(collection), "worker-b")
+    first = JobQueue(FakeDatabase(collection), "worker-a", collection_name="admet_jobs")
+    second = JobQueue(FakeDatabase(collection), "worker-b", collection_name="admet_jobs")
 
     assert first.claim() is not None
     assert second.claim() is None

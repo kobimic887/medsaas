@@ -20,6 +20,7 @@ services:
       # development gets the wrapper, with the deterministic stub predictor.
       target: test
     environment:
+      ADMET_JOBS_COLLECTION: "${ADMET_JOBS_COLLECTION:-}"
       MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/medsaas}
       ADMET_CALLBACK_URL: ${BASE_URL:-http://host.docker.internal:3000}
       ADMET_CALLBACK_SECRET: ${ADMET_CALLBACK_SECRET:-}

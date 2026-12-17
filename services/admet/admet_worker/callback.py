@@ -4,10 +4,8 @@ The route already exists and is already authenticated:
 
     PUT /api/simulation/{simulationKey}/admet     header: x-admet-secret
 
-⚠ The header name is `x-admet-secret` and the server reads `ADMET_CALLBACK_SECRET`
-(server/index.js:1700). deploy/box/compose.yml used to pass `ADMET_CALLBACK_TOKEN`, which
-this worker would have sent as nothing at all — a 401 on every completed job, after the GPU
-work was already done. Both are now `ADMET_CALLBACK_SECRET`.
+The API returns 503 if ADMET_CALLBACK_SECRET is not configured and 403 for a
+missing or incorrect header. A worker callback is not a user session.
 """
 
 from __future__ import annotations

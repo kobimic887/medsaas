@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import Mock
 
 import pytest
 
+from admet_worker.__main__ import build_worker
 from admet_worker.callback import CallbackError, PlatformCallback
 from admet_worker.predictor import StubPredictor, create_predictor
 from admet_worker.queue import ERROR, JobQueue, MAX_ATTEMPTS, QUEUED, utcnow
@@ -38,7 +40,7 @@ def collection() -> FakeCollection:
 def _worker(collection, predictor=None, callback=None) -> tuple[Worker, RecordingCallback]:
     recorder = callback or RecordingCallback()
     worker = Worker(
-        JobQueue(FakeDatabase(collection), "test:1"),
+        JobQueue(FakeDatabase(collection), "test:1", collection_name="admet_jobs"),
         predictor or StubPredictor(),
         recorder,
         poll_seconds=0.01,
@@ -63,6 +65,62 @@ def _queued(collection, key="sim1", smiles=("CCO",), attempts=0):
 def test_an_empty_queue_is_not_work(collection) -> None:
     worker, _ = _worker(collection)
     assert worker.run_once() is False
+
+
+@pytest.mark.parametrize("name, path", [
+    (None, "/staging"), ("", "/staging"), (" ", "/staging"), ("wrong", "/staging"),
+    ("admet_jobs", "/staging"), ("admet_jobs", "/staging/api"), ("admet_jobs_staging", "/"),
+])
+def test_staging_refuses_unsafe_queue_before_connecting(monkeypatch, name, path) -> None:
+    monkeypatch.setenv("ADMET_CALLBACK_URL", f"https://example.test{path}")
+    if name is None:
+        monkeypatch.delenv("ADMET_JOBS_COLLECTION", raising=False)
+    else:
+        monkeypatch.setenv("ADMET_JOBS_COLLECTION", name)
+    mongo = Mock()
+    monkeypatch.setattr("pymongo.MongoClient", mongo)
+    with pytest.raises(SystemExit, match="ADMET_JOBS_COLLECTION"):
+        build_worker()
+    mongo.assert_not_called()
+
+
+def test_staging_worker_only_touches_staging_queue(monkeypatch) -> None:
+    production, staging = FakeCollection(), FakeCollection()
+    old = utcnow() - timedelta(days=30)
+    _queued(production, key="same")["createdAt"] = old
+    _queued(production, key="stale").update(status="running", heartbeatAt=old, attempts=1)
+    before = production.all()
+    mongo = Mock()
+    mongo.return_value.get_default_database.return_value = {
+        "admet_jobs": production,
+        "admet_jobs_staging": staging,
+    }
+    monkeypatch.setattr("pymongo.MongoClient", mongo)
+    monkeypatch.setenv("MONGODB_URI", "mongodb://example.invalid/test")
+    monkeypatch.setenv("ADMET_JOBS_COLLECTION", "admet_jobs_staging")
+    monkeypatch.setenv("ADMET_ENGINE", "stub")
+    monkeypatch.setenv("ADMET_CALLBACK_URL", "https://example.test/staging/")
+    monkeypatch.setenv("ADMET_CALLBACK_SECRET", "fixture")
+    put = Mock(return_value=Mock(status_code=200))
+    monkeypatch.setattr("requests.put", put)
+    worker = build_worker()
+
+    assert worker.run_once() is False
+    put.assert_not_called()
+    # Both collections issue the same IDs and have the same simulation keys.
+    _queued(staging, key="same")
+    _queued(staging, key="stale").update(status="running", heartbeatAt=old, attempts=1)
+    assert worker.run_once() is True
+    assert staging.by_key("same")["status"] == "done"
+    assert staging.by_key("stale")["status"] == QUEUED
+    assert put.call_args.args[0] == "https://example.test/staging/api/simulation/same/admet"
+    assert put.call_args.kwargs["headers"]["x-admet-secret"] == "fixture"
+    put.return_value = Mock(status_code=403, text="denied")
+    _queued(staging, key="retry")
+    assert worker.run_once() is True
+    assert staging.by_key("retry")["status"] == QUEUED
+    assert production.calls == []
+    assert production.all() == before
 
 
 def test_a_job_is_predicted_delivered_and_marked_done(collection) -> None:
@@ -108,12 +166,12 @@ def test_a_prediction_crash_requeues_rather_than_killing_the_loop(collection) ->
 def test_a_rejected_callback_does_not_mark_the_job_done(collection) -> None:
     """The prediction succeeded; the platform never got it. That is not `done`."""
     _queued(collection)
-    worker, _ = _worker(collection, callback=RecordingCallback(fail_with="callback returned 401"))
+    worker, _ = _worker(collection, callback=RecordingCallback(fail_with="callback returned 403"))
 
     worker.run_once()
     stored = collection.by_key("sim1")
     assert stored["status"] == QUEUED
-    assert "401" in stored["error"]
+    assert "403" in stored["error"]
 
 
 def test_a_job_with_no_molecules_is_parked_immediately(collection) -> None:

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# ADMET worker. Polls the `admet_jobs` collection in MongoDB — no broker.
+# ADMET worker. Polls the configured MongoDB collection — no broker.
 #
 # Two targets:
 #   test       python:3.10-slim. The queue protocol, the retry ladder, the reaper and the

@@ -1,6 +1,6 @@
 # ADMET worker
 
-Background worker that reads compound jobs from MongoDB's `admet_jobs`
+Background worker that reads compound jobs from a configured MongoDB
 collection, predicts ADMET properties, and sends results to the Pyxis API. It
 does not expose an HTTP server or require a message broker.
 
@@ -20,13 +20,14 @@ name is retained for compatibility even though storage is MongoDB.
 
 ## Configuration
 
-Supply configuration through the worker environment. See [.env.example](.env.example)
-for the variable names and placeholders; use the same callback secret as the API.
+Supply configuration through the worker environment. Use the callback secret of
+the intended API only. Neither worker mode has a default collection.
 
 | Variable | Purpose / default |
 |---|---|
 | `MONGODB_URI` | Required; must include the application's database name |
-| `ADMET_CALLBACK_URL` | Required; base URL of the application API |
+| `ADMET_JOBS_COLLECTION` | Required on every worker, including `--once`; `admet_jobs_staging` or `admet_jobs` |
+| `ADMET_CALLBACK_URL` | Required; application origin for production, origin plus `/staging` for staging. Do not append `/api` |
 | `ADMET_CALLBACK_SECRET` | Required; shared secret sent as `x-admet-secret` |
 | `ADMET_ENGINE` | `admet-ai` by default; `stub` for deterministic tests |
 | `ADMET_POLL_SECONDS` | Idle poll interval; `10` |
@@ -36,6 +37,55 @@ for the variable names and placeholders; use the same callback secret as the API
 
 The worker validates required configuration before claiming jobs. The `stub`
 engine returns test values and must not be used for scientific results.
+
+The normal API keeps `admet_jobs` when `ADMET_JOBS_COLLECTION` is absent.
+Full staging (`PYXIS_STAGING_MODE=true`) requires `admet_jobs_staging`; an
+unset or mismatched staging queue disables enqueue and callback writes, not
+reads of saved results. Indexes, status, recovery and retries use the selected
+collection. Never copy or drain production jobs to test staging.
+
+## Staging go-live checklist
+
+1. **Owner decision before activation:** the authenticated staging `PUT` writes
+   `admet` and `lastUpdated` to the shared Atlas `simulation_logs` record by
+   `simulationKey`. Production reads that same record: an authorized user can
+   see a staging prediction immediately, and a new result can replace an earlier
+   one. The production queue is not updated or cancelled. The owner
+   approved these shared writes on 2026-12-17. Still obtain a specific test
+   simulation and approval for the live steps below before enabling either side.
+2. **Atlas:** allow only approved workstation egress and verify TLS and the
+   intended database name. Use a dedicated worker identity with `find` and
+   `update` only on `admet_jobs_staging`, no production queue or simulation
+   access. Verify the grants, not just connectivity. The application creates
+   the unique `simulationKey`, claim and stale indexes; confirm all three exist.
+3. **Staging API only:** use a protected staging-only `EnvironmentFile` read
+   after the shared file, with `ADMET_JOBS_COLLECTION=admet_jobs_staging` and
+   a fresh `ADMET_CALLBACK_SECRET` distinct from production. Never edit the
+   shared file. Verify full staging mode and the staging admin queue status
+   (`/staging/api/rabbitmq/queue-status`): collection `admet_jobs_staging`,
+   no unexpected work. An unset server secret returns 503; a wrong or absent
+   `x-admet-secret` against a configured API returns 403, never 401.
+4. **Workstation:** supply `ADMET_STAGING_MONGODB_URI`,
+   `ADMET_STAGING_CALLBACK_SECRET` (same staging-only value) and
+   `ADMET_STAGING_CALLBACK_URL=https://<approved-app-host>/staging` privately.
+   The [workstation service](../../deploy/box/compose.workstation.yml) pins the
+   staging queue, maps these to worker variables and exposes no GPU or port.
+   Verify Atlas SRV/TXT and node lookups from the container network using the
+   service DNS override `1.1.1.1` (the default resolver failed), then TLS and
+   staging routing without redirects. The final URL must be
+   `https://<approved-app-host>/staging/api/simulation/{key}/admet`.
+   Keep credentials out of logs, rendered Compose output and source control.
+5. **Approved trial only:** the `admet-staging` profile is off by default;
+   targeting `admet` directly also enables it. Confirm only the approved job is
+   eligible, use the real engine, and verify a single claim, successful callback,
+   saved result and unchanged production queue before considering continuous use.
+   Even `--once` reaps stale jobs and performs real writes.
+6. **Rollback:** disable the staging secret and queue in the later staging file
+   (do not inherit production values), restart only the staging API and stop the
+   `admet` service. Disable the profile, revoke staging worker access and verify
+   no more claims or callbacks, 503 for new work and readable saved results.
+   Preserve both queues. Stopping the worker does not undo shared results;
+   any correction requires a separate owner decision, not a database restore.
 
 ## Tests
 
