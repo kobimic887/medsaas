@@ -245,8 +245,9 @@ when a path or trap moves.
   production/staging generation locations. Update built browser artifacts and
   cache identities along with source. The nginx default of 60 seconds cuts off
   valid jobs before the API can answer.
-- Client builds write `.br`/`.gz` siblings for `assets/` and `ketcher/static/`;
-  `server/utils/precompressedAssets.js` serves them. Ship them with `client/dist`.
+- Client builds write `.br`/`.gz` siblings for `assets/`, `ketcher/static/` and `3dmol/`;
+  `server/utils/precompressedAssets.js` serves them and marks hashed `assets/` and
+  `ketcher/static/` files immutable (including fonts and small chunks). Ship them with `client/dist`.
 - Link Fragments: `docs/LINK-FRAGMENTS.md`, `services/link-fragments/README.md`.
   Owned 3D linker archive/index, matching workers and Python RDKit refinement stay
   on the scientific data host. Two connected V2000 fragments, explicit one-based

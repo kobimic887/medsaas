@@ -37,7 +37,7 @@ import {
 import { buildPlanCheckoutSessionParams, getPlan, PLAN_CATALOG } from './utils/planCheckout.js';
 import { createRetiredCatalogRouter, refuseRetiredCatalog } from './utils/catalogAccessPolicy.js';
 import { createOwnedSearch } from './utils/ownedSearch.js';
-import { precompressedAssets } from './utils/precompressedAssets.js';
+import { precompressedAssets, staticAssetOptions } from './utils/precompressedAssets.js';
 import { FoldMongoStore } from './utils/foldMongoStore.js';
 import { createFoldingHistoryRouter } from './routes/foldingHistory.js';
 import { createCompoundSearchesRouter } from './routes/compoundSearches.js';
@@ -6761,7 +6761,7 @@ function logToFile(logStr) {
 
 // Serve built frontend files before the SPA route fallback.
 app.use(precompressedAssets(FRONTEND_DIST_PATH));
-app.use(express.static(FRONTEND_DIST_PATH, { index: false }));
+app.use(express.static(FRONTEND_DIST_PATH, staticAssetOptions(FRONTEND_DIST_PATH)));
 
 // SPA fallback for non-API routes when frontend build is present
 app.get(/^(?!\/(?:api|api-docs|health|tanimoto|blobs)(?:\/|$)).*/, (_req, res, next) => {
