@@ -17,6 +17,7 @@ for host paths, deployed identities and release-specific rollback records.
 | `pyxis-open-compounds-ai-proxy.service`, `pyxis-open-compounds-ai-tunnel.service` | Restricted AI bridge and its transport |
 | `pyxis-link-fragments-staging.service`, `pyxis-link-fragments-tunnel.service`, `20-link-fragments.conf` | Owned 3D linker index, private transport and staging application URL |
 | `97-workstation-convertstr.conf`, `pyxis-staging-convertstr.env` | Staging-only SMILES-to-SDF conversion through the [workstation tunnel](../box/tunnels/README.md); production keeps its local converter |
+| `98-workstation-gromacs.conf`, `pyxis-staging-gromacs.env.example` | Staging-only CPU GROMACS through the workstation tunnel on 18003; the real env file holds a fresh secret and is never committed |
 | `owned-search/pyxis-search-staging.service`, `owned-search/50-combined-search.conf` | Staging-only combined similarity and graph search on 8276, behind the existing 18276 tunnel; replaces the two owned units and the 18280 tunnel. The old owned units stay in this directory for rollback |
 | `nginx-staging.conf` | `/staging/` proxy configuration |
 | `pyxis-web-staging.service`, `env.server.template` | Older isolated demo assets |
@@ -33,6 +34,19 @@ overrides `Environment=`, so the staging file must be read last. Reload systemd,
 restart only `pyxis-web-staging` and check its effective `SDF_CONVERTER_URL`,
 conversion and database health. To revert, remove the drop-in, reload systemd
 and restart staging only. Verify port 8001 is back in use before retiring the tunnel.
+
+For GROMACS, start the workstation service from
+[`compose.gromacs-staging.yml`](../box/compose.gromacs-staging.yml) with a private 0600
+env file (image tag and secret), confirm `/health`, a 401 without the secret and the
+four templates on loopback 8003, then allow 127.0.0.1:18003 in both the app host's
+`PermitListen` and the tunnel key's `permitlisten`, validate `sshd -t`, reload ssh and
+start `pyxis-tunnel@gromacs`. Install `/etc/pyxis-staging-gromacs.env` (root, 0600, same
+secret) and the 98 drop-in, reload systemd and restart staging only. Unauthenticated
+`/api/gromacs/*` must return 401; a session-backed round trip (upload, `editconf`,
+job status, download, delete) proves the proxy. `/api/platform/health` also requires a
+session. To revert, remove the drop-in, reload systemd and restart staging only (the
+pages return 503 not configured); then stop the tunnel and the container. Keep the
+`pyxis-gromacs-staging-data` volume unless deleting user workspaces is approved.
 
 ## Build and verify
 

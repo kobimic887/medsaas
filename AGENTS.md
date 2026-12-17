@@ -66,9 +66,11 @@ when a path or trap moves.
   2023.09.3). The stock database is also restored into native PostgreSQL 18 + RDKit
   (identical by `stock-db-check.sql`); the stock API uses the native database via the Docker host gateway.
   Keep the fallback database stopped. Production and staging share five
-  loopback tunnels; a sixth (convertSTR) serves staging only (see `deploy/box/tunnels/`).
-  Use a later staging-only `EnvironmentFile` for `SDF_CONVERTER_URL`, not
-  `Environment=` or a change to the shared file. Only the active search host
+  loopback tunnels; two more (convertSTR 18001, GROMACS 18003) serve staging only
+  (see `deploy/box/tunnels/`). Each new port needs both the app host's `PermitListen`
+  and the key's `permitlisten`. Use a later staging-only `EnvironmentFile` per
+  service (`SDF_CONVERTER_URL`, `GROMACS_API_*`), not `Environment=` or a change
+  to the shared file. Only the active search host
   runs the weekly stock timer. Stop both Link Fragments writers before moving history. Use plain Docker for writable ESM cache
   preparation, since Compose can retain the read-only serving mount. DiffDock writes effective per-request YAML
   because upstream YAML overrides CLI flags; prepare both docking and ESM2
@@ -115,6 +117,9 @@ when a path or trap moves.
   opens files named inside its inputs, so `check_grompp_references` must keep
   covering `#include` and mdp paths. Stream downloads; never buffer them.
   Keep GROMACS off the workstation GPU: it stays exclusive to production DiffDock.
+  Staging (only) runs it CPU-only from `deploy/box/compose.gromacs-staging.yml`
+  (cpuset 40-47, 8 GiB, named data volume, never the main workstation Compose).
+  GROMACS charges no credits. Staging nginx keeps its default 1 MB request body.
 
 ## Architecture
 

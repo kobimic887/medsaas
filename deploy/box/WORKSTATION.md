@@ -11,6 +11,9 @@ The separate `admet-staging` profile is off by default, with no GPU reservation.
 Do not target `admet` directly or enable that profile before the
 [ADMET go-live checklist](../../services/admet/README.md#staging-go-live-checklist):
 its queue is private to staging but its callback changes production-visible records.
+Staging-only GROMACS runs CPU-only from the separate
+[`compose.gromacs-staging.yml`](compose.gromacs-staging.yml); never add it to this file,
+so starting it cannot recreate the serving stack or reserve the GPU.
 Run these gates directly in a workstation terminal, or through private SSH for
 assisted setup; remote access is optional.
 Do not install this scientific toolchain on an ARM laptop or VPS.

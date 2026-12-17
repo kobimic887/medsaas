@@ -1,0 +1,34 @@
+# Staging-only GROMACS API on the workstation, CPU only: the GPU stays exclusive
+# to production DiffDock. Separate from compose.workstation.yml so that bringing
+# this up can never start or recreate the serving docking/convertSTR/DiffDock stack.
+#
+# Run from a checkout or release directory that contains services/gromacs-api:
+#   docker compose --env-file <0600 file> -f deploy/box/compose.gromacs-staging.yml up -d
+# The env file supplies GROMACS_IMAGE_TAG and GROMACS_STAGING_API_SECRET; the secret
+# must equal staging's GROMACS_API_SECRET. Reached by staging only, through the
+# 18003 reverse tunnel (deploy/box/tunnels/gromacs.env).
+name: pyxis-gromacs-staging
+services:
+  gromacs:
+    build: ../../services/gromacs-api
+    image: "pyxis-gromacs:${GROMACS_IMAGE_TAG:?set GROMACS_IMAGE_TAG}"
+    environment:
+      GROMACS_API_SECRET: "${GROMACS_STAGING_API_SECRET:?set GROMACS_STAGING_API_SECRET}"
+      NVIDIA_VISIBLE_DEVICES: "void"
+      OMP_NUM_THREADS: "8"
+    # mdrun sizes its thread count from the affinity mask, so pin a cpuset rather
+    # than relying on a quota alone (48 threads throttled to 8 CPUs is far slower).
+    cpuset: "40-47"
+    cpus: 8
+    mem_limit: 8g
+    memswap_limit: 8g
+    pids_limit: 512
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["127.0.0.1:8003:8000"]
+    # A named volume (not a bind mount) keeps the image's /data/.templates.
+    volumes: ["data:/data"]
+    restart: unless-stopped
+volumes:
+  data:
+    name: pyxis-gromacs-staging-data
