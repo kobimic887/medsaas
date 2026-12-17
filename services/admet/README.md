@@ -50,9 +50,9 @@ collection. Never copy or drain production jobs to test staging.
    `admet` and `lastUpdated` to the shared Atlas `simulation_logs` record by
    `simulationKey`. Production reads that same record: an authorized user can
    see a staging prediction immediately, and a new result can replace an earlier
-   one. The production queue is not updated or cancelled. Obtain approval for
-   shared writes and a specific test simulation before enabling either side.
-   If results must be private, keep ADMET disabled until result storage is isolated.
+   one. The production queue is not updated or cancelled. The owner
+   approved these shared writes on 2026-12-17. Still obtain a specific test
+   simulation and approval for the live steps below before enabling either side.
 2. **Atlas:** allow only approved workstation egress and verify TLS and the
    intended database name. Use a dedicated worker identity with `find` and
    `update` only on `admet_jobs_staging`, no production queue or simulation
