@@ -19,7 +19,18 @@ const Dashboard = lazy(() => {
   }
   return shell;
 });
-const Auth = lazy(() => import("@/layouts/auth"));
+const Auth = lazy(() => {
+  const layout = import("@/layouts/auth");
+  // Start the active auth screen chunk alongside the auth layout so sign-in and
+  // sign-up do not wait for a second serial round-trip before first paint.
+  const path = window.location.pathname.replace(/\/$/, "");
+  if (path === withAppBase("/auth/sign-in")) {
+    void import("@/pages/auth/sign-in").catch(() => {});
+  } else if (path === withAppBase("/auth/sign-up")) {
+    void import("@/pages/auth/sign-up").catch(() => {});
+  }
+  return layout;
+});
 const MainPage = lazy(() => import("@/layouts/mainpage"));
 
 function RequireAuth({ children }) {
