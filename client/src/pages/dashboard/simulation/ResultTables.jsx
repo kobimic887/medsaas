@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { EyeIcon } from '@heroicons/react/24/outline';
 import { ShoppingCartIcon } from '@heroicons/react/24/solid';
 import { PolarSurfaceValue } from '@/components/CompoundDescriptorCells';
+import { MoleculePreviewTooltip, useStructurePreview } from '@/components/MoleculePreview';
 import { SmartsAnnotation } from '@/components/MultiSmartsFilter';
 import { copyToClipboard } from '@/utils/copyToClipboard';
 import { OWNED_SEARCH_MODES, collectionLabel, collectionsForSource, isMultiSource } from '@/utils/ownedSearch';
@@ -71,12 +72,6 @@ const formatSnapshotMg = (value) => {
   const amount = parseFloat(value);
   return Number.isFinite(amount) ? `${parseFloat(amount.toFixed(2))} mg` : 'N/A';
 };
-
-export const moleculeSelectionId = (molecule, index) => molecule.isMacrocycleRow && molecule.macrocycleRowId !== null && molecule.macrocycleRowId !== undefined
-  ? `macrocycle-${molecule.macrocycleSource}-${molecule.macrocycleRowId}`
-  : molecule.isStockRow && molecule.stockRowId !== null && molecule.stockRowId !== undefined
-    ? `stock-${molecule.stockRowId}`
-    : molecule.ASINEX_ID || molecule.id || `molecule-${index}`;
 
 // Keep the row's inputs local to that compound. Passing the whole selection,
 // pack map or preview would invalidate every row on each interaction.
@@ -298,6 +293,7 @@ export function OpenResults({
   selectedMolecules, handleCheckboxChange, setSearchCode, handleMouseEnter, handleMouseLeave,
   moleculeLimit, showClipboardConfirmation, showMessage, ownedSearchSummary, openExportKind,
   downloadOpenExport, structurePreviewTrigger, previewExpanded, smartsSnapshot,
+  moleculeSelectionId,
 }) {
   const selectAllState = getSelectAllState();
   return (
@@ -613,5 +609,86 @@ export function CatalogResults({
         </tbody>
       </table>
     </ResultsFrame>
+  );
+}
+
+// Lazy-loaded results surface for Home. Keeps structure previews, descriptor
+// cells, SMARTS row annotations and table rendering out of the initial load.
+export default function SimulationResultTables({
+  active, searchSource, searchType, topMolecules, visibleSmartsIndices,
+  effectiveRenderedOwnedCount, selectedMolecules, selectedPacks,
+  getSelectAllState, handleSelectAll, handleCheckboxChange, handleSelectPack,
+  isSmartsRowVisible, setSearchCode, moleculeLimit, showClipboardConfirmation,
+  showMessage, ownedSearchSummary, openExportKind, downloadOpenExport,
+  smartsSnapshot, extractSmiles, formatNumericValue, formatPriceWithCurrency,
+  addToCart, macrocycleResultMethodLabel, snapFpLabel, snapMetricLabel,
+  macrocycleLabel, onRevealMore, scrollResetKey, moleculeSelectionId,
+}) {
+  const {
+    preview: structurePreview,
+    tooltipId: structurePreviewId,
+    show: handleMouseEnter,
+    hide: handleMouseLeave,
+    close: closeStructurePreview,
+    triggerProps: structurePreviewTrigger,
+    isExpanded: previewExpanded,
+  } = useStructurePreview();
+
+  useEffect(() => {
+    if (!active) closeStructurePreview();
+  }, [active, closeStructurePreview]);
+
+  const renderOwnedRows = () => visibleSmartsIndices.slice(0, effectiveRenderedOwnedCount).map((idx) => {
+    const mol = topMolecules[idx];
+    const id = moleculeSelectionId(mol, idx);
+    const code = mol.isStockRow ? mol.stockCode : mol.macrocycleCode;
+    return (
+      <OwnedResultRow key={`${id}-${idx}`} mol={mol} idx={idx} code={code} mixed={isMultiSource(searchSource)}
+        checked={selectedMolecules.has(id)} expanded={previewExpanded(mol.SMILES_STRING, code)}
+        amountMg={mol.shopOffer ? selectedPacks[offerSelectionKey(mol.shopOffer)] : undefined}
+        searchType={searchType} smartsSnapshot={smartsSnapshot} handleCheckboxChange={handleCheckboxChange}
+        structurePreviewTrigger={structurePreviewTrigger} showMessage={showMessage} onSelectPack={handleSelectPack} />
+    );
+  });
+
+  return (
+    <>
+      {active && <MoleculePreviewTooltip preview={structurePreview} id={structurePreviewId} />}
+      {searchSource === "open" ? (
+        <OpenResults
+          getSelectAllState={getSelectAllState} handleSelectAll={handleSelectAll} searchType={searchType}
+          topMolecules={topMolecules} isSmartsRowVisible={isSmartsRowVisible}
+          selectedMolecules={selectedMolecules} handleCheckboxChange={handleCheckboxChange}
+          setSearchCode={setSearchCode} handleMouseEnter={handleMouseEnter}
+          handleMouseLeave={handleMouseLeave} moleculeLimit={moleculeLimit}
+          showClipboardConfirmation={showClipboardConfirmation} showMessage={showMessage}
+          ownedSearchSummary={ownedSearchSummary} openExportKind={openExportKind}
+          downloadOpenExport={downloadOpenExport} structurePreviewTrigger={structurePreviewTrigger}
+          previewExpanded={previewExpanded} smartsSnapshot={smartsSnapshot}
+          moleculeSelectionId={moleculeSelectionId}
+        />
+      ) : searchSource === "asinex" ? (
+        <CatalogResults
+          getSelectAllState={getSelectAllState} handleSelectAll={handleSelectAll} searchType={searchType}
+          topMolecules={topMolecules} isSmartsRowVisible={isSmartsRowVisible}
+          selectedMolecules={selectedMolecules} handleCheckboxChange={handleCheckboxChange}
+          setSearchCode={setSearchCode} handleMouseEnter={handleMouseEnter}
+          handleMouseLeave={handleMouseLeave} moleculeLimit={moleculeLimit}
+          showClipboardConfirmation={showClipboardConfirmation} showMessage={showMessage}
+          extractSmiles={extractSmiles} formatNumericValue={formatNumericValue}
+          formatPriceWithCurrency={formatPriceWithCurrency} addToCart={addToCart}
+        />
+      ) : (
+        <OwnedResults
+          getSelectAllState={getSelectAllState} handleSelectAll={handleSelectAll} searchType={searchType}
+          searchSource={searchSource} ownedSearchSummary={ownedSearchSummary}
+          macrocycleResultMethodLabel={macrocycleResultMethodLabel} snapFpLabel={snapFpLabel}
+          snapMetricLabel={snapMetricLabel} renderOwnedRows={renderOwnedRows}
+          macrocycleLabel={macrocycleLabel}
+          renderedCount={effectiveRenderedOwnedCount} totalCount={visibleSmartsIndices.length}
+          onRevealMore={onRevealMore} active={active} scrollResetKey={scrollResetKey}
+        />
+      )}
+    </>
   );
 }

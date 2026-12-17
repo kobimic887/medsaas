@@ -4,7 +4,6 @@ import {
   MagnifyingGlassIcon,
 } from "@heroicons/react/24/outline";
 import { CompoundQueryField, SegmentedControl, queryFieldLabel } from './simulation/QueryControls';
-import { OwnedResultRow, OwnedResults, OpenResults, CatalogResults, moleculeSelectionId } from './simulation/ResultTables';
 import {
   OWNED_RENDER_INITIAL_BATCH,
   OWNED_RENDER_STEP,
@@ -15,6 +14,8 @@ import {
 } from './simulation/progressiveRows';
 import { Alert, Spinner } from './simulation/Feedback';
 import {
+  lazy,
+  Suspense,
   useCallback,
   useMemo,
   useEffect,
@@ -22,18 +23,13 @@ import {
   useState,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MoleculePreviewTooltip, useStructurePreview } from '@/components/MoleculePreview';
 import { SearchHistory, recordCompoundSearch, takeQueuedSavedSearch } from '@/components/SearchHistory';
-import { MultiSmartsFilter } from '@/components/MultiSmartsFilter';
 import { selectVisibleSmartsRows, smartsVisibleIndices } from '@/utils/multiSmarts';
-import { convertPriceToEuro, formatPrice } from '@/utils/algo/algo';
 import { withAppBase } from "@/utils/appEnv";
 import { readShopCart, writeShopCart } from '@/utils/compoundShop';
 import { addSelectedShopPacks, offerSelectionKey } from '@/utils/compoundSelection';
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { copyToClipboard } from '@/utils/copyToClipboard';
-import { loadCompoundDescriptors } from '@/utils/compoundDescriptors';
-import { buildResultsCsv } from '@/utils/resultsExport';
 import { appendUniqueMacrocycleRows, macrocycleResultsFromPayload } from '@/utils/macrocycleResults';
 import { openResultsFromPayload } from '@/utils/openResults';
 import { OWNED_COLLECTIONS, OWNED_SEARCH_MODES, appendUniqueOwnedRows, collectionLabel, collectionsForSource, isMultiSource, ownedRowsFromPayload, ownedSearchSourceParams, parseSearchQueries, searchModesFromStatus, sourceForCollections } from '@/utils/ownedSearch';
@@ -41,6 +37,21 @@ import { cartItemFromCatalogPrice } from '@/utils/stockOffers';
 import { appendUniqueStockRows, stockResultsFromPayload } from '@/utils/stockResults';
 import { clearViewerStorage, markViewerHandoff, normalizePdbId, rcsbPdbDownloadUrl } from '@/utils/viewerStorage';
 import { fetchWithGatewayRetry } from "@/utils/gatewayRetry";
+
+const loadResultTables = () => import('./simulation/ResultTables');
+const loadMultiSmartsFilter = () => import('@/components/MultiSmartsFilter');
+const LazyResultTables = lazy(loadResultTables);
+const LazyMultiSmartsFilter = lazy(() => loadMultiSmartsFilter().then((mod) => ({ default: mod.MultiSmartsFilter })));
+const prefetchResultsUi = () => {
+  void loadResultTables().catch(() => {});
+  void loadMultiSmartsFilter().catch(() => {});
+};
+
+const moleculeSelectionId = (molecule, index) => molecule.isMacrocycleRow && molecule.macrocycleRowId !== null && molecule.macrocycleRowId !== undefined
+  ? `macrocycle-${molecule.macrocycleSource}-${molecule.macrocycleRowId}`
+  : molecule.isStockRow && molecule.stockRowId !== null && molecule.stockRowId !== undefined
+    ? `stock-${molecule.stockRowId}`
+    : molecule.ASINEX_ID || molecule.id || `molecule-${index}`;
 
 const MACROCYCLE_SOURCES = Object.freeze({
   both: { label: 'Macrocycles', count: 2368630 },
@@ -264,24 +275,30 @@ export function Simulation({ active = true }) {
   const [catalogSettled, setCatalogSettled] = useState(false);
   const [pageSize, setPageSize] = useState(10);
   
-  // Hover preview state
-  const {
-    preview: structurePreview,
-    tooltipId: structurePreviewId,
-    show: handleMouseEnter,
-    hide: handleMouseLeave,
-    close: closeStructurePreview,
-    triggerProps: structurePreviewTrigger,
-    isExpanded: previewExpanded,
-  } = useStructurePreview();
+  // Keep MultiSmartsFilter out of the initial Home bundle until results arrive,
+  // then latch it mounted so a configured filter survives subsequent searches.
+  const [smartsMounted, setSmartsMounted] = useState(false);
+
+  useEffect(() => {
+    if (topMolecules.length > 0 && !smartsMounted) {
+      setSmartsMounted(true);
+    }
+  }, [topMolecules.length, smartsMounted]);
+
+  // Warm the lazy results and SMARTS filter chunks while a search or browse is
+  // in flight so the results table renders immediately once rows arrive.
+  useEffect(() => {
+    if (searchLoading || topLoading || topMolecules.length > 0) {
+      prefetchResultsUi();
+    }
+  }, [searchLoading, topLoading, topMolecules.length]);
 
   useEffect(() => {
     if (!active) {
-      closeStructurePreview();
       setShowClipboardPopup(false);
       setMessage('');
     }
-  }, [active, closeStructurePreview]);
+  }, [active]);
   
   // Checkbox selection state
   const [selectedMolecules, setSelectedMolecules] = useState(new Set());
@@ -1965,6 +1982,7 @@ export function Simulation({ active = true }) {
     if (searchSource !== 'asinex') return;
     const initCurrency = async () => {
       try {
+        const { convertPriceToEuro } = await import('@/utils/algo/algo');
         const result = await convertPriceToEuro(1);
         setCurrency(result.currency);
         setExchangeRate(result.exchangeRate);
@@ -2095,7 +2113,7 @@ export function Simulation({ active = true }) {
     if (Number.isNaN(numPrice)) return "N/A";
     
     const convertedPrice = numPrice * exchangeRate;
-    return formatPrice(convertedPrice, currency);
+    return `${currency === 'EUR' ? '€' : '$'}${convertedPrice.toFixed(2)}`;
   };
 
   const activeOwnedStatus = ownedSearchStatus[searchSource];
@@ -2153,19 +2171,6 @@ export function Simulation({ active = true }) {
     () => clampRenderedCount(renderedOwnedCount, visibleSmartsIndices.length, OWNED_RENDER_INITIAL_BATCH),
     [renderedOwnedCount, visibleSmartsIndices.length],
   );
-
-  const renderOwnedRows = () => visibleSmartsIndices.slice(0, effectiveRenderedOwnedCount).map((idx) => {
-    const mol = topMolecules[idx];
-    const id = moleculeSelectionId(mol, idx);
-    const code = mol.isStockRow ? mol.stockCode : mol.macrocycleCode;
-    return (
-      <OwnedResultRow key={`${id}-${idx}`} mol={mol} idx={idx} code={code} mixed={isMultiSource(searchSource)}
-        checked={selectedMolecules.has(id)} expanded={previewExpanded(mol.SMILES_STRING, code)}
-        amountMg={mol.shopOffer ? selectedPacks[offerSelectionKey(mol.shopOffer)] : undefined}
-        searchType={searchType} smartsSnapshot={smartsSnapshot} handleCheckboxChange={handleCheckboxChange}
-        structurePreviewTrigger={structurePreviewTrigger} showMessage={showMessage} onSelectPack={handleSelectPack} />
-    );
-  });
 
   // Determine the state of the select all checkbox (memoized to avoid repeated
   // O(n) scans across renders and header ref callbacks).
@@ -2314,6 +2319,10 @@ export function Simulation({ active = true }) {
     if (!rows.length) return;
     setResultsExporting(true);
     try {
+      const [{ loadCompoundDescriptors }, { buildResultsCsv }] = await Promise.all([
+        import('@/utils/compoundDescriptors'),
+        import('@/utils/resultsExport'),
+      ]);
       const descriptors = await Promise.all(rows.map((mol) => (mol.SMILES_STRING
         ? loadCompoundDescriptors(mol.SMILES_STRING).catch(() => null)
         : Promise.resolve(null))));
@@ -2412,7 +2421,6 @@ export function Simulation({ active = true }) {
           </Alert>
         </div>
       )}
-      {active && <MoleculePreviewTooltip preview={structurePreview} id={structurePreviewId} />}
 
       <fieldset className="mb-4 min-w-0 rounded-2xl border border-slate-200 bg-white p-[1rem] shadow-sm dark:border-slate-700 sm:p-[1.25rem]">
         <legend className="sr-only">Compound collection</legend>
@@ -2993,10 +3001,12 @@ export function Simulation({ active = true }) {
             <button type="button" disabled={!selectedMolecules.size || searchLoading || topLoading} onClick={orderSelectedCompounds} className="h-9 shrink-0 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-40">Order selected</button>
           </div>
         )}
-        {(['stock', 'smallvirtual', 'both', 'real', 'virtual', 'open'].includes(searchSource) || isMultiSource(searchSource)) && (
+        {(['stock', 'smallvirtual', 'both', 'real', 'virtual', 'open'].includes(searchSource) || isMultiSource(searchSource)) && (smartsMounted || topMolecules.length > 0) && (
           // Kept mounted while empty so a configured filter survives a new search.
           <div hidden={topMolecules.length === 0}>
-            <MultiSmartsFilter rows={topMolecules} active={active} onChange={setSmartsResult} onFilteringChange={setSmartsFiltering} />
+            <Suspense fallback={null}>
+              <LazyMultiSmartsFilter rows={topMolecules} active={active} onChange={setSmartsResult} onFilteringChange={setSmartsFiltering} />
+            </Suspense>
           </div>
         )}
         {smartsSnapshot && smartsFiltering && visibleSmartsIndices.length === 0 && (
@@ -3030,40 +3040,47 @@ export function Simulation({ active = true }) {
             <Alert color="red" className="mb-4">{topError}</Alert>
           )}
           {!initialLoading && !topError && topMolecules.length > 0 && (
-            searchSource === "open" ? (
-              <OpenResults
-                getSelectAllState={getSelectAllState} handleSelectAll={handleSelectAll} searchType={searchType}
-                topMolecules={topMolecules} isSmartsRowVisible={isSmartsRowVisible}
-                selectedMolecules={selectedMolecules} handleCheckboxChange={handleCheckboxChange}
-                setSearchCode={setSearchCode} handleMouseEnter={handleMouseEnter}
-                handleMouseLeave={handleMouseLeave} moleculeLimit={moleculeLimit}
-                showClipboardConfirmation={showClipboardConfirmation} showMessage={showMessage}
-                ownedSearchSummary={ownedSearchSummary} openExportKind={openExportKind}
-                downloadOpenExport={downloadOpenExport} structurePreviewTrigger={structurePreviewTrigger}
-                previewExpanded={previewExpanded} smartsSnapshot={smartsSnapshot}
-              />
-            ) : searchSource === "asinex" ? (
-              <CatalogResults
-                getSelectAllState={getSelectAllState} handleSelectAll={handleSelectAll} searchType={searchType}
-                topMolecules={topMolecules} isSmartsRowVisible={isSmartsRowVisible}
-                selectedMolecules={selectedMolecules} handleCheckboxChange={handleCheckboxChange}
-                setSearchCode={setSearchCode} handleMouseEnter={handleMouseEnter}
-                handleMouseLeave={handleMouseLeave} moleculeLimit={moleculeLimit}
-                showClipboardConfirmation={showClipboardConfirmation} showMessage={showMessage}
-                extractSmiles={extractSmiles} formatNumericValue={formatNumericValue}
-                formatPriceWithCurrency={formatPriceWithCurrency} addToCart={addToCart}
-              />
-            ) : (
-              <OwnedResults
-                getSelectAllState={getSelectAllState} handleSelectAll={handleSelectAll} searchType={searchType}
-                searchSource={searchSource} ownedSearchSummary={ownedSearchSummary}
-                macrocycleResultMethodLabel={macrocycleResultMethodLabel} snapFpLabel={snapFpLabel}
-                snapMetricLabel={snapMetricLabel} renderOwnedRows={renderOwnedRows}
+            <Suspense fallback={(
+              <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-6 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300" role="status" aria-live="polite">
+                <Spinner className="h-5 w-5" />
+                <p className="text-sm text-slate-600 dark:text-slate-300">Loading search results...</p>
+              </div>
+            )}>
+              <LazyResultTables
+                active={active}
+                searchSource={searchSource}
+                searchType={searchType}
+                topMolecules={topMolecules}
+                visibleSmartsIndices={visibleSmartsIndices}
+                effectiveRenderedOwnedCount={effectiveRenderedOwnedCount}
+                selectedMolecules={selectedMolecules}
+                selectedPacks={selectedPacks}
+                getSelectAllState={getSelectAllState}
+                handleSelectAll={handleSelectAll}
+                handleCheckboxChange={handleCheckboxChange}
+                handleSelectPack={handleSelectPack}
+                isSmartsRowVisible={isSmartsRowVisible}
+                setSearchCode={setSearchCode}
+                moleculeLimit={moleculeLimit}
+                showClipboardConfirmation={showClipboardConfirmation}
+                showMessage={showMessage}
+                ownedSearchSummary={ownedSearchSummary}
+                openExportKind={openExportKind}
+                downloadOpenExport={downloadOpenExport}
+                smartsSnapshot={smartsSnapshot}
+                extractSmiles={extractSmiles}
+                formatNumericValue={formatNumericValue}
+                formatPriceWithCurrency={formatPriceWithCurrency}
+                addToCart={addToCart}
+                macrocycleResultMethodLabel={macrocycleResultMethodLabel}
+                snapFpLabel={snapFpLabel}
+                snapMetricLabel={snapMetricLabel}
                 macrocycleLabel={MACROCYCLE_SOURCES[searchSource]?.label}
-                renderedCount={effectiveRenderedOwnedCount} totalCount={visibleSmartsIndices.length}
-                onRevealMore={revealMoreOwnedRows} active={active} scrollResetKey={ownedScrollResetKey}
+                onRevealMore={revealMoreOwnedRows}
+                scrollResetKey={ownedScrollResetKey}
+                moleculeSelectionId={moleculeSelectionId}
               />
-            )
+            </Suspense>
           )}
           
           {/* Pagination Loading Indicator */}
