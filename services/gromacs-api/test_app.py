@@ -451,6 +451,7 @@ def test_grompp_inputs_cannot_reference_files_outside_the_workspace(env_setup):
         '#include \\\n"/etc/passwd"\n',
         '#inc\\\nlude "/etc/passwd"\n',
         "#include MACRO\n",
+        '#include "a\x00b"\n',
     ):
         upload("em.mdp", good_mdp)
         upload("t.top", bad_top)
@@ -464,7 +465,7 @@ def test_grompp_inputs_cannot_reference_files_outside_the_workspace(env_setup):
     assert grompp().status_code == 400
     upload("posre.itp", "; fine\n")
 
-    for bad_mdp in ("include = -I/data\n", "Inc_lude = -Isub\n", "define = -DX -I/data\n", "colvars-configfile = /etc/passwd\n"):
+    for bad_mdp in ("include = -I/data\n", "Inc_lude = -Isub\n", "define = -DX -I/data\n", "colvars-configfile = /etc/passwd\n", '#include "/etc/passwd"\n'):
         upload("em.mdp", bad_mdp)
         assert grompp().status_code == 400, bad_mdp
 
@@ -488,5 +489,37 @@ def test_running_job_locks_only_its_own_workspace_and_never_sees_the_secret(env_
     assert job.status_code == 200
     blocked = client.post("/files/upload", headers=auth_headers(), files=files)
     assert (blocked.status_code, blocked.json()["code"]) == (409, "WORKSPACE_BUSY")
+    assert client.delete("/files/delete/em.tpr", headers=auth_headers()).status_code == 409
     assert client.post("/files/upload", headers=auth_headers(OWNER_BOB), files=files).status_code == 200
     assert wait_for_terminal(client, job.json()["job_id"])["result"]["output"].strip() == "SECRET False"
+
+
+def test_slot_is_released_when_a_job_never_starts(env_setup, monkeypatch):
+    client, _, _ = env_setup
+    files = {"file": ("em.tpr", b"TPR", "application/octet-stream")}
+    assert client.post("/files/upload", headers=auth_headers(), files=files).status_code == 200
+    run = lambda: client.post("/workflows/mdrun", headers=auth_headers(), json={"tpr_file": "em.tpr", "output_prefix": "em"})
+
+    class NoThread:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gromacs_app.threading, "Thread", NoThread)
+        with pytest.raises(RuntimeError):
+            run()
+    assert gromacs_app.active_job_id is None
+
+    # Cancelled before its thread runs: slot freed and nothing left behind.
+    started = []
+    with monkeypatch.context() as patch:
+        patch.setattr(gromacs_app.threading, "Thread", lambda **kw: type("Held", (), {"start": lambda self: started.append(kw)})())
+        job_id = run().json()["job_id"]
+    assert client.post(f"/jobs/{job_id}/cancel", headers=auth_headers()).status_code == 200
+    started[0]["target"](*started[0]["args"])
+    assert gromacs_app.active_job_id is None and not gromacs_app.cancelled_jobs
+    assert client.get(f"/jobs/{job_id}", headers=auth_headers()).json()["status"] == "cancelled"
+    assert run().status_code == 200

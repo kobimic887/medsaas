@@ -388,7 +388,7 @@ INCLUDE_TARGET_RE = re.compile(r"""^\s*(?:"([^"]+)"|<([^>]+)>)\s*(?:;.*)?$""")
 
 
 def _is_unsafe_reference(value: str) -> bool:
-    return value.startswith(("/", "~")) or "\\" in value or ".." in value.split("/")
+    return "\x00" in value or value.startswith(("/", "~")) or "\\" in value or ".." in value.split("/")
 
 
 def check_grompp_references(owner_root: Path, work_path: Path, topology: Path, mdp: Path) -> None:
@@ -400,6 +400,8 @@ def check_grompp_references(owner_root: Path, work_path: Path, topology: Path, m
     workspace are left to GROMACS, which finds them in its bundled force fields.
     """
     for number, raw in enumerate(mdp.read_text(encoding="latin-1").splitlines(), 1):
+        if INCLUDE_RE.match(raw):
+            raise api_error(400, f"{mdp.name} line {number}: #include is not allowed here.", "INVALID_PATH")
         key, _, value = raw.split(";", 1)[0].partition("=")
         name = re.sub(r"[-_\s]", "", key).lower()
         tokens = [token.strip("\"'") for token in value.split()]
@@ -600,6 +602,7 @@ def _run_job_thread(
 
     with state_lock:
         if job_id in cancelled_jobs:
+            cancelled_jobs.discard(job_id)
             if active_job_id == job_id:
                 active_job_id = None
             _save_jobs_unlocked()
@@ -768,26 +771,25 @@ def _submit_workflow_job(
         }
         _save_jobs_unlocked()
 
-    if preflight is not None:
-        # Runs after the slot is taken: uploads into this workspace are refused from
-        # here on, so the files checked are the files GROMACS reads.
-        try:
-            preflight()
-        except BaseException:
-            with state_lock:
-                jobs_db.pop(job_id, None)
-                cancelled_jobs.discard(job_id)
-                active_job_id = None
-                _save_jobs_unlocked()
-            raise
-
     worker = threading.Thread(
         target=_run_job_thread,
         args=(job_id, command, args, work_path, log_file, timeout_seconds, stdin_input),
         daemon=True,
         name=f"gromacs-job-{job_id[:8]}",
     )
-    worker.start()
+    try:
+        # Runs after the slot is taken: changes to this workspace are refused from
+        # here on, so the files checked are the files GROMACS reads.
+        if preflight is not None:
+            preflight()
+        worker.start()
+    except BaseException:
+        with state_lock:
+            jobs_db.pop(job_id, None)
+            cancelled_jobs.discard(job_id)
+            active_job_id = None
+            _save_jobs_unlocked()
+        raise
 
     return {
         "job_id": job_id,
@@ -1066,10 +1068,12 @@ def delete_file(
     full_path = resolve_workspace_path(owner_root, file_path, allow_root=False)
     if not full_path.exists():
         raise api_error(404, "File not found.", "FILE_NOT_FOUND")
-    if full_path.is_file():
-        full_path.unlink()
-    elif full_path.is_dir():
-        shutil.rmtree(full_path)
+    with state_lock:
+        _require_idle_workspace_unlocked(owner_id)
+        if full_path.is_file():
+            full_path.unlink()
+        elif full_path.is_dir():
+            shutil.rmtree(full_path)
     return {"success": True, "message": f"Deleted {full_path.relative_to(owner_root).as_posix()}"}
 
 
