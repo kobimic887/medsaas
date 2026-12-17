@@ -13,6 +13,11 @@ services:
       ADMET_CALLBACK_SECRET: "${ADMET_STAGING_CALLBACK_SECRET:-}"
       ADMET_ENGINE: admet-ai
       NVIDIA_VISIBLE_DEVICES: "void"
+      OMP_NUM_THREADS: "8"
+    # CPU-only by owner decision: the GPU stays exclusive to production DiffDock.
+    # Cap CPU and memory so DiffDock preprocessing, docking and search keep headroom.
+    cpus: 8
+    mem_limit: 16g
     restart: "no"
   docking:
     build: ./docking/service
