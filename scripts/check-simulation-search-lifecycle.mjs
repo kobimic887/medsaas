@@ -708,18 +708,24 @@ checks.push(['editor releases startup focus before revealing its fixed-height fr
   const stockRow = { isStockRow: true, stockCode: 'BAS 1', SMILES_STRING: 'CCO', SIMILARITY: 0.91234, STOCK_MG: 12, snapshotLeadTime: '1 week' };
   const csv = buildResultsCsv([stockRow, { macrocycleCode: '=HYPERLINK("x")', macrocycleSource: 'real', SMILES_STRING: 'bad', SIMILARITY: null }], [descriptorWithTpsa, null], { similarity: true });
   const csvLines = csv.replace(/^\uFEFF/, '').trim().split('\r\n');
+  const { queueSavedSearchRestore, takeQueuedSavedSearch } = await import(
+    pathToFileURL(path.join(root, 'client/src/utils/searchHistory.js')).href
+  );
+  queueSavedSearchRestore({ source: 'stock', mode: 'similarity', queries: ['CCO'] });
+  const queuedFirstTake = takeQueuedSavedSearch();
+  const queuedSecondTake = takeQueuedSavedSearch();
   const libraryHistory = readFileSync(path.join(root, 'client/src/components/SearchHistory.jsx'), 'utf8');
   checks.push(
     ['RDKit TPSA and Lipinski-style attributes come from the same exact-SMILES parse', descriptorWithTpsa.tpsa === 20.23 && descriptorWithTpsa.hbd === 1 && descriptorWithTpsa.clogp === -0.0014 && ethanolDescriptors.tpsa === null],
     ['every owned and open result table shows a TPSA column', (simulation.match(/<PolarSurfaceValue smiles=/g) || []).length === 2 && (simulation.match(/<tbody>\{renderOwnedRows\(\)\}<\/tbody>/g) || []).length === 3 && !simulation.includes('<CompoundDescriptorCells')],
     ['CSV rows carry identity, collection, score and descriptors without inventing values', csvLines[0].startsWith('rank,id,collection,smiles,score,tpsa_A2') && csvLines[1] === '1,BAS 1,Stock,CCO,0.9123,20.23,46.069,C2H6O,-0.001,1,1,0,3,12 mg,1 week' && csvLines[2].startsWith('2,"\'=HYPERLINK(""x"")",Real RPX,bad,,,,')],
     ['CSV text cells cannot become spreadsheet formulas, numbers stay numeric', csvCell('+SUM(A1)') === "'+SUM(A1)" && csvCell(-1.5) === '-1.5' && resultRowIdentity({ chemblId: 'CHEMBL25' }).collection === 'open'],
-    ['CSV export covers the shown rows only, after SMARTS and local result filters/sort', simulation.includes('const indices = displayedIndices.filter((index) => Boolean(topMolecules[index]));') && simulation.includes('const displayedIndices = activeResultView ? activeResultView.indices : visibleSmartsIndices;') && simulation.includes('buildResultsCsv(rows, descriptors')],
+    ['CSV export covers the shown rows only, after SMARTS and local result filters/sort', simulation.includes('const indices = displayedIndices.filter((index) => Boolean(topMolecules[index]));') && simulation.includes('resolveDisplayedResultView({') && simulation.includes('if (!rows.length || resultsExporting || resultViewSyncing) return;') && simulation.includes('buildResultsCsv(rows, descriptors')],
     ['every successful search path is remembered, and only after success', (simulation.match(/setLastSearchQuery\(rawQuery\);\n        rememberSearch\(source, mode, queries\);/g) || []).length === 4],
     ['saving history never blocks the search and unavailable history hides itself', libraryHistory.includes('Fire-and-forget') && libraryHistory.includes("state.status === 'unavailable'")],
     ['restoring a saved search fills the form without running it', simulation.includes('const restoreSavedSearch = (entry) =>') && !/const restoreSavedSearch[\s\S]{0,1500}handleSearch\(/.test(simulation)],
     ['the History tab lists saved compound searches and opens them in Home', controlPanel.includes('<SearchHistory\n        variant="page"') && /queueSavedSearchRestore\(entry\);\s*navigate\("\/dashboard\/simulation"\)/.test(controlPanel)],
-    ['Home applies a History pick once, only when it is the visible page', /if \(!active\) return;\s*const queued = takeQueuedSavedSearch\(\);\s*if \(queued\) restoreSavedSearch\(queued\);\s*\}, \[active\]\);/.test(simulation) && libraryHistory.includes('queuedRestore = null;')],
+    ['Home applies a History pick once, only when it is the visible page', /if \(!active\) return;\s*const queued = takeQueuedSavedSearch\(\);\s*if \(queued\) restoreSavedSearch\(queued\);\s*\}, \[active\]\);/.test(simulation) && queuedFirstTake?.queries?.[0] === 'CCO' && queuedSecondTake === null],
     ['the History section stays visible when empty or unavailable', libraryHistory.includes("if (!isPage && empty) return null;") && libraryHistory.includes('Retry loading')],
     ['saved searches keep a failed delete retry on that row', libraryHistory.includes('deleteError === item.searchId') && libraryHistory.includes('onClick={() => remove(item.searchId)}>Retry delete')],
     ['the query shortcut respects search availability and preserves multiline input', simulation.includes("event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing") && simulation.includes('if (!event.repeat) onSearch()') && simulation.includes('if (active && !searchDisabled) handleSearch()') && simulation.includes('disabled={searchDisabled}')],
@@ -760,6 +766,7 @@ checks.push(['Draw preserves the iframe after switching to text', simulation.inc
     clampRenderedCount,
     shouldRevealMoreOnScroll,
     isAppendedResultList,
+    resolveDisplayedResultView,
   } = await import(
     pathToFileURL(path.join(root, 'client/src/pages/dashboard/simulation/progressiveRows.js')).href
   );
@@ -788,6 +795,46 @@ checks.push(['Draw preserves the iframe after switching to text', simulation.inc
   checks.push(
     ['appended pagination pages are recognized as continuations', isAppendedResultList(page1, page1And2, rowId)],
     ['fresh search results reset progressive rendering instead of preserving prior depth', !isAppendedResultList(page1, freshSearch, rowId) && !isAppendedResultList([], page1, rowId) && !isAppendedResultList(page1And2, page1, rowId)],
+  );
+
+  // Load more must never briefly expose unfiltered/unsorted parent counts or CSV
+  // while ResultTables reconciles the appended snapshot.
+  const base1 = page1.map((_, i) => i);
+  const base2 = page1And2.map((_, i) => i);
+  const filteredPage1 = [4, 1, 9];
+  const prevView = {
+    rows: page1,
+    baseIndices: base1,
+    searchSource: 'stock',
+    indices: filteredPage1,
+    hasActiveFilter: true,
+    hasActiveSort: true,
+    descriptorsLoading: false,
+  };
+  const duringAppend = resolveDisplayedResultView({
+    resultViewState: prevView,
+    topMolecules: page1And2,
+    visibleSmartsIndices: base2,
+    visibleSmartsIndexSet: new Set(base2),
+    searchSource: 'stock',
+    moleculeSelectionId: rowId,
+  });
+  const afterAppendSync = resolveDisplayedResultView({
+    resultViewState: { ...prevView, rows: page1And2, baseIndices: base2, indices: [4, 1, 9, 55, 62] },
+    topMolecules: page1And2,
+    visibleSmartsIndices: base2,
+    visibleSmartsIndexSet: new Set(base2),
+    searchSource: 'stock',
+    moleculeSelectionId: rowId,
+  });
+  checks.push(
+    ['Load more never falls back to unfiltered/unsorted parent indices before ResultTables syncs',
+      duringAppend.syncing === true
+      && duringAppend.hasActiveFilter === true
+      && duringAppend.hasActiveSort === true
+      && duringAppend.indices.join(',') === '4,1,9'],
+    ['parent view clears syncing once ResultTables commits the appended filtered/sorted snapshot',
+      afterAppendSync.syncing === false && afterAppendSync.indices.join(',') === '4,1,9,55,62'],
   );
 
   // Structural/contract invariants: small lists show no footer, auto-reveal pauses when hidden,

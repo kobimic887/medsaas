@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { searchSourceLabel } from '@/components/SearchHistory';
+import { getAuthToken } from '@/utils/constants';
+import { searchSourceLabel } from '@/utils/searchHistory';
 import { OWNED_SEARCH_MODES } from '@/utils/ownedSearch';
 import { describeSavedRow, isRunnableQuery, savedRowLabels } from '@/utils/savedSets';
-import { deleteProject, deleteSet, listProjects, listSets, saveProject, updateSet } from '@/utils/workspaceApi';
+import {
+  deleteProject,
+  deleteSet,
+  getProject,
+  getSet,
+  isFullProject,
+  isFullSet,
+  listProjects,
+  listSets,
+  saveProject,
+  setRowCount,
+  setSummaryRowLabels,
+  updateSet,
+} from '@/utils/workspaceApi';
 import { DANGER, DemoStorageNotice, INPUT, LABEL, NameAndNote, PRIMARY, ProjectSelect, SECONDARY } from './fields';
 
 const LINKS_MAX = 50;
@@ -42,10 +56,11 @@ function useSubmit(action) {
 }
 
 function ProjectForm({ project, onSubmit, onCancel }) {
-  const nextKey = useRef(project?.links.length || 0);
+  const initialLinks = Array.isArray(project?.links) ? project.links : [];
+  const nextKey = useRef(initialLinks.length);
   const [name, setName] = useState(project?.name || '');
   const [note, setNote] = useState(project?.note || '');
-  const [links, setLinks] = useState(() => (project?.links || []).map((link, key) => ({ ...link, key })));
+  const [links, setLinks] = useState(() => initialLinks.map((link, key) => ({ ...link, key })));
   const { busy, error, run } = useSubmit(() => onSubmit({ name: name.trim(), note, links: links.map(({ label, url }) => ({ label: label.trim(), url: url.trim() })) }));
   const change = (key, patch) => setLinks((items) => items.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   return (
@@ -104,18 +119,26 @@ function ConfirmDelete({ name, detail, onConfirm, onCancel }) {
 }
 
 function setSummary(set) {
-  const { query } = set;
-  const parts = [plural(set.rows.length, 'compound')];
-  if (isRunnableQuery(query)) {
-    const mode = OWNED_SEARCH_MODES.find(({ value }) => value === query.mode)?.label;
-    parts.push(searchSourceLabel(query.source));
-    parts.push(query.mode === 'similarity' && Number.isFinite(query.settings?.threshold) ? `${mode} ≥ ${query.settings.threshold.toFixed(1)}` : mode);
+  const count = setRowCount(set);
+  const parts = [plural(count, 'compound')];
+  if (isFullSet(set) && isRunnableQuery(set.query)) {
+    const mode = OWNED_SEARCH_MODES.find(({ value }) => value === set.query.mode)?.label;
+    parts.push(searchSourceLabel(set.query.source));
+    parts.push(set.query.mode === 'similarity' && Number.isFinite(set.query.settings?.threshold) ? `${mode} ≥ ${set.query.settings.threshold.toFixed(1)}` : mode);
   }
   return [...parts, date(set.updatedAt)].filter(Boolean).join(' · ');
 }
 
-const matchesText = (set, text) => !text || [set.name, set.note, ...(Array.isArray(set.query?.queries) ? set.query.queries : []), ...savedRowLabels(set)]
-  .some((value) => String(value).toLowerCase().includes(text));
+const setCanTryRun = (set) => (isFullSet(set) ? isRunnableQuery(set.query) : Boolean(set?.hasQuery));
+
+const setFilterLabels = (set) => setSummaryRowLabels(set) ?? (isFullSet(set) ? savedRowLabels(set) : []);
+
+const matchesText = (set, text) => !text || [
+  set.name,
+  set.note,
+  ...(Array.isArray(set.query?.queries) ? set.query.queries : []),
+  ...setFilterLabels(set),
+].some((value) => String(value).toLowerCase().includes(text));
 
 /** Projects and named saved sets in History. */
 export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null }) {
@@ -126,47 +149,195 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
   const [open, setOpen] = useState(null);
   const [notice, setNotice] = useState('');
   const [highlightedId, setHighlightedId] = useState('');
+  const [projectDetailStatus, setProjectDetailStatus] = useState({});
+  const [setDetailStatus, setSetDetailStatus] = useState({});
+  const [expandedProjectLinks, setExpandedProjectLinks] = useState(() => new Set());
+  const [setActionPending, setSetActionPending] = useState(null);
+  const [setActionError, setSetActionError] = useState({});
+
   const controllerRef = useRef(null);
+  const detailControllersRef = useRef(new Map());
+  const loadVersionRef = useRef(0);
+  const launchSeqRef = useRef(0);
+  const lastAppliedFocusRef = useRef('');
   const highlightTimerRef = useRef(null);
 
+  const abortDetailFetches = useCallback(() => {
+    for (const controller of detailControllersRef.current.values()) {
+      controller.abort();
+    }
+    detailControllersRef.current.clear();
+  }, []);
+
   const load = useCallback(async () => {
+    const token = getAuthToken();
     controllerRef.current?.abort();
+    abortDetailFetches();
+    loadVersionRef.current += 1;
+    launchSeqRef.current += 1;
+    const version = loadVersionRef.current;
+
+    if (!token) {
+      setState({ status: 'failed', projects: [], sets: [], error: 'Authentication required.' });
+      return;
+    }
+
     const controller = new AbortController();
     controllerRef.current = controller;
+    setProjectDetailStatus({});
+    setSetDetailStatus({});
+    setExpandedProjectLinks(new Set());
+    setSetActionPending(null);
+    setSetActionError({});
     setState((previous) => ({ ...previous, status: 'loading', error: '' }));
+
     try {
-      const [projects, sets] = await Promise.all([listProjects(controller), listSets(controller)]);
-      if (controllerRef.current !== controller) return;
+      const [projects, sets] = await Promise.all([
+        listProjects({ controller, summary: true, token }),
+        listSets({ controller, summary: true, token }),
+      ]);
+      if (controllerRef.current !== controller || loadVersionRef.current !== version || getAuthToken() !== token) return;
       setState({ status: 'ready', projects, sets, error: '' });
       setProjectFilter((current) => (current === 'all' || current === 'none' || projects.some(({ id }) => id === current) ? current : 'all'));
     } catch (error) {
-      if (controllerRef.current !== controller) return;
+      if (controllerRef.current !== controller || loadVersionRef.current !== version || getAuthToken() !== token) return;
       controller.abort();
       setState((previous) => ({ ...previous, status: 'failed', error: error.message }));
     }
-  }, []);
+  }, [abortDetailFetches]);
+
   useEffect(() => {
     load();
     return () => {
+      loadVersionRef.current += 1;
+      launchSeqRef.current += 1;
       controllerRef.current?.abort();
       controllerRef.current = null;
+      abortDetailFetches();
       window.clearTimeout(highlightTimerRef.current);
     };
-  }, [load]);
+  }, [load, abortDetailFetches]);
+
+  const fetchProjectDetail = useCallback(async (id) => {
+    const token = getAuthToken();
+    if (!token || !id) return null;
+    const version = loadVersionRef.current;
+    const key = `project:${id}`;
+    detailControllersRef.current.get(key)?.abort();
+    const controller = new AbortController();
+    detailControllersRef.current.set(key, controller);
+    setProjectDetailStatus((previous) => ({ ...previous, [id]: { status: 'loading', error: '' } }));
+
+    try {
+      const fullProject = await getProject(id, { signal: controller.signal, token });
+      if (
+        controller.signal.aborted
+        || detailControllersRef.current.get(key) !== controller
+        || loadVersionRef.current !== version
+        || getAuthToken() !== token
+      ) {
+        return null;
+      }
+      detailControllersRef.current.delete(key);
+      setState((previous) => ({
+        ...previous,
+        projects: previous.projects.map((project) => (project.id === fullProject.id ? fullProject : project)),
+      }));
+      setProjectDetailStatus((previous) => {
+        const next = { ...previous };
+        delete next[id];
+        return next;
+      });
+      return fullProject;
+    } catch (error) {
+      if (
+        controller.signal.aborted
+        || detailControllersRef.current.get(key) !== controller
+        || loadVersionRef.current !== version
+        || getAuthToken() !== token
+      ) {
+        return null;
+      }
+      detailControllersRef.current.delete(key);
+      setProjectDetailStatus((previous) => ({
+        ...previous,
+        [id]: { status: 'failed', error: error.message || 'Could not load project details.' },
+      }));
+      return null;
+    }
+  }, []);
+
+  const fetchSetDetail = useCallback(async (id) => {
+    const token = getAuthToken();
+    if (!token || !id) return null;
+    const version = loadVersionRef.current;
+    const key = `set:${id}`;
+    detailControllersRef.current.get(key)?.abort();
+    const controller = new AbortController();
+    detailControllersRef.current.set(key, controller);
+    setSetDetailStatus((previous) => ({ ...previous, [id]: { status: 'loading', error: '' } }));
+
+    try {
+      const fullSet = await getSet(id, { signal: controller.signal, token });
+      if (
+        controller.signal.aborted
+        || detailControllersRef.current.get(key) !== controller
+        || loadVersionRef.current !== version
+        || getAuthToken() !== token
+      ) {
+        return null;
+      }
+      detailControllersRef.current.delete(key);
+      setState((previous) => ({
+        ...previous,
+        sets: previous.sets.map((set) => (set.id === fullSet.id ? fullSet : set)),
+      }));
+      setSetDetailStatus((previous) => {
+        const next = { ...previous };
+        delete next[id];
+        return next;
+      });
+      return fullSet;
+    } catch (error) {
+      if (
+        controller.signal.aborted
+        || detailControllersRef.current.get(key) !== controller
+        || loadVersionRef.current !== version
+        || getAuthToken() !== token
+      ) {
+        return null;
+      }
+      detailControllersRef.current.delete(key);
+      setSetDetailStatus((previous) => ({
+        ...previous,
+        [id]: { status: 'failed', error: error.message || 'Could not load saved set details.' },
+      }));
+      return null;
+    }
+  }, []);
 
   const { projects, sets, status } = state;
 
   // Focus and highlight an exact project or saved set requested via Command Palette.
   useEffect(() => {
     if (status !== 'ready' || !focusTarget?.id) return undefined;
-    const { kind, id } = focusTarget;
+    const { kind, id, nonce } = focusTarget;
+    const focusKey = `${kind}:${id}:${nonce || ''}`;
+    if (lastAppliedFocusRef.current === focusKey) return undefined;
+
     let domId = '';
     let highlightKey = '';
-    if (kind === 'project' && projects.some((project) => project.id === id)) {
-      setProjectFilter(id);
-      setText('');
-      domId = `project-item-${id}`;
-      highlightKey = `project:${id}`;
+    if (kind === 'project') {
+      const match = projects.find((project) => project.id === id);
+      if (match) {
+        setProjectFilter(id);
+        setText('');
+        domId = `project-item-${id}`;
+        highlightKey = `project:${id}`;
+        if (!isFullProject(match)) {
+          fetchProjectDetail(id);
+        }
+      }
     } else if (kind === 'set' && sets.some((set) => set.id === id)) {
       setProjectFilter('all');
       setText('');
@@ -174,6 +345,7 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
       highlightKey = `set:${id}`;
     }
     if (!domId) return undefined;
+    lastAppliedFocusRef.current = focusKey;
     setHighlightedId(highlightKey);
     window.clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = window.setTimeout(() => setHighlightedId(''), 4000);
@@ -183,7 +355,50 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
       element?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [status, focusTarget, projects, sets]);
+  }, [status, focusTarget, projects, sets, fetchProjectDetail]);
+
+  const startEditProject = (project) => {
+    setOpen({ kind: 'project', action: 'edit', id: project.id });
+    if (!isFullProject(project)) {
+      fetchProjectDetail(project.id);
+    }
+  };
+
+  const handleSetLaunch = async (set, mode) => {
+    setSetActionError((previous) => {
+      if (!previous[set.id]) return previous;
+      const next = { ...previous };
+      delete next[set.id];
+      return next;
+    });
+
+    if (isFullSet(set)) {
+      if (!isRunnableQuery(set.query)) return;
+      if (mode === 'reopen') onReopen(set);
+      else onRestore(set.query);
+      return;
+    }
+
+    const token = getAuthToken();
+    const version = loadVersionRef.current;
+    const launchSeq = ++launchSeqRef.current;
+    setSetActionPending({ id: set.id, mode });
+    const fullSet = await fetchSetDetail(set.id);
+    if (loadVersionRef.current !== version || launchSeqRef.current !== launchSeq || getAuthToken() !== token) return;
+    setSetActionPending((current) => (current?.id === set.id && current?.mode === mode ? null : current));
+    if (!fullSet) {
+      setSetActionError((previous) => ({
+        ...previous,
+        [set.id]: 'Could not load saved set details. Please try again.',
+      }));
+      return;
+    }
+    if (!isRunnableQuery(fullSet.query)) {
+      return;
+    }
+    if (mode === 'reopen') onReopen(fullSet);
+    else onRestore(fullSet.query);
+  };
 
   const isOpen = (kind, action, id) => open?.kind === kind && open.action === action && open.id === id;
   const close = (focusId) => { setOpen(null); focusSoon(focusId); };
@@ -226,37 +441,87 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
             {isOpen('project', 'new') && <ProjectForm onCancel={() => close('project-new')} onSubmit={async (body) => store('projects', await saveProject(null, body), `Created project “${body.name}”.`, 'project-new')} />}
             {!projects.length && !isOpen('project', 'new') && <p className={MUTED}>No projects yet. Use a project to group saved sets, notes and links.</p>}
             <ul className="divide-y divide-slate-200 dark:divide-slate-700">
-              {projects.map((project) => (
-                <li
-                  key={project.id}
-                  id={`project-item-${project.id}`}
-                  tabIndex={-1}
-                  className={`rounded-lg py-3 transition-colors focus:outline-none ${
-                    highlightedId === `project:${project.id}`
-                      ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
-                      : ''
-                  }`}
-                >
-                  {isOpen('project', 'edit', project.id) ? (
-                    <ProjectForm project={project} onCancel={() => close(`project-edit-${project.id}`)} onSubmit={async (body) => store('projects', await saveProject(project.id, body), `Updated project “${body.name}”.`, `project-edit-${project.id}`)} />
-                  ) : (
-                    <>
-                      <p className="break-words text-sm font-semibold">{project.name}</p>
-                      {project.note && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{project.note}</p>}
-                      {project.links.length > 0 && <ul aria-label={`Links in ${project.name}`} className="mt-1 list-disc pl-6 text-sm">{project.links.map((link, index) => <li key={`${index}:${link.url}`}><ProjectLink link={link} /></li>)}</ul>}
-                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                        <button type="button" className={TEXT_BUTTON} aria-pressed={projectFilter === project.id} onClick={() => setProjectFilter((current) => (current === project.id ? 'all' : project.id))}>{plural(countIn(project.id), 'set')}<span className="sr-only"> in {project.name}</span></button>
-                        <button type="button" className={TEXT_BUTTON} id={`project-edit-${project.id}`} aria-label={`Edit project ${project.name}`} onClick={() => setOpen({ kind: 'project', action: 'edit', id: project.id })}>Edit</button>
-                        <button type="button" className={TEXT_BUTTON} id={`project-delete-${project.id}`} aria-label={`Delete project ${project.name}`} onClick={() => setOpen({ kind: 'project', action: 'delete', id: project.id })}>Delete</button>
-                      </div>
-                      {isOpen('project', 'delete', project.id) && (
-                        <ConfirmDelete name={project.name} detail={countIn(project.id) ? 'Move or delete its saved sets first.' : 'Its note and links are removed.'}
-                          onCancel={() => close(`project-delete-${project.id}`)} onConfirm={async () => { await deleteProject(project.id); drop('projects', project); }} />
-                      )}
-                    </>
-                  )}
-                </li>
-              ))}
+              {projects.map((project) => {
+                const full = isFullProject(project);
+                const detail = projectDetailStatus[project.id];
+                const linksExpanded = expandedProjectLinks.has(project.id);
+                return (
+                  <li
+                    key={project.id}
+                    id={`project-item-${project.id}`}
+                    tabIndex={-1}
+                    className={`rounded-lg py-3 transition-colors focus:outline-none ${
+                      highlightedId === `project:${project.id}`
+                        ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
+                        : ''
+                    }`}
+                  >
+                    {isOpen('project', 'edit', project.id) ? (
+                      full ? (
+                        <ProjectForm project={project} onCancel={() => close(`project-edit-${project.id}`)} onSubmit={async (body) => store('projects', await saveProject(project.id, body), `Updated project “${body.name}”.`, `project-edit-${project.id}`)} />
+                      ) : detail?.status === 'failed' ? (
+                        <div className="flex flex-col gap-2 rounded-lg border border-red-300 p-3 dark:border-red-800">
+                          <p role="alert" className={ERROR_TEXT}>
+                            Could not load project links before editing: {detail.error}
+                          </p>
+                          <div className="flex gap-2">
+                            <button type="button" className={PRIMARY} onClick={() => fetchProjectDetail(project.id)}>Retry</button>
+                            <button type="button" className={SECONDARY} onClick={() => close(`project-edit-${project.id}`)}>Cancel</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-300 p-3 dark:border-slate-600">
+                          <p role="status" className="text-sm">Loading project details…</p>
+                          <button type="button" className={SECONDARY} onClick={() => close(`project-edit-${project.id}`)}>Cancel</button>
+                        </div>
+                      )
+                    ) : (
+                      <>
+                        <p className="break-words text-sm font-semibold">{project.name}</p>
+                        {project.note && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{project.note}</p>}
+                        {full ? (
+                          project.links.length > 0 ? (
+                            <ul aria-label={`Links in ${project.name}`} className="mt-1 list-disc pl-6 text-sm">
+                              {project.links.map((link, index) => <li key={`${index}:${link.url}`}><ProjectLink link={link} /></li>)}
+                            </ul>
+                          ) : linksExpanded ? (
+                            <p className={`mt-1 ${MUTED}`}>No links saved on this project.</p>
+                          ) : null
+                        ) : (
+                          <details
+                            className="mt-1 text-sm"
+                            onToggle={(event) => {
+                              if (event.currentTarget.open) {
+                                setExpandedProjectLinks((prev) => new Set(prev).add(project.id));
+                                fetchProjectDetail(project.id);
+                              }
+                            }}
+                          >
+                            <summary className="cursor-pointer">Show links</summary>
+                            {detail?.status === 'failed' ? (
+                              <p role="alert" className={`mt-1 ${ERROR_TEXT}`}>
+                                Could not load links: {detail.error}{' '}
+                                <button type="button" className="underline" onClick={() => fetchProjectDetail(project.id)}>Retry</button>
+                              </p>
+                            ) : (
+                              <p role="status" className={`mt-1 ${MUTED}`}>Loading links…</p>
+                            )}
+                          </details>
+                        )}
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                          <button type="button" className={TEXT_BUTTON} aria-pressed={projectFilter === project.id} onClick={() => setProjectFilter((current) => (current === project.id ? 'all' : project.id))}>{plural(countIn(project.id), 'set')}<span className="sr-only"> in {project.name}</span></button>
+                          <button type="button" className={TEXT_BUTTON} id={`project-edit-${project.id}`} aria-label={`Edit project ${project.name}`} onClick={() => startEditProject(project)}>Edit</button>
+                          <button type="button" className={TEXT_BUTTON} id={`project-delete-${project.id}`} aria-label={`Delete project ${project.name}`} onClick={() => setOpen({ kind: 'project', action: 'delete', id: project.id })}>Delete</button>
+                        </div>
+                        {isOpen('project', 'delete', project.id) && (
+                          <ConfirmDelete name={project.name} detail={countIn(project.id) ? 'Move or delete its saved sets first.' : 'Its note and links are removed.'}
+                            onCancel={() => close(`project-delete-${project.id}`)} onConfirm={async () => { await deleteProject(project.id); drop('projects', project); }} />
+                        )}
+                      </>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
 
@@ -278,8 +543,13 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
             {sets.length > 0 && !shown.length && <p className={MUTED}>No saved sets match this filter.</p>}
             <ul className="divide-y divide-slate-200 dark:divide-slate-700">
               {shown.map((set) => {
-                const runnable = isRunnableQuery(set.query);
-                const labels = savedRowLabels(set);
+                const full = isFullSet(set);
+                const runnable = setCanTryRun(set);
+                const rowCount = setRowCount(set);
+                const labels = full ? savedRowLabels(set) : [];
+                const detail = setDetailStatus[set.id];
+                const isActionBusy = setActionPending?.id === set.id;
+                const actionError = setActionError[set.id] || '';
                 const project = projects.find(({ id }) => id === set.projectId);
                 return (
                   <li
@@ -298,20 +568,41 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
                       <>
                         <p className="break-words text-sm font-semibold">{set.name}{project && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">{project.name}</span>}</p>
                         <p className={MUTED}>{setSummary(set)}</p>
-                        {runnable && <p className="truncate font-mono text-xs" title={set.query.queries.join('\n')}>{set.query.queries[0]}{set.query.queries.length > 1 ? ` +${set.query.queries.length - 1}` : ''}</p>}
+                        {full && runnable && <p className="truncate font-mono text-xs" title={set.query.queries.join('\n')}>{set.query.queries[0]}{set.query.queries.length > 1 ? ` +${set.query.queries.length - 1}` : ''}</p>}
                         {set.note && <p className="mt-1 whitespace-pre-wrap break-words text-sm">{set.note}</p>}
-                        {set.rows.length > 0 && (
-                          <details className="mt-1 text-sm">
+                        {rowCount > 0 && (
+                          <details
+                            className="mt-1 text-sm"
+                            onToggle={(event) => {
+                              if (event.currentTarget.open && !full) {
+                                fetchSetDetail(set.id);
+                              }
+                            }}
+                          >
                             <summary className="cursor-pointer">Show compounds</summary>
-                            <ol className="mt-1 max-h-48 list-decimal overflow-auto pl-[2.5rem] text-xs">
-                              {set.rows.map((row, index) => <li key={`${row.collection}:${row.id}`}>{describeSavedRow({ ...row, label: labels[index] })}</li>)}
-                            </ol>
+                            {full ? (
+                              <ol className="mt-1 max-h-48 list-decimal overflow-auto pl-[2.5rem] text-xs">
+                                {set.rows.map((row, index) => <li key={`${row.collection}:${row.id}`}>{describeSavedRow({ ...row, label: labels[index] })}</li>)}
+                              </ol>
+                            ) : detail?.status === 'failed' ? (
+                              <p role="alert" className={`mt-1 ${ERROR_TEXT}`}>
+                                Could not load compounds: {detail.error}{' '}
+                                <button type="button" className="underline" onClick={() => fetchSetDetail(set.id)}>Retry</button>
+                              </p>
+                            ) : (
+                              <p role="status" className={`mt-1 ${MUTED}`}>Loading compounds…</p>
+                            )}
                           </details>
                         )}
                         {!runnable && <p className={`mt-1 ${MUTED}`}>This set has no search that Home can run.</p>}
+                        {actionError && <p role="alert" className={`mt-1 ${ERROR_TEXT}`}>{actionError}</p>}
                         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-                          <button type="button" className={PRIMARY} disabled={!runnable} aria-label={`Run and reopen ${set.name}`} onClick={() => onReopen(set)}>Run and reopen</button>
-                          <button type="button" className={TEXT_BUTTON} disabled={!runnable} aria-label={`Load search from ${set.name} without running it`} onClick={() => onRestore(set.query)}>Load search only</button>
+                          <button type="button" className={PRIMARY} disabled={!runnable || isActionBusy} aria-label={`Run and reopen ${set.name}`} onClick={() => handleSetLaunch(set, 'reopen')}>
+                            {isActionBusy && setActionPending?.mode === 'reopen' ? 'Loading…' : 'Run and reopen'}
+                          </button>
+                          <button type="button" className={TEXT_BUTTON} disabled={!runnable || isActionBusy} aria-label={`Load search from ${set.name} without running it`} onClick={() => handleSetLaunch(set, 'restore')}>
+                            {isActionBusy && setActionPending?.mode === 'restore' ? 'Loading…' : 'Load search only'}
+                          </button>
                           <button type="button" className={TEXT_BUTTON} id={`set-edit-${set.id}`} aria-label={`Edit or move ${set.name}`} onClick={() => setOpen({ kind: 'set', action: 'edit', id: set.id })}>Edit or move</button>
                           <button type="button" className={TEXT_BUTTON} id={`set-delete-${set.id}`} aria-label={`Delete saved set ${set.name}`} onClick={() => setOpen({ kind: 'set', action: 'delete', id: set.id })}>Delete</button>
                         </div>

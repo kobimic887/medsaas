@@ -1,7 +1,7 @@
 // Utility functions for API calls
-import { APP_BASE_PATH } from "./appEnv";
+import { APP_BASE_PATH } from "./appEnv.js";
 
-const explicitApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+const explicitApiBase = ((typeof import.meta.env !== "undefined" ? import.meta.env.VITE_API_BASE_URL : "") || "").trim().replace(/\/$/, "");
 
 /**
  * API base URL for browser requests.
@@ -21,16 +21,16 @@ export const getApiBaseUrl = () => {
 
 export const API_HOSTNAME = explicitApiBase
   ? new URL(explicitApiBase).hostname
-  : window.location.hostname;
+  : (typeof window !== "undefined" ? window.location.hostname : "localhost");
 export const API_PORT = explicitApiBase
   ? new URL(explicitApiBase).port || (new URL(explicitApiBase).protocol === 'https:' ? '443' : '80')
-  : window.location.port;
+  : (typeof window !== "undefined" ? window.location.port : "");
 
 export const getApiProtocol = () => {
   if (explicitApiBase) {
     return new URL(explicitApiBase).protocol.replace(':', '');
   }
-  return window.location.protocol.replace(':', '');
+  return typeof window !== "undefined" ? window.location.protocol.replace(':', '') : 'http';
 };
 
 /**

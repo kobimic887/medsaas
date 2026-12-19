@@ -10,11 +10,14 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const simDir = path.join(root, 'client/src/pages/dashboard/simulation');
+const clientRequire = createRequire(path.join(root, 'client/package.json'));
+const React = clientRequire('react');
 
 const {
   OWNED_FORBIDDEN_COLUMN_IDS,
@@ -36,6 +39,7 @@ const {
   baselineOwnerKey,
   buildChartItems,
   buildComparisonSummary,
+  buildComparisonViewModel,
   buildMultiCohortHistogram,
   buildScatterDataset,
   computeMetricStats,
@@ -45,8 +49,22 @@ const {
   filterAndSortIndices,
   parseLeadTimeDays,
   readPinnedBaseline,
+  resolveChartFieldIds,
   writePinnedBaseline,
 } = await import(pathToFileURL(path.join(simDir, 'resultAnalytics.js')).href);
+
+const {
+  resolveDisplayedResultView,
+} = await import(pathToFileURL(path.join(simDir, 'progressiveRows.js')).href);
+
+const {
+  useResultDescriptors,
+} = await import(pathToFileURL(path.join(simDir, 'useResultDescriptors.js')).href);
+
+const {
+  loadCompoundDescriptors,
+  peekCompoundDescriptors,
+} = await import(pathToFileURL(path.join(root, 'client/src/utils/compoundDescriptors.js')).href);
 
 const {
   buildReportHistogramSvg,
@@ -88,6 +106,16 @@ let failed = 0;
 function test(name, fn) {
   try {
     fn();
+    console.log(`  PASS ${name}`);
+    passed += 1;
+  } catch (error) {
+    console.error(`  FAIL ${name}: ${error.message}`);
+    failed += 1;
+  }
+}
+async function testAsync(name, fn) {
+  try {
+    await fn();
     console.log(`  PASS ${name}`);
     passed += 1;
   } catch (error) {
@@ -568,8 +596,15 @@ test('pinned baselines enforce owner isolation, clear on sign-out, and stay isol
   const navbarSrc = readFileSync(path.join(root, 'client/src/widgets/layout/dashboard-navbar.jsx'), 'utf8');
   const appSrc = readFileSync(path.join(root, 'client/src/App.jsx'), 'utf8');
   const reportModalSrc = readFileSync(path.join(simDir, 'ResultReportModal.jsx'), 'utf8');
-  assert.ok(viewerStorageSrc.includes('clearResultViewStorage();'), 'clearViewerStorage must clear pinned baseline');
-  assert.ok(authSrc.includes('clearViewerStorage();') && constantsSrc.includes('clearViewerStorage();'));
+  assert.ok(
+    viewerStorageSrc.includes('clearResultViewStorage();')
+    || (constantsSrc.includes('clearResultViewStorage();') && constantsSrc.includes('clearSessionClientStorage')),
+    'session auth cleanup must clear pinned baseline',
+  );
+  assert.ok(
+    (authSrc.includes('clearViewerStorage();') || authSrc.includes('clearSessionClientStorage();'))
+    && constantsSrc.includes('clearViewerStorage();'),
+  );
   assert.ok(navbarSrc.includes('const { logout: clearAuthSession } = useAuth();') && navbarSrc.includes('clearAuthSession();'), 'DashboardNavbar logout must route through AuthContext.logout');
   assert.ok(appSrc.includes('function GuestOnly(') && !appSrc.includes('const isAuthenticated = hasValidToken()'), 'App /auth/* route must evaluate token state live so Sign Out does not redirect-loop');
   assert.ok(!/localStorage|sessionStorage/.test(reportModalSrc), 'report drafts must stay in memory only, never persisted to storage');
@@ -705,7 +740,7 @@ test('combined Home workflow preserves SMARTS identities, filtered/sorted CSV, e
 });
 
 // ── 7. Architecture & simulation.jsx integration invariants ──────────────────
-test('new/updated simulation modules avoid Material Tailwind, ApexCharts, and raw Storage property access', () => {
+test('new/updated simulation modules avoid Material Tailwind, ApexCharts, raw Storage access, and eager chart code', () => {
   const files = [
     'ResultTables.jsx',
     'ResultToolbar.jsx',
@@ -713,6 +748,8 @@ test('new/updated simulation modules avoid Material Tailwind, ApexCharts, and ra
     'ResultCharts.jsx',
     'ResultReportModal.jsx',
     'resultTableColumns.js',
+    'resultTableCore.js',
+    'resultChartData.js',
     'resultAnalytics.js',
     'resultReport.js',
     'useResultDescriptors.js',
@@ -725,8 +762,11 @@ test('new/updated simulation modules avoid Material Tailwind, ApexCharts, and ra
     assert.ok(!src.includes('dangerouslySetInnerHTML'), `${file} must not use dangerouslySetInnerHTML`);
   }
   const resultTablesSrc = readFileSync(path.join(simDir, 'ResultTables.jsx'), 'utf8');
+  const resultCellsSrc = readFileSync(path.join(simDir, 'ResultCells.jsx'), 'utf8');
   const resultToolbarSrc = readFileSync(path.join(simDir, 'ResultToolbar.jsx'), 'utf8');
   const resultChartsSrc = readFileSync(path.join(simDir, 'ResultCharts.jsx'), 'utf8');
+  const reportModalSrc = readFileSync(path.join(simDir, 'ResultReportModal.jsx'), 'utf8');
+  const useDescriptorsSrc = readFileSync(path.join(simDir, 'useResultDescriptors.js'), 'utf8');
   const simulationSrc = readFileSync(path.join(root, 'client/src/pages/dashboard/simulation.jsx'), 'utf8');
 
   assert.ok(resultTablesSrc.includes("lazy(() => import('./ResultCharts'))"));
@@ -737,18 +777,616 @@ test('new/updated simulation modules avoid Material Tailwind, ApexCharts, and ra
   assert.ok(resultTablesSrc.includes('export function CatalogResults('));
   assert.ok(resultTablesSrc.includes('export default function SimulationResultTables('));
 
+  // Chart-only code stays deferred out of Table-only static imports.
+  for (const [name, src] of [
+    ['ResultTables.jsx', resultTablesSrc],
+    ['ResultCells.jsx', resultCellsSrc],
+    ['useResultDescriptors.js', useDescriptorsSrc],
+  ]) {
+    assert.ok(!/from\s+['"]\.\/resultAnalytics(?:\.js)?['"]/.test(src), `${name} must not statically import chart barrel resultAnalytics`);
+    assert.ok(!/from\s+['"]\.\/resultChartData(?:\.js)?['"]/.test(src), `${name} must not statically import chart-only resultChartData`);
+  }
+  assert.ok(resultTablesSrc.includes("import('./resultChartData')"), 'Pin baseline loads chart helpers dynamically on demand');
+  assert.ok(resultTablesSrc.includes('useIsomorphicLayoutEffect('), 'ResultTables synchronizes parent view before paint');
+
+  // Visible RDKit retry UI and invalid-structure distinction exist in toolbar and report modal.
+  assert.ok(resultToolbarSrc.includes('Retry descriptors') && resultToolbarSrc.includes('descriptorStatus?.canRetry'));
+  assert.ok(resultToolbarSrc.includes('descriptorStatus?.invalidCount > 0'));
+  assert.ok(reportModalSrc.includes('Retry descriptors') && reportModalSrc.includes('descriptorStatus?.canRetry'));
+
   // Verify simulation.jsx connects filtered/sorted indices, single CSV path, filtered select-all,
-  // executed-query provenance, ownerKey, snapshot binding, and avoids duplicate toolbar CSV button.
+  // executed-query provenance, ownerKey, snapshot binding, Load-more sync guard, and avoids duplicate toolbar CSV button.
   assert.ok(simulationSrc.includes('onFilteredIndicesChange={handleFilteredIndicesChange}'));
   assert.ok(simulationSrc.includes('onSelectIndices={handleSelectIndices}'));
   assert.ok(simulationSrc.includes("onExportCsv={searchSource !== 'asinex' ? downloadResultsCsv : null}"));
   assert.ok(simulationSrc.includes('provenance={executedProvenance}'));
   assert.ok(simulationSrc.includes('ownerKey={resultViewOwnerKey}'));
   assert.ok(simulationSrc.includes('resultViewState.rows === topMolecules') && simulationSrc.includes('resultViewState.baseIndices === visibleSmartsIndices'));
+  assert.ok(simulationSrc.includes('resolveDisplayedResultView({') && simulationSrc.includes('resultViewSyncing'));
   assert.ok(!simulationSrc.includes('searchQuery={searchCode}'), 'report provenance must come from executed query, never live form input');
   assert.ok(resultTablesSrc.includes('onExportFilteredCsv={onExportCsv ? null : handleExportFilteredCsv}'), 'toolbar avoids duplicate CSV action when parent supplies main Download CSV');
   assert.ok(resultToolbarSrc.includes("typeof onExportFilteredCsv === 'function'"));
   assert.ok(resultChartsSrc.includes('scatter.points.find((pt) => pt.id === inspectedPoint.id && pt.cohortKey === inspectedPoint.cohortKey)'), 'scatter inspector resolves live selection state');
+});
+
+// ── 8. Behavioral regressions: warm-cache descriptors, transient RDKit retry,
+//        CSV cancellation safety, Load-more reconciliation & lazy chart helpers ──
+function createHookHarness(hookFn, initialProps) {
+  const Internals = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
+  const hooks = [];
+  let cursor = 0;
+  let pendingEffects = [];
+  let props = initialProps;
+  let result = null;
+  let scheduled = false;
+  let running = false;
+  let renderCount = 0;
+
+  const depsEqual = (a, b) => {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!Object.is(a[i], b[i])) return false;
+    return true;
+  };
+
+  function scheduleRender() {
+    if (scheduled) return;
+    scheduled = true;
+    if (!running) {
+      queueMicrotask(() => {
+        if (scheduled) run();
+      });
+    }
+  }
+
+  const dispatcher = {
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in hooks)) hooks[i] = { value: typeof initial === 'function' ? initial() : initial };
+      const slot = hooks[i];
+      const setState = (update) => {
+        const next = typeof update === 'function' ? update(slot.value) : update;
+        if (!Object.is(next, slot.value)) {
+          slot.value = next;
+          scheduleRender();
+        }
+      };
+      return [slot.value, setState];
+    },
+    useRef(initial) {
+      const i = cursor++;
+      if (!(i in hooks)) hooks[i] = { current: initial };
+      return hooks[i];
+    },
+    useMemo(create, deps) {
+      const i = cursor++;
+      const slot = hooks[i];
+      if (!slot || !depsEqual(slot.deps, deps)) {
+        const value = create();
+        hooks[i] = { value, deps };
+        return value;
+      }
+      return slot.value;
+    },
+    useCallback(fn, deps) {
+      return dispatcher.useMemo(() => fn, deps);
+    },
+    useEffect(effect, deps) {
+      const i = cursor++;
+      const slot = hooks[i];
+      if (!slot) {
+        const created = { deps, cleanup: null };
+        hooks[i] = created;
+        pendingEffects.push({ slot: created, effect });
+      } else if (!depsEqual(slot.deps, deps)) {
+        pendingEffects.push({ slot, effect, previousCleanup: slot.cleanup });
+        slot.cleanup = null;
+        slot.deps = deps;
+      }
+    },
+    useLayoutEffect(effect, deps) {
+      return dispatcher.useEffect(effect, deps);
+    },
+  };
+
+  const renderedFrames = [];
+
+  function run() {
+    if (running) return;
+    running = true;
+    let guard = 0;
+    while (scheduled || renderCount === 0) {
+      scheduled = false;
+      cursor = 0;
+      pendingEffects = [];
+      const prevDispatcher = Internals.ReactCurrentDispatcher.current;
+      Internals.ReactCurrentDispatcher.current = dispatcher;
+      try {
+        result = hookFn(props);
+      } finally {
+        Internals.ReactCurrentDispatcher.current = prevDispatcher;
+      }
+      renderCount += 1;
+      renderedFrames.push({ render: renderCount, props, result });
+      const effects = pendingEffects;
+      pendingEffects = [];
+      for (const entry of effects) {
+        if (typeof entry.previousCleanup === 'function') entry.previousCleanup();
+      }
+      for (const entry of effects) {
+        const cleanup = entry.effect();
+        entry.slot.cleanup = typeof cleanup === 'function' ? cleanup : null;
+      }
+      guard += 1;
+      if (guard > 250) throw new Error('Hook render loop guard tripped');
+    }
+    running = false;
+  }
+
+  run();
+  return {
+    get result() { return result; },
+    get renderCount() { return renderCount; },
+    get frames() { return renderedFrames; },
+    setProps(next) {
+      props = typeof next === 'function' ? next(props) : next;
+      scheduled = true;
+      if (!running) run();
+    },
+    unmount() {
+      for (const slot of hooks) {
+        if (slot && typeof slot.cleanup === 'function') {
+          slot.cleanup();
+          slot.cleanup = null;
+        }
+      }
+    },
+  };
+}
+
+const settleAsync = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms))
+  .then(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+function makeFixtureRdkit(rowsMap, costMs = 0) {
+  return {
+    get_mol(smiles) {
+      if (costMs > 0) {
+        const end = performance.now() + costMs;
+        while (performance.now() < end) { /* simulate WASM work */ }
+      }
+      const values = rowsMap.get(smiles);
+      if (!values) {
+        return { is_valid: () => false, delete() {}, get_json: () => '', get_descriptors: () => '' };
+      }
+      return {
+        is_valid: () => true,
+        get_json: () => JSON.stringify({ defaults: { atom: { z: 6, impHs: 4, chg: 0 } }, molecules: [{ atoms: [{}] }] }),
+        get_descriptors: () => JSON.stringify({
+          amw: values.mw,
+          tpsa: values.tpsa,
+          CrippenClogP: values.clogp,
+          NumHBD: values.hbd,
+          NumHBA: values.hba,
+          NumRotatableBonds: values.rot,
+          NumHeavyAtoms: values.heavy,
+        }),
+        delete() {},
+      };
+    },
+  };
+}
+
+await testAsync('useResultDescriptors immediately populates bySmiles when TPSA cells warmed the cache while disabled', async () => {
+  const N = 120;
+  const fixture = new Map();
+  const rows = Array.from({ length: N }, (_, i) => {
+    const smiles = `WARM_${i}`;
+    fixture.set(smiles, {
+      mw: 150 + i,
+      tpsa: 20 + ((i * 37) % 120) * 1.5,
+      clogp: -1 + ((i * 13) % 100) * 0.1,
+      hbd: i % 5,
+      hba: 2 + (i % 7),
+      rot: i % 9,
+      heavy: 10 + (i % 20),
+    });
+    return {
+      isStockRow: true,
+      stockRowId: 1000 + i,
+      stockCode: `ASN ${String(i).padStart(4, '0')}`,
+      SMILES_STRING: smiles,
+      SIMILARITY: 0.9 - i * 0.001,
+    };
+  });
+  const indices = rows.map((_, i) => i);
+  const loader = async () => makeFixtureRdkit(fixture);
+
+  const harness = createHookHarness(
+    (p) => useResultDescriptors(p.rows, p.indices, p.enabled, { loadRdkit: loader }),
+    { rows, indices, enabled: false },
+  );
+  try {
+    assert.equal(harness.result.bySmiles.size, 0, 'disabled hook starts with empty map');
+
+    // Simulate mounted TPSA cells warming all 120 rows into the shared descriptor cache.
+    await Promise.all(rows.map((row) => loadCompoundDescriptors(row.SMILES_STRING, loader)));
+    assert.equal(rows.filter((row) => peekCompoundDescriptors(row.SMILES_STRING)).length, N);
+
+    // Enabling Charts / Report / descriptor filter / sort must immediately reflect all 120 descriptors.
+    harness.setProps((p) => ({ ...p, enabled: true }));
+    await settleAsync(40);
+    assert.equal(harness.result.resolvedCount, N);
+    assert.equal(harness.result.pendingCount, 0);
+    assert.equal(harness.result.loading, false);
+    assert.equal(harness.result.bySmiles.size, N, 'bySmiles must not stay stale when cache was already warm');
+
+    // Downstream filter, sort, chart comparison, and report must all receive full data.
+    const ownedFields = numericFieldsForFamily(TABLE_FAMILIES.OWNED, { searchType: 'similarity' });
+    const filtered = filterAndSortIndices(rows, indices, {
+      descriptorsBySmiles: harness.result.bySmiles,
+      numericFilters: { tpsa: { min: '20', max: '120', includeMissing: false } },
+      allowedFieldIds: new Set(ownedFields.map((f) => f.id)),
+      sort: { field: 'tpsa', direction: 'asc' },
+    });
+    const expectedCount = rows.filter((r) => {
+      const v = fixture.get(r.SMILES_STRING).tpsa;
+      return v >= 20 && v <= 120;
+    }).length;
+    assert.equal(filtered.indices.length, expectedCount);
+    assert.equal(filtered.excludedMissingByField.tpsa || 0, 0);
+
+    const viewModel = buildComparisonViewModel({
+      topMolecules: rows,
+      filteredIndices: indices,
+      numericFields: ownedFields,
+      descriptorsBySmiles: harness.result.bySmiles,
+      selectedMolecules: new Set(),
+      moleculeSelectionId,
+      searchSource: 'stock',
+      searchType: 'similarity',
+    });
+    const tpsaSummary = viewModel.comparisonSummary.metrics.find((m) => m.fieldId === 'tpsa');
+    assert.equal(tpsaSummary.byCohort[0].stats.count, N);
+
+    const report = buildReportModel({
+      topMolecules: rows,
+      filteredIndices: indices,
+      visibleSmartsIndices: indices,
+      selectedMolecules: new Set(),
+      descriptorsBySmiles: harness.result.bySmiles,
+      tableFamily: TABLE_FAMILIES.OWNED,
+      searchSource: 'stock',
+      searchType: 'similarity',
+      generatedAt: '2026-12-19T12:00:00.000Z',
+    });
+    assert.equal(report.summaryStats.find((s) => s.fieldId === 'tpsa')?.stats.count, N);
+
+    // Toggling disabled -> enabled retains full warm-cache hydration cleanly.
+    harness.setProps((p) => ({ ...p, enabled: false }));
+    assert.equal(harness.result.bySmiles.size, 0);
+    harness.setProps((p) => ({ ...p, enabled: true }));
+    await settleAsync(40);
+    assert.equal(harness.result.bySmiles.size, N);
+  } finally {
+    harness.unmount();
+  }
+});
+
+await testAsync('transient RDKit failure exposes working retry without loops and distinguishes invalid structures', async () => {
+  const fixture = new Map();
+  const rows = Array.from({ length: 40 }, (_, i) => {
+    const isInvalid = i < 3;
+    const smiles = isInvalid ? `INVALID_STRUCT_${i}` : `TRANSIENT_VALID_${i}`;
+    if (!isInvalid) {
+      fixture.set(smiles, { mw: 200 + i, tpsa: 40 + i, clogp: 1.2, hbd: 1, hba: 3, rot: 2, heavy: 14 });
+    }
+    return { isStockRow: true, stockRowId: 2000 + i, stockCode: `TRY ${i}`, SMILES_STRING: smiles };
+  });
+  const indices = rows.map((_, i) => i);
+
+  let attempts = 0;
+  const flakyLoader = async () => {
+    attempts += 1;
+    if (attempts <= 2) throw new Error('Failed to fetch RDKit_minimal.wasm');
+    return makeFixtureRdkit(fixture);
+  };
+
+  const harness = createHookHarness(
+    (p) => useResultDescriptors(p.rows, p.indices, p.enabled, { loadRdkit: flakyLoader }),
+    { rows, indices, enabled: true },
+  );
+  try {
+    await settleAsync();
+    assert.equal(attempts, 1, 'initial transient failure must not auto-retry in a loop');
+    assert.equal(harness.result.loading, false);
+    assert.equal(harness.result.resolvedCount, 0);
+    assert.equal(harness.result.transientFailedCount, 40);
+    assert.equal(harness.result.invalidCount, 0);
+    assert.equal(harness.result.canRetry, true);
+    assert.ok(harness.result.runtimeError.includes('RDKit_minimal.wasm'));
+
+    // Re-rendering or toggling enabled must still not trigger an automatic retry loop.
+    harness.setProps((p) => ({ ...p }));
+    await settleAsync(40);
+    assert.equal(attempts, 1);
+
+    // First manual retry fails once more — still bounded to 1 attempt with retry available.
+    harness.result.retry();
+    await settleAsync();
+    assert.equal(attempts, 2);
+    assert.equal(harness.result.canRetry, true);
+    assert.equal(harness.result.retryGeneration, 1);
+
+    // Second manual retry succeeds: valid rows hydrate, invalid rows stay separated with no retry banner.
+    harness.result.retry();
+    await settleAsync();
+    assert.equal(attempts, 3);
+    assert.equal(harness.result.loading, false);
+    assert.equal(harness.result.resolvedCount, 37);
+    assert.equal(harness.result.invalidCount, 3);
+    assert.equal(harness.result.transientFailedCount, 0);
+    assert.equal(harness.result.failedCount, 3);
+    assert.equal(harness.result.canRetry, false, 'permanent invalid structures must not trigger RDKit retry banner');
+    assert.equal(harness.result.runtimeError, '');
+    assert.equal(harness.result.bySmiles.size, 37);
+  } finally {
+    harness.unmount();
+  }
+});
+
+await testAsync('Table-only TPSA transient failure surfaces retry and hook cancellation never harms concurrent CSV export', async () => {
+  const fixture = new Map();
+  const rows = Array.from({ length: 30 }, (_, i) => {
+    const smiles = `CSV_SAFE_${i}`;
+    fixture.set(smiles, { mw: 180 + i, tpsa: 30 + i, clogp: 0.8, hbd: 1, hba: 2, rot: 1, heavy: 12 });
+    return { isStockRow: true, stockRowId: 3000 + i, stockCode: `CSV ${i}`, SMILES_STRING: smiles };
+  });
+  const indices = rows.map((_, i) => i);
+
+  let tableAttempts = 0;
+  const tableLoader = async () => {
+    tableAttempts += 1;
+    if (tableAttempts === 1) throw new Error('WASM offline');
+    return makeFixtureRdkit(fixture, 1);
+  };
+
+  const harness = createHookHarness(
+    (p) => useResultDescriptors(p.rows, p.indices, p.enabled, { loadRdkit: tableLoader }),
+    { rows, indices, enabled: false },
+  );
+  try {
+    // Simulate a mounted TPSA cell hitting transient RDKit failure while hook is disabled.
+    const cellCtrl = new AbortController();
+    const [cellOutcome] = await Promise.allSettled([
+      loadCompoundDescriptors(rows[0].SMILES_STRING, tableLoader, { signal: cellCtrl.signal }),
+    ]);
+    assert.equal(cellOutcome.status, 'rejected');
+    await settleAsync(40);
+    assert.equal(harness.result.canRetry, true, 'Table-only TPSA runtime failure must expose visible retry');
+    assert.equal(harness.result.runtimeError, 'WASM offline');
+
+    // User clicks Retry -> clears runtime error and increments retryGeneration for TPSA cell remount.
+    harness.result.retry();
+    await settleAsync(20);
+    assert.equal(harness.result.retryGeneration, 1);
+    assert.equal(harness.result.runtimeError, '');
+
+    // Start hook hydration AND a concurrent pinned CSV export, then abort hook via enabled=false + retry.
+    harness.setProps((p) => ({ ...p, enabled: true }));
+    const csvExportPromise = Promise.all(rows.map((r) => loadCompoundDescriptors(r.SMILES_STRING, tableLoader)));
+    harness.setProps((p) => ({ ...p, enabled: false }));
+    harness.setProps((p) => ({ ...p, enabled: true }));
+    const csvDescriptors = await csvExportPromise;
+    await settleAsync(120);
+    assert.equal(csvDescriptors.length, 30);
+    assert.ok(csvDescriptors.every((d) => Number.isFinite(d?.tpsa)), 'CSV export must receive every descriptor despite hook cancellations');
+    assert.equal(harness.result.bySmiles.size, 30);
+    assert.equal(harness.result.canRetry, false);
+  } finally {
+    harness.unmount();
+  }
+});
+
+await testAsync('useResultDescriptors synchronously reports loading:true on initial enable and Load-more append before useEffect runs', async () => {
+  const fixture = new Map();
+  const makeRow = (i) => {
+    const smiles = `SYNC_PENDING_${i}`;
+    fixture.set(smiles, { mw: 190 + i, tpsa: 25 + i, clogp: 1.0, hbd: 1, hba: 2, rot: 1, heavy: 13 });
+    return { isStockRow: true, stockRowId: 4000 + i, stockCode: `SP ${i}`, SMILES_STRING: smiles };
+  };
+  const page1 = Array.from({ length: 15 }, (_, i) => makeRow(i));
+  const page2 = Array.from({ length: 15 }, (_, i) => makeRow(15 + i));
+  const combined = [...page1, ...page2];
+  const base1 = page1.map((_, i) => i);
+  const base2 = combined.map((_, i) => i);
+
+  let releaseRdkit;
+  let gate = new Promise((resolve) => { releaseRdkit = resolve; });
+  const gatedLoader = async () => {
+    await gate;
+    return makeFixtureRdkit(fixture);
+  };
+
+  // Initial enabled render: render frame 1 (before useEffect runs) must already
+  // report loading=true and pendingCount=15 so ResultTables' layout effect never
+  // briefly reports descriptorsLoading=false and re-enables filtered CSV.
+  const harness = createHookHarness(
+    (p) => useResultDescriptors(p.rows, p.indices, p.enabled, { loadRdkit: gatedLoader }),
+    { rows: page1, indices: base1, enabled: true },
+  );
+  try {
+    const initialFrame = harness.frames[0];
+    assert.equal(initialFrame.result.loading, true, 'initial render must synchronously report loading=true before useEffect');
+    assert.equal(initialFrame.result.pendingCount, 15);
+    assert.equal(initialFrame.result.totalCount, 15);
+    assert.equal(initialFrame.result.canRetry, false);
+
+    // Verify parent resolveDisplayedResultView keeps CSV disabled on initial render frame.
+    const initialParentView = resolveDisplayedResultView({
+      resultViewState: {
+        rows: page1,
+        baseIndices: base1,
+        searchSource: 'stock',
+        indices: [],
+        hasActiveFilter: true,
+        hasActiveSort: false,
+        descriptorsLoading: initialFrame.result.loading,
+      },
+      topMolecules: page1,
+      visibleSmartsIndices: base1,
+      visibleSmartsIndexSet: new Set(base1),
+      searchSource: 'stock',
+      moleculeSelectionId,
+    });
+    assert.equal(initialParentView.syncing, true, 'CSV stays disabled on initial descriptor-filter render');
+
+    // Release RDKit for page 1 and verify hydration finishes cleanly.
+    releaseRdkit();
+    await settleAsync();
+    assert.equal(harness.result.loading, false);
+    assert.equal(harness.result.resolvedCount, 15);
+    assert.equal(harness.result.pendingCount, 0);
+
+    // Re-arm gate and append page 2 (Load more): the very first render frame with
+    // `combined` (before useEffect runs) must synchronously flip loading=true.
+    gate = new Promise((resolve) => { releaseRdkit = resolve; });
+    const framesBeforeAppend = harness.frames.length;
+    harness.setProps({ rows: combined, indices: base2, enabled: true });
+    const firstAppendFrame = harness.frames[framesBeforeAppend];
+    assert.equal(firstAppendFrame.result.loading, true, 'Load-more append render must synchronously report loading=true before useEffect');
+    assert.equal(firstAppendFrame.result.resolvedCount, 15);
+    assert.equal(firstAppendFrame.result.pendingCount, 15);
+    assert.equal(firstAppendFrame.result.totalCount, 30);
+
+    const appendParentView = resolveDisplayedResultView({
+      resultViewState: {
+        rows: combined,
+        baseIndices: base2,
+        searchSource: 'stock',
+        indices: base1,
+        hasActiveFilter: true,
+        hasActiveSort: false,
+        descriptorsLoading: firstAppendFrame.result.loading,
+      },
+      topMolecules: combined,
+      visibleSmartsIndices: base2,
+      visibleSmartsIndexSet: new Set(base2),
+      searchSource: 'stock',
+      moleculeSelectionId,
+    });
+    assert.equal(appendParentView.syncing, true, 'Load-more append must never briefly re-enable filtered CSV before page 2 hydrates');
+
+    releaseRdkit();
+    await settleAsync();
+    assert.equal(harness.result.loading, false);
+    assert.equal(harness.result.resolvedCount, 30);
+    assert.equal(harness.result.pendingCount, 0);
+  } finally {
+    releaseRdkit?.();
+    harness.unmount();
+  }
+});
+
+test('Load more parent view reconciliation never exposes unfiltered/unsorted counts or CSV and preserves selection', () => {
+  const page1 = Array.from({ length: 50 }, (_, i) => ({
+    isStockRow: true,
+    stockRowId: 100 + i,
+    stockCode: `ASN ${100 + i}`,
+    SMILES_STRING: `C${i}`,
+  }));
+  const page2 = Array.from({ length: 50 }, (_, i) => ({
+    isStockRow: true,
+    stockRowId: 150 + i,
+    stockCode: `ASN ${150 + i}`,
+    SMILES_STRING: `C${50 + i}`,
+  }));
+  const combined = [...page1, ...page2];
+  const base1 = page1.map((_, i) => i);
+  const base2 = combined.map((_, i) => i);
+
+  // Active filter + sort on page 1 reduced 50 rows to 3 sorted indices.
+  const prevState = {
+    rows: page1,
+    baseIndices: base1,
+    searchSource: 'stock',
+    indices: [12, 3, 27],
+    hasActiveFilter: true,
+    hasActiveSort: true,
+    descriptorsLoading: false,
+  };
+
+  // Immediately after Load more appends 50 rows (before ResultTables commits the new snapshot):
+  const pendingAppend = resolveDisplayedResultView({
+    resultViewState: prevState,
+    topMolecules: combined,
+    visibleSmartsIndices: base2,
+    visibleSmartsIndexSet: new Set(base2),
+    searchSource: 'stock',
+    moleculeSelectionId,
+  });
+  assert.deepEqual(pendingAppend.indices, [12, 3, 27], 'must carry forward filtered/sorted subset, never expose all 100 unfiltered rows');
+  assert.equal(pendingAppend.hasActiveFilter, true);
+  assert.equal(pendingAppend.hasActiveSort, true);
+  assert.equal(pendingAppend.syncing, true, 'CSV stays guarded while ResultTables reconciles appended snapshot');
+
+  // While descriptors for the newly appended 50 rows are still hydrating for an active descriptor filter/sort:
+  const hydratingAppend = resolveDisplayedResultView({
+    resultViewState: { ...prevState, rows: combined, baseIndices: base2, indices: [12, 3, 27], descriptorsLoading: true },
+    topMolecules: combined,
+    visibleSmartsIndices: base2,
+    visibleSmartsIndexSet: new Set(base2),
+    searchSource: 'stock',
+    moleculeSelectionId,
+  });
+  assert.equal(hydratingAppend.syncing, true, 'CSV stays guarded until descriptor filter/sort finishes hydrating');
+
+  // Once ResultTables finishes syncing all 100 rows:
+  const syncedAppend = resolveDisplayedResultView({
+    resultViewState: { ...prevState, rows: combined, baseIndices: base2, indices: [12, 3, 61, 27, 88], descriptorsLoading: false },
+    topMolecules: combined,
+    visibleSmartsIndices: base2,
+    visibleSmartsIndexSet: new Set(base2),
+    searchSource: 'stock',
+    moleculeSelectionId,
+  });
+  assert.deepEqual(syncedAppend.indices, [12, 3, 61, 27, 88]);
+  assert.equal(syncedAppend.syncing, false);
+
+  // Non-appended row replacement while filter/sort is active leaks neither old indices nor unfiltered new rows.
+  const freshRows = Array.from({ length: 20 }, (_, i) => ({
+    isStockRow: true,
+    stockRowId: 900 + i,
+    stockCode: `NEW ${i}`,
+    SMILES_STRING: `N${i}`,
+  }));
+  const freshBase = freshRows.map((_, i) => i);
+  const replaced = resolveDisplayedResultView({
+    resultViewState: prevState,
+    topMolecules: freshRows,
+    visibleSmartsIndices: freshBase,
+    visibleSmartsIndexSet: new Set(freshBase),
+    searchSource: 'stock',
+    moleculeSelectionId,
+  });
+  assert.deepEqual(replaced.indices, []);
+  assert.equal(replaced.syncing, true);
+
+  // Selection across Load more preserves hidden + visible row identities.
+  let selected = new Set([moleculeSelectionId(page1[0], 0), moleculeSelectionId(page1[12], 12)]);
+  selected = selectVisibleSmartsRows(combined, syncedAppend.indices, selected, moleculeSelectionId, true);
+  assert.ok(selected.has('stock-100'), 'hidden selection from page 1 survives Load more select-all');
+  assert.ok(selected.has('stock-161') && selected.has('stock-188'), 'newly appended matching rows select cleanly');
+
+  // Chart axis resolver clamps similarity axes when switching to exact/non-similarity mode.
+  const exactFields = numericFieldsForFamily(TABLE_FAMILIES.OWNED, { searchType: 'exact' });
+  const clamped = resolveChartFieldIds(exactFields, {
+    histogramFieldId: 'similarity',
+    scatterXFieldId: 'tpsa',
+    scatterYFieldId: 'similarity',
+  });
+  assert.notEqual(clamped.histogramFieldId, 'similarity');
+  assert.equal(clamped.scatterXFieldId, 'tpsa');
+  assert.notEqual(clamped.scatterYFieldId, 'similarity');
 });
 
 console.log(`\nresult views verification: ${passed} passed, ${failed} failed`);

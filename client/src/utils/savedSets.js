@@ -11,6 +11,9 @@
 // display and may be omitted; checks never are.
 // The server contract is server/utils/workspace.js.
 import { OWNED_SEARCH_MODES, collectionLabel, collectionsForSource, isMultiSource } from './ownedSearch.js';
+import { queueSetReopen, takeQueuedSetReopen } from './sessionQueues.js';
+
+export { queueSetReopen, takeQueuedSetReopen };
 
 export const SET_ROWS_MAX = 500;
 export const SET_NAME_MAX = 80;
@@ -162,14 +165,7 @@ export function matchSavedRows(set, loadedRows) {
   return { foundIndices, missing };
 }
 
-// One set chosen in History, handed to Home (which may not be mounted yet).
-let queuedReopen = null;
-export function queueSetReopen(set) { queuedReopen = set; }
-export function takeQueuedSetReopen() {
-  const set = queuedReopen;
-  queuedReopen = null;
-  return set;
-}
+// queueSetReopen and takeQueuedSetReopen are re-exported from ./sessionQueues.js above.
 
 /**
  * Decide the next step of "Run and reopen". Home executes the step; this stays

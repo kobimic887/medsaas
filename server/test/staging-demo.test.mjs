@@ -183,9 +183,13 @@ async function main() {
     r = await api('POST', '/api/workspace/projects', { token: demoToken, body: { name: '  Demo panel  ', note: 'Demo note', links: [{ label: 'Home', url: '/dashboard/simulation' }], price: 5 } });
     check('workspace project create 201 {project}', r.status === 201 && r.json?.project?.name === 'Demo panel' && r.json?.project?.links?.length === 1, `got ${r.status} ${r.text.slice(0, 80)}`);
     const demoProject = r.json?.project;
-    r = await api('POST', '/api/workspace/sets', { token: demoToken, body: { name: 'Demo set', projectId: demoProject?.id, query: { source: 'stock', queries: ['CCO'], price: 7, offers: [] }, rows: [{ id: 'A 1', collection: 'stock' }, { id: 'A 1', collection: 'stock' }] } });
+    r = await api('POST', '/api/workspace/sets', { token: demoToken, body: { name: 'Demo set', projectId: demoProject?.id, query: { source: 'stock', queries: ['CCO'], rowLabels: [['ASN 1', 'ASN 2']], rowChecks: ['CHK1'], price: 7, offers: [] }, rows: [{ id: 'A 1', collection: 'stock' }, { id: 'A 1', collection: 'stock' }] } });
     check('workspace set create 201 {set} (rows deduped, prices stripped)', r.status === 201 && r.json?.set?.rows?.length === 1 && r.json?.set?.query?.price === undefined && r.json?.set?.query?.offers === undefined && r.json?.set?.projectId === demoProject?.id, `got ${r.status} ${r.text.slice(0, 80)}`);
     const demoSet = r.json?.set;
+    r = await api('GET', '/api/workspace/projects?summary=1', { token: demoToken });
+    check('workspace projects?summary=1 omits links', r.status === 200 && r.json?.projects?.length === 1 && r.json.projects[0].id === demoProject?.id && !('links' in r.json.projects[0]), JSON.stringify(r.json).slice(0, 120));
+    r = await api('GET', '/api/workspace/sets?summary=1', { token: demoToken });
+    check('workspace sets?summary=1 returns compact shape', r.status === 200 && r.json?.sets?.length === 1 && r.json.sets[0].rowCount === 1 && r.json.sets[0].hasQuery === true && JSON.stringify(r.json.sets[0].rowLabels) === '["ASN 1","ASN 2"]' && !('query' in r.json.sets[0]) && !('rows' in r.json.sets[0]) && !r.text.includes('CHK1'), JSON.stringify(r.json).slice(0, 140));
     r = await api('DELETE', `/api/workspace/projects/${demoProject?.id}`, { token: demoToken });
     check('workspace project with sets cannot be deleted (409)', r.status === 409 && r.json?.code === 'WORKSPACE_PROJECT_NOT_EMPTY', `got ${r.status} ${r.text.slice(0, 80)}`);
     r = await api('GET', `/api/workspace/sets/${demoSet?.id}`, { token: demoToken });

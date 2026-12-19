@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import {
   DESCRIPTOR_CACHE_LIMIT,
+  DESCRIPTOR_ERROR_KINDS,
   calculateCompoundDescriptors,
+  classifyDescriptorError,
+  clearDescriptorRuntimeError,
+  getDescriptorCacheVersion,
+  getDescriptorRuntimeError,
   loadCompoundDescriptors,
   peekCompoundDescriptors,
+  subscribeDescriptorRuntimeStatus,
 } from '../client/src/utils/compoundDescriptors.js';
 
 const json = JSON.stringify({ defaults: { atom: { z: 6, impHs: 0, chg: 0 } }, molecules: [{ atoms: [{ impHs: 4 }] }] });
@@ -95,5 +101,67 @@ assert.ok(peekCompoundDescriptors('full-0'));
 await loadAll(['full-0', 'one-more'], small);
 assert.ok(peekCompoundDescriptors('full-0'));
 assert.equal(peekCompoundDescriptors('full-1'), undefined);
+
+// Error classification distinguishes permanent invalid structures from transient RDKit runtime failures.
+const versionBefore = getDescriptorCacheVersion();
+const mixedLoader = counted(fakeRdkit());
+const [badRes, validRes] = await loadAll(['bad-classified', 'good-classified'], mixedLoader);
+assert.equal(badRes.status, 'rejected');
+assert.equal(classifyDescriptorError(badRes.reason), DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE);
+assert.equal(validRes.status, 'fulfilled');
+assert.equal(getDescriptorCacheVersion(), versionBefore + 1, 'cache version advances only on cached successes');
+// Cache hit must not advance cache version.
+await loadCompoundDescriptors('good-classified', mixedLoader);
+assert.equal(getDescriptorCacheVersion(), versionBefore + 1);
+
+// Runtime failures publish to subscribers per loader, clear on recovery, and ignore all-aborted batches.
+const observed = [];
+let runtimeAttempts = 0;
+const flakyTracked = async () => {
+  runtimeAttempts += 1;
+  if (runtimeAttempts === 1) throw new Error('WASM fetch failed');
+  return fakeRdkit();
+};
+const unsub = subscribeDescriptorRuntimeStatus((msg) => observed.push(msg), flakyTracked);
+try {
+  const [failedRuntime] = await loadAll(['rt-a'], flakyTracked);
+  assert.equal(failedRuntime.status, 'rejected');
+  assert.equal(classifyDescriptorError(failedRuntime.reason), DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE);
+  assert.equal(getDescriptorRuntimeError(flakyTracked), 'WASM fetch failed');
+  assert.deepEqual(observed, ['WASM fetch failed']);
+
+  // Explicit clear + recovery clears runtime error and notifies subscribers.
+  clearDescriptorRuntimeError(flakyTracked);
+  assert.equal(getDescriptorRuntimeError(flakyTracked), '');
+  const [recoveredRuntime] = await loadAll(['rt-a'], flakyTracked);
+  assert.equal(recoveredRuntime.status, 'fulfilled');
+  assert.equal(getDescriptorRuntimeError(flakyTracked), '');
+} finally {
+  unsub();
+}
+
+// An aborted batch whose loader rejects must not publish a spurious runtime error.
+const abortedLoader = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  throw new Error('aborted batch network error');
+};
+const abortCtrl = new AbortController();
+const abortedLoad = loadCompoundDescriptors('aborted-only-row', abortedLoader, { signal: abortCtrl.signal });
+abortCtrl.abort();
+const [abortedOutcome] = await Promise.allSettled([abortedLoad]);
+assert.equal(abortedOutcome.status, 'rejected');
+assert.equal(classifyDescriptorError(abortedOutcome.reason), 'abort');
+assert.equal(getDescriptorRuntimeError(abortedLoader), '');
+
+// Aborting cell/hook callers must never cancel a concurrent pinned CSV export sharing the same SMILES.
+const csvLoader = counted(fakeRdkit(1));
+const hookCtrl = new AbortController();
+const csvKeys = keys('csv-shared', 25);
+const hookPromise = loadAll(csvKeys, csvLoader, { signal: hookCtrl.signal });
+const csvPromise = loadAll(csvKeys, csvLoader); // no signal => pinned
+hookCtrl.abort();
+const [hookOutcomes, csvOutcomes] = await Promise.all([hookPromise, csvPromise]);
+assert.equal(hookOutcomes.length, 25);
+assert.ok(csvOutcomes.every((entry) => entry.status === 'fulfilled' && entry.value.formula === 'CH4'), 'pinned CSV export must survive hook abort');
 
 console.log('compound descriptor batching checks passed');

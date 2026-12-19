@@ -24,15 +24,49 @@ export function formulaFromRdkitJson(json) {
   return formula + (charge ? `${charge > 0 ? '+' : '-'}${Math.abs(charge) === 1 ? '' : Math.abs(charge)}` : '');
 }
 
+export const DESCRIPTOR_ERROR_KINDS = Object.freeze({
+  INVALID_STRUCTURE: 'invalid_structure',
+  RUNTIME_UNAVAILABLE: 'runtime_unavailable',
+});
+
+function createDescriptorError(message, kind, cause) {
+  const error = new Error(message, cause !== undefined ? { cause } : undefined);
+  error.descriptorErrorKind = kind;
+  return error;
+}
+
+export function classifyDescriptorError(error) {
+  if (!error) return DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE;
+  if (error.name === 'AbortError') return 'abort';
+  if (error.descriptorErrorKind === DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE) {
+    return DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE;
+  }
+  if (error.descriptorErrorKind === DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE) {
+    return DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE;
+  }
+  const message = String(error.message || '');
+  if (message === 'Invalid structure' || message === 'Descriptors unavailable') {
+    return DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE;
+  }
+  return DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE;
+}
+
 export function calculateCompoundDescriptors(rdkit, smiles) {
   let molecule;
   try {
+    if (typeof smiles !== 'string' || !smiles.trim()) {
+      throw createDescriptorError('Invalid structure', DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE);
+    }
     molecule = rdkit.get_mol(smiles);
-    if (!molecule?.is_valid()) throw new Error('Invalid structure');
+    if (!molecule?.is_valid()) {
+      throw createDescriptorError('Invalid structure', DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE);
+    }
     const formula = formulaFromRdkitJson(JSON.parse(molecule.get_json()));
     const descriptors = JSON.parse(molecule.get_descriptors());
     const mw = descriptors.amw;
-    if (!formula || !Number.isFinite(mw) || mw <= 0) throw new Error('Descriptors unavailable');
+    if (!formula || !Number.isFinite(mw) || mw <= 0) {
+      throw createDescriptorError('Descriptors unavailable', DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE);
+    }
     const finite = (value) => (Number.isFinite(value) ? value : null);
     // tpsa is RDKit's Ertl topological polar surface area (N and O only; S and P
     // excluded, RDKit's default). Optional so an older runtime still yields MW.
@@ -59,7 +93,27 @@ export const DESCRIPTOR_CACHE_LIMIT = 2000;
 const SLICE_MS = 8;
 const descriptorCache = new Map();
 const queues = new Map();
+const runtimeErrors = new WeakMap();
+const runtimeListeners = new WeakMap();
+let descriptorCacheVersion = 0;
 const loadBrowserRdkit = () => window.loadRDKit();
+
+function setRuntimeError(loadRdkit, message) {
+  const next = String(message || '');
+  const prev = runtimeErrors.get(loadRdkit) || '';
+  if (prev === next) return;
+  if (next) runtimeErrors.set(loadRdkit, next);
+  else runtimeErrors.delete(loadRdkit);
+  const listeners = runtimeListeners.get(loadRdkit);
+  if (!listeners || listeners.size === 0) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener(next);
+    } catch {
+      // Isolate subscriber failures so one component cannot disrupt RDKit draining.
+    }
+  }
+}
 
 // Not setTimeout: hidden tabs throttle it enough to stall a CSV export.
 function yieldToBrowser() {
@@ -77,31 +131,65 @@ const isWanted = (entry) => entry.pinned || entry.signals.some((signal) => !sign
 async function drain(loadRdkit, jobs) {
   let next = 0;
   try {
-    const rdkit = await Promise.resolve().then(loadRdkit);
+    let rdkit;
+    try {
+      rdkit = await Promise.resolve().then(loadRdkit);
+      if (!rdkit || typeof rdkit.get_mol !== 'function') {
+        throw new Error('RDKit runtime unavailable');
+      }
+    } catch (error) {
+      if (queues.get(loadRdkit) === jobs) queues.delete(loadRdkit);
+      const runtimeError = error?.descriptorErrorKind === DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE
+        ? error
+        : createDescriptorError(
+            error?.message || 'RDKit descriptor runtime could not be loaded',
+            DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE,
+            error,
+          );
+      let anyWanted = false;
+      for (; next < jobs.length; next++) {
+        const { smiles, entry, reject } = jobs[next];
+        const wanted = isWanted(entry);
+        if (wanted) anyWanted = true;
+        if (descriptorCache.get(smiles) === entry) descriptorCache.delete(smiles);
+        entry.signals = null;
+        reject(wanted ? runtimeError : new DOMException('No longer displayed', 'AbortError'));
+      }
+      if (anyWanted) setRuntimeError(loadRdkit, runtimeError.message);
+      return;
+    }
+
+    setRuntimeError(loadRdkit, '');
     let sliceStart = performance.now();
     while (next < jobs.length) {
       const { smiles, entry, resolve, reject } = jobs[next++];
       if (!isWanted(entry)) {
+        if (descriptorCache.get(smiles) === entry) descriptorCache.delete(smiles);
+        entry.signals = null;
         reject(new DOMException('No longer displayed', 'AbortError'));
         continue;
       }
       try {
         entry.value = calculateCompoundDescriptors(rdkit, smiles);
+        // Settled rows need no cancellation; release the callers' signals.
+        entry.signals = null;
+        descriptorCacheVersion += 1;
         resolve(entry.value);
       } catch (error) {
+        if (descriptorCache.get(smiles) === entry) descriptorCache.delete(smiles);
+        entry.signals = null;
+        if (classifyDescriptorError(error) === DESCRIPTOR_ERROR_KINDS.RUNTIME_UNAVAILABLE) {
+          setRuntimeError(loadRdkit, error?.message || 'RDKit descriptor calculation failed');
+        }
         reject(error);
       }
-      // Settled rows need no cancellation; release the callers' signals.
-      entry.signals = null;
       if (next < jobs.length && performance.now() - sliceStart >= SLICE_MS) {
         await yieldToBrowser();
         sliceStart = performance.now();
       }
     }
-  } catch (error) {
-    for (; next < jobs.length; next++) jobs[next].reject(error);
   } finally {
-    queues.delete(loadRdkit);
+    if (queues.get(loadRdkit) === jobs) queues.delete(loadRdkit);
   }
 }
 
@@ -118,7 +206,7 @@ export function loadCompoundDescriptors(smiles, loadRdkit = loadBrowserRdkit, { 
       queues.set(loadRdkit, jobs);
     }
     entry.promise = new Promise((resolve, reject) => { jobs.push({ smiles, entry, resolve, reject }); });
-    // Failures are not cached, so a remounted row can retry.
+    // Failures are not cached, so a remounted row or retry can re-attempt cleanly.
     entry.promise.catch(() => { if (descriptorCache.get(smiles) === entry) descriptorCache.delete(smiles); });
     if (idle) drain(loadRdkit, jobs);
   }
@@ -134,4 +222,33 @@ export function loadCompoundDescriptors(smiles, loadRdkit = loadBrowserRdkit, { 
 // Already calculated values, so a remounted cell renders without a placeholder.
 export function peekCompoundDescriptors(smiles) {
   return descriptorCache.get(smiles)?.value;
+}
+
+// Monotonic version bumped whenever a new descriptor record enters the cache.
+export function getDescriptorCacheVersion() {
+  return descriptorCacheVersion;
+}
+
+export function getDescriptorRuntimeError(loadRdkit = loadBrowserRdkit) {
+  return runtimeErrors.get(loadRdkit) || '';
+}
+
+export function clearDescriptorRuntimeError(loadRdkit = loadBrowserRdkit) {
+  setRuntimeError(loadRdkit, '');
+}
+
+export function subscribeDescriptorRuntimeStatus(listener, loadRdkit = loadBrowserRdkit) {
+  if (typeof listener !== 'function') return () => {};
+  let listeners = runtimeListeners.get(loadRdkit);
+  if (!listeners) {
+    listeners = new Set();
+    runtimeListeners.set(loadRdkit, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    const current = runtimeListeners.get(loadRdkit);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) runtimeListeners.delete(loadRdkit);
+  };
 }

@@ -11,6 +11,7 @@ import {
   initialRenderedCount,
   isAppendedResultList,
   nextRenderedCount,
+  resolveDisplayedResultView,
 } from './simulation/progressiveRows';
 import { Alert, Spinner } from './simulation/Feedback';
 import {
@@ -229,12 +230,16 @@ export function Simulation({ active = true }) {
     setResultViewState((previous) => {
       const nextHasFilter = Boolean(meta?.hasActiveFilter);
       const nextHasSort = Boolean(meta?.hasActiveSort);
+      const nextDescriptorsLoading = Boolean(meta?.descriptorsLoading);
+      const nextSearchSource = meta?.searchSource ?? '';
       if (
         previous
         && previous.rows === meta?.rows
         && previous.baseIndices === meta?.baseIndices
+        && previous.searchSource === nextSearchSource
         && previous.hasActiveFilter === nextHasFilter
         && previous.hasActiveSort === nextHasSort
+        && previous.descriptorsLoading === nextDescriptorsLoading
         && previous.indices.length === indices.length
         && previous.indices.every((value, i) => value === indices[i])
       ) {
@@ -243,9 +248,11 @@ export function Simulation({ active = true }) {
       return {
         rows: meta?.rows,
         baseIndices: meta?.baseIndices,
+        searchSource: nextSearchSource,
         indices,
         hasActiveFilter: nextHasFilter,
         hasActiveSort: nextHasSort,
+        descriptorsLoading: nextDescriptorsLoading,
       };
     });
   }, []);
@@ -254,17 +261,6 @@ export function Simulation({ active = true }) {
       setResultViewState((previous) => (previous === null ? previous : null));
     }
   }, [topMolecules.length]);
-  const activeResultView = resultViewState
-    && resultViewState.rows === topMolecules
-    && resultViewState.baseIndices === visibleSmartsIndices
-    ? resultViewState
-    : null;
-  const displayedIndices = activeResultView ? activeResultView.indices : visibleSmartsIndices;
-  const localViewFiltered = Boolean(activeResultView?.hasActiveFilter);
-  const localViewSorted = Boolean(activeResultView?.hasActiveSort);
-  useEffect(() => {
-    smartsFilterPausedRef.current = smartsFiltering || localViewFiltered;
-  }, [smartsFiltering, localViewFiltered]);
   const [topLoading, setTopLoading] = useState(false);
   const [topError, setTopError] = useState("");
 
@@ -276,6 +272,35 @@ export function Simulation({ active = true }) {
   // Pyxis-owned snapshots and explicit ChEMBL discovery are the supported
   // sources in every build. An unavailable source never switches to a supplier.
   const [searchSource, setSearchSource] = useState("stock");
+  const activeResultView = resultViewState
+    && resultViewState.rows === topMolecules
+    && resultViewState.baseIndices === visibleSmartsIndices
+    ? resultViewState
+    : null;
+  const resolvedResultView = useMemo(() => (
+    activeResultView
+      ? {
+          indices: activeResultView.indices,
+          hasActiveFilter: Boolean(activeResultView.hasActiveFilter),
+          hasActiveSort: Boolean(activeResultView.hasActiveSort),
+          syncing: Boolean(activeResultView.descriptorsLoading),
+        }
+      : resolveDisplayedResultView({
+          resultViewState,
+          topMolecules,
+          visibleSmartsIndices,
+          visibleSmartsIndexSet,
+          searchSource,
+          moleculeSelectionId,
+        })
+  ), [activeResultView, resultViewState, topMolecules, visibleSmartsIndices, visibleSmartsIndexSet, searchSource]);
+  const displayedIndices = resolvedResultView.indices;
+  const localViewFiltered = resolvedResultView.hasActiveFilter;
+  const localViewSorted = resolvedResultView.hasActiveSort;
+  const resultViewSyncing = resolvedResultView.syncing;
+  useEffect(() => {
+    smartsFilterPausedRef.current = smartsFiltering || localViewFiltered;
+  }, [smartsFiltering, localViewFiltered]);
   const [stockStatus, setStockStatus] = useState(null); // null | { state: 'loading' } | { state: 'available', dataset } | { state: 'unavailable', reason }
   const stockStatusRequestRef = useRef(0);
   const [openStatus, setOpenStatus] = useState(null); // null | loading | available | unavailable
@@ -1024,7 +1049,11 @@ export function Simulation({ active = true }) {
     if (searchControllerRef.current !== controller || requestId !== searchRequestIdRef.current) return false;
     if (payload?.source !== request.source || payload?.mode !== request.mode) throw new Error('The search response did not match the requested collection and method.');
     const rows = ownedRowsFromPayload(payload, request.source);
-    setTopMolecules((previous) => append ? [...previous, ...appendUniqueOwnedRows(previous, rows, request.source)] : rows);
+    setTopMolecules((previous) => {
+      if (!append) return rows;
+      const added = appendUniqueOwnedRows(previous, rows, request.source);
+      return added.length > 0 ? [...previous, ...added] : previous;
+    });
     setOwnedSearchSummary({ ...payload, results: undefined });
     const count = payload.results.length;
     const nextOffset = offset + count;
@@ -1068,8 +1097,12 @@ export function Simulation({ active = true }) {
     const payload = responseText.trim() ? JSON.parse(responseText) : { results: [] };
     if (searchControllerRef.current !== controller || requestId !== searchRequestIdRef.current) return false;
     const rows = macrocycleResultsFromPayload(payload, source);
-    if (append) setTopMolecules((previous) => [...previous, ...appendUniqueMacrocycleRows(previous, rows)]);
-    else {
+    if (append) {
+      setTopMolecules((previous) => {
+        const added = appendUniqueMacrocycleRows(previous, rows);
+        return added.length > 0 ? [...previous, ...added] : previous;
+      });
+    } else {
       // Snapshot the method that produced this result set so banners stay honest
       // if the selector changes before the rows are cleared.
       lastMacrocycleMethodRef.current = {
@@ -1130,7 +1163,10 @@ export function Simulation({ active = true }) {
     }
     const rows = stockResultsFromPayload(payload);
     if (append) {
-      setTopMolecules(prev => [...prev, ...appendUniqueStockRows(prev, rows)]);
+      setTopMolecules((prev) => {
+        const added = appendUniqueStockRows(prev, rows);
+        return added.length > 0 ? [...prev, ...added] : prev;
+      });
     } else {
       // Snapshot the method that produced this result set so banners stay honest
       // if the user changes the selects before clearing.
@@ -2530,7 +2566,7 @@ export function Simulation({ active = true }) {
   const downloadResultsCsv = useCallback(async () => {
     const indices = displayedIndices.filter((index) => Boolean(topMolecules[index]));
     const rows = indices.map((index) => topMolecules[index]);
-    if (!rows.length || resultsExporting) return;
+    if (!rows.length || resultsExporting || resultViewSyncing) return;
     setResultsExporting(true);
     try {
       const [{ loadCompoundDescriptors }, { buildResultsCsv }] = await Promise.all([
@@ -2562,7 +2598,7 @@ export function Simulation({ active = true }) {
     } finally {
       setResultsExporting(false);
     }
-  }, [displayedIndices, topMolecules, resultsExporting, searchType, searchSource, localViewFiltered, localViewSorted, showMessage]);
+  }, [displayedIndices, topMolecules, resultsExporting, resultViewSyncing, searchType, searchSource, localViewFiltered, localViewSorted, showMessage]);
 
   const handleCopySmiles = async () => {
     if (ketcherIframeRef.current) {
@@ -3181,7 +3217,7 @@ export function Simulation({ active = true }) {
             </button>
           )}
           {topMolecules.length > 0 && searchSource !== 'asinex' && (
-            <button type="button" onClick={downloadResultsCsv} disabled={resultsExporting || displayedIndices.length === 0}
+            <button type="button" onClick={downloadResultsCsv} disabled={resultsExporting || resultViewSyncing || displayedIndices.length === 0}
               title="Shown rows (in current filtered and sorted order) with ID, SMILES, score, TPSA, MW, formula, cLogP, H-bond donors/acceptors, rotatable bonds and snapshot fields, calculated with RDKit"
               className={`${SECONDARY_BUTTON} h-8 !py-0 text-xs`}>
               <ArrowDownTrayIcon className="h-4 w-4" aria-hidden="true" />

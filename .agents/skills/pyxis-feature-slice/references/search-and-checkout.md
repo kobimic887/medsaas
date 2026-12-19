@@ -96,12 +96,18 @@ proof, plus `test:simulation-search` for the integrated selection handlers.
 
 `client/src/pages/dashboard/simulation/` (`ResultTables.jsx`, `ResultToolbar.jsx`,
 `ResultCells.jsx`, `ResultCharts.jsx`, `ResultReportModal.jsx`,
-`resultTableColumns.js`, `resultAnalytics.js`, `resultReport.js`,
+`resultTableColumns.js`, `resultTableCore.js`, `resultChartData.js`,
+`resultAnalytics.js` barrel, `resultReport.js`, `progressiveRows.js`,
 `useResultDescriptors.js`) layers client-side sorting, configurable columns,
 numeric/collection filters, lazy-loaded SVG charts/comparisons, and standalone
 annotated reports over loaded Home rows without server changes or Material
 Tailwind / ApexCharts dependencies:
 
+- **Table-core vs lazy chart split:** Table-only modules (`ResultTables.jsx`,
+  `ResultCells.jsx`, `useResultDescriptors.js`) import directly from
+  `resultTableCore.js` and never statically import `resultChartData.js`.
+  `ResultCharts`, `ResultReportModal`, and "Pin baseline" compute cohorts, stats,
+  and chart datasets lazily on demand.
 - **Columns and owned-table guard:** column visibility and order persist per table
   family in `localStorage` via `getItem`/`setItem` only. Owned tables (`stock`,
   `both`, `real`, `virtual`, `multi:*`) strictly omit `formula`, `mw`, and
@@ -113,43 +119,90 @@ Tailwind / ApexCharts dependencies:
   both directions, and preserve original server row indices (`idx`) for SMARTS
   annotations, docking, pack offers, and saved sets. Active numeric/collection
   filters pause scroll auto-pagination (matching SMARTS).
-- **Parent integration (`simulation.jsx`):** `onFilteredIndicesChange` binds
-  filtered/sorted indices to the exact `(topMolecules, visibleSmartsIndices)`
-  snapshot with equality bail-out (no stale counts or render loops). The main
-  Results count, "No more results" count, and the single main "Download CSV"
-  action follow `displayedIndices` (no duplicate CSV button in the toolbar; the
-  report modal shares the same export handler). Filtered select-all calls
-  `onSelectIndices` via `selectVisibleSmartsRows`, preserving hidden selections
-  and query text.
+- **Descriptor cache, warm sync and retry (`compoundDescriptors.js`, `useResultDescriptors.js`):**
+  `descriptorCacheVersion` bumps on every cached success and `useResultDescriptors`
+  observes `enabled` + `cacheVersion`, deriving resolved, failed, and pending
+  counts synchronously during render so `loading` is immediately `true` on initial
+  enable and `Load more` appends (before `useEffect` runs, preventing
+  `ResultTables`'s layout effect from briefly re-enabling filtered CSV) while
+  descriptors warmed earlier by TPSA cells appear immediately when a descriptor
+  sort/filter/column/chart turns on. Errors classify into permanent
+  `INVALID_STRUCTURE` (blank cells + calm count) vs transient
+  `RUNTIME_UNAVAILABLE` (per-loader `subscribeDescriptorRuntimeStatus`, ignoring
+  all-aborted batches; toolbar and report modal show an explicit non-looping
+  "Retry descriptors" action that bumps `retryGeneration` for TPSA/descriptor
+  cells). Cell/hook aborts never cancel a concurrent pinned CSV export.
+- **Parent integration (`simulation.jsx`, `progressiveRows.js`):** `ResultTables`
+  pushes `onFilteredIndicesChange` via `useIsomorphicLayoutEffect` bound to the
+  exact `(topMolecules, visibleSmartsIndices)` snapshot with equality bail-out,
+  and `simulation.jsx` reconciles appends/SMARTS changes with
+  `resolveDisplayedResultView` so `Load more` never briefly exposes unfiltered or
+  unsorted parent counts/CSV (and disables "Download CSV" while `resultViewSyncing`
+  or descriptor transform hydration runs). The main Results count, "No more
+  results" count, and the single main "Download CSV" action follow
+  `displayedIndices` (no duplicate CSV button in the toolbar; the report modal
+  shares the same export handler). Filtered select-all calls `onSelectIndices` via
+  `selectVisibleSmartsRows`, preserving hidden selections and query text.
 - **Charts, comparisons and reports:** `ResultCharts` and `ResultReportModal`
   are `React.lazy()` chunks hydrated on demand. Report provenance comes from the
   executed search (`resultQuery` / `ownedSearchSummary`), never unsent form edits.
   HTML reports are standalone, print-ready, script-free, and strictly HTML-escaped.
-- **Privacy across sign-out and `/staging/`:** report drafts stay in React state
-  only (reset on new search, collection, or account change; modal closes when
-  Home is hidden). Pinned comparison baselines (`sessionStorage` key
+- **Privacy across sign-out, viewer expiry, and `/staging/`:** report drafts stay
+  in React state only (reset on new search, collection, or account change; modal
+  closes when Home is hidden). Pinned comparison baselines (`sessionStorage` key
   `pyxis.home.comparisonBaseline.v1` via `client/src/utils/resultViewStorage.js`)
-  are owner-scoped (`companyId::username`), cleared by `clearViewerStorage()` on
-  `AuthContext.logout()`, `DashboardNavbar` sign-out, 401 `clearAuthStorage()`,
-  and account switches, and isolated on `/staging/` via `Storage.prototype`
-  namespacing (`pxstg__`).
+  are owner-scoped (`companyId::username`), cleared by `clearSessionClientStorage()` /
+  `clearTabPrivateStorage()` on `AuthContext.logout()`, `DashboardNavbar` sign-out,
+  401 `clearAuthStorage()`, and account switches (never by docking viewer TTL
+  expiry `clearViewerStorage()`), and isolated on `/staging/` via
+  `Storage.prototype` namespacing (`getItem`/`setItem`/`removeItem` only).
 
 Run `bun run test:result-views` (`npm run test:result-views:node`) alongside
-`test:simulation-search`, `test:workspace-ui`, and `test:staging-build`.
+`test:simulation-search`, `test:workspace-ui`, `test:viewer-handoff`, and
+`test:staging-build`.
 
 ## Projects and saved sets
 
 History has two kinds of saved search. "Compound searches" are recorded
 automatically. Saved sets are named by the researcher on Home (Save set / Save
 search), optionally grouped into projects with a note and links. Client:
-`client/src/utils/savedSets.js`, `workspaceApi.js` and `client/src/components/workspace/`.
-Server: `server/routes/workspace.js`, `server/utils/workspace.js` (validation),
-`workspaceStore.js` (Atlas) and `workspaceDemoStore.js` (demo, lost on restart).
-Ship all four server files; startup imports them.
+`client/src/utils/savedSets.js`, `workspaceApi.js`, `sessionQueues.js`,
+`searchHistory.js`, and `client/src/components/workspace/`.
+Server: `server/index.js` (wires `{ getClient: () => client }`),
+`server/routes/workspace.js`, `server/utils/workspace.js` (validation + summary
+serializers), `workspaceStore.js` (Atlas + `workspace_guards` transactions),
+`workspaceDemoStore.js` (demo, lost on restart), and `compoundSearchStore.js`.
+Ship all of these server files together to **both** production and full staging.
 
 - Every read and write requires both user and company. Another owner's record is 404.
   Limits are 200 projects and 500 sets per owner; reaching one is 409, never pruning.
   A project with sets cannot be deleted (409).
+- **Summary vs detail contract:** `GET /api/workspace/projects?summary=1` (or
+  `true`; duplicate/other values keep full) omits `links`. `GET /api/workspace/sets?summary=1`
+  (optional `projectId`) omits `rows`, `query`, and `rowChecks`, returning `id`,
+  `name`, `note`, `projectId`, `createdAt`, `updatedAt`, `rowCount`, `hasQuery`,
+  and up to 20 flattened non-empty display codes in `rowLabels`. Full list and
+  `GET /projects/:id` / `GET /sets/:id` endpoints stay unchanged.
+  `WorkspacePanel`, `SaveSetDialog`, and Spotlight request `?summary=1` for lists
+  and hydrate full records on demand (`getProject`/`getSet`): `WorkspacePanel`
+  blocks `ProjectForm` editing behind full project load so omitted `links` are
+  never overwritten with `[]`, and loads full sets before "Show compounds", "Run
+  and reopen", or "Load search only" (`SetForm` patches only `name`/`note`/`projectId`
+  and is safe on summaries). `workspaceApi.js` wraps each call in its own
+  `AbortController` so one timeout never aborts sibling requests.
+- **Atlas transactions, indexes, and mixed-version deployment:** production and
+  full staging share Atlas. `MongoWorkspaceStore` detects replica-set/sharded
+  deployments via SDAM topology first (app-DB `hello` fallback, no admin-DB
+  privileges) and serializes per-owner mutations (`createProject`, `deleteProject`,
+  `createSet`, `updateSet`) in snapshot transactions that bump a per-owner guard
+  document in `workspace_guards` (same app DB as `workspace_projects`). Standalone
+  `mongod` logs a warning and keeps single-document compensation; transaction
+  errors never silently downgrade. Additive non-destructive compound indexes add
+  the tie-break id (`projectId`/`setId`/`searchId`) on `workspace_projects`,
+  `workspace_sets`, and `compound_searches` while leaving older prefix indexes in
+  place. Both production and full staging must run the updated `server/index.js` +
+  `workspaceStore.js` for cross-process cap/referential serialization; during a
+  rolling deploy `deleteProject` retains a post-commit `restoreProject` check.
 - A set stores the search that returned the visible rows, not later form edits, and
   up to 500 checked rows as `{ id, collection }`. Prices, offers, scores and result
   structures are never stored; reopening shows current data.
@@ -167,7 +220,8 @@ Ship all four server files; startup imports them.
   action that runs a search by itself, once, and any user change supersedes it. It
   pages to the saved depth (at most 19 pages of 50) before reporting a row as not found.
 
-`test:workspace-ui` sends real client payloads through the server validator.
+`test:workspace-ui` sends real client payloads through the server validator and
+verifies `?summary=1`, on-demand `getProject`/`getSet`, and independent timeouts.
 
 ## No supplier catalog dependence
 

@@ -1,5 +1,6 @@
-import { lazy, Suspense } from "react";
+import { Fragment, lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
+import { useAuth } from "@/context/auth";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
 import { withAppBase } from "@/utils/appEnv";
 import { hasValidToken } from "@/utils/constants";
@@ -34,19 +35,20 @@ const Auth = lazy(() => {
 const MainPage = lazy(() => import("@/layouts/mainpage"));
 
 function RequireAuth({ children }) {
-  // Validate expiry, not just presence — an expired token left in localStorage
-  // must not mount the dashboard (that caused the "flash then 403 storm").
-  if (!hasValidToken()) {
+  const { isAuthenticated, sessionKey } = useAuth();
+  // Validate live auth context + token expiry so cross-tab logout immediately
+  // unmounts the dashboard and account/token switches remount it cleanly.
+  if (!isAuthenticated || !hasValidToken() || !sessionKey) {
     return <Navigate to="/auth/sign-in" replace />;
   }
-  return children;
+  return <Fragment key={sessionKey}>{children}</Fragment>;
 }
 
 function GuestOnly({ children }) {
-  // Evaluate live token state on every route entry; reading hasValidToken() once
-  // in App() left a stale true value after Sign Out and bounced /auth/sign-in
-  // back to /dashboard/simulation in a loop.
-  if (hasValidToken()) {
+  const { isAuthenticated } = useAuth();
+  // Evaluate live auth + token state on every route entry and cross-tab update
+  // so Sign Out never redirect-loops back into the dashboard.
+  if (isAuthenticated && hasValidToken()) {
     return <Navigate to="/dashboard/simulation" replace />;
   }
   return children;

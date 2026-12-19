@@ -9,7 +9,8 @@ import { ClockIcon } from "@heroicons/react/24/solid";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { HISTORY_BATCH, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
 import { LinkFragmentHistory } from "@/components/LinkFragmentHistory";
-import { SearchHistory, queueSavedSearchRestore } from "@/components/SearchHistory";
+import { SearchHistory } from "@/components/SearchHistory";
+import { queueSavedSearchRestore } from "@/utils/searchHistory";
 import { queueSetReopen } from "@/utils/savedSets";
 
 const WorkspacePanel = React.lazy(() => import("@/components/workspace/WorkspacePanel"));
@@ -240,6 +241,7 @@ export function ControlPanel() {
   const [currentSmiles, setCurrentSmiles] = React.useState('');
   
   const admetRefreshTimerRef = React.useRef(null);
+  const admetControllerRef = React.useRef(null);
 
   // ADMET popup state
   const [showAdmetPopup, setShowAdmetPopup] = React.useState(false);
@@ -250,25 +252,31 @@ export function ControlPanel() {
   // History only needs the logs. Refresh, retry and initial load all share
   // the same deadline and supersede any older request.
   const fetchUserSimulationLogs = async () => {
+    const token = getAuthToken();
+    if (!token) {
+      setLogsLoading(false);
+      return;
+    }
     panelFetchControllerRef.current?.abort();
     const controller = new AbortController();
     panelFetchControllerRef.current = controller;
     const { signal } = controller;
     const timeout = window.setTimeout(() => {
       controller.abort();
-      setLogsError("Request timed out");
-      setLogsLoading(false);
+      if (getAuthToken() === token) {
+        setLogsError("Request timed out");
+        setLogsLoading(false);
+      }
     }, CONTROL_PANEL_FETCH_TIMEOUT_MS);
     signal.addEventListener("abort", () => window.clearTimeout(timeout), { once: true });
     try {
       setLogsLoading(true);
       setLogsError(null);
-      const token = getAuthToken();
       const response = await fetch(API_CONFIG.buildApiUrl('/simulation-logs'), {
         signal,
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          Authorization: `Bearer ${token}`,
         }
       });
 
@@ -279,14 +287,14 @@ export function ControlPanel() {
       const data = await response.json();
       
       if (!Array.isArray(data)) throw new Error("Unexpected history response");
-      if (!signal.aborted) setUserSimulationLogs(data);
+      if (!signal.aborted && getAuthToken() === token) setUserSimulationLogs(data);
     } catch (err) {
-      if (signal.aborted) return;
+      if (signal.aborted || getAuthToken() !== token) return;
       console.error('Error fetching simulation logs:', err);
       setLogsError(err.message);
     } finally {
       window.clearTimeout(timeout);
-      if (!signal.aborted) setLogsLoading(false);
+      if (!signal.aborted && getAuthToken() === token) setLogsLoading(false);
     }
   };
 
@@ -294,6 +302,7 @@ export function ControlPanel() {
     fetchUserSimulationLogs();
     return () => {
       panelFetchControllerRef.current?.abort();
+      admetControllerRef.current?.abort();
       window.clearTimeout(admetRefreshTimerRef.current);
     };
   }, []);
@@ -360,13 +369,18 @@ export function ControlPanel() {
 
   // Function to fetch ADMET data from API
   const fetchAdmetData = async (simulationId) => {
+    const token = getAuthToken();
+    if (!token) return;
+    admetControllerRef.current?.abort();
+    const controller = new AbortController();
+    admetControllerRef.current = controller;
     try {
       setAdmetLoading(true);
       setCurrentSimulationId(simulationId);
-      const token = getAuthToken();
       const response = await fetch(API_CONFIG.buildApiUrl(`/simulation/${simulationId}/admet`), {
+        signal: controller.signal,
         headers: {
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          Authorization: `Bearer ${token}`,
         }
       });
 
@@ -375,20 +389,25 @@ export function ControlPanel() {
       }
       
       const data = await response.json();
+      if (controller.signal.aborted || getAuthToken() !== token) return;
       setAdmetData(data);
       setShowAdmetPopup(true);
       
       // Reload simulation logs after 2 seconds
       window.clearTimeout(admetRefreshTimerRef.current);
       admetRefreshTimerRef.current = window.setTimeout(() => {
-        fetchUserSimulationLogs();
+        if (getAuthToken() === token) fetchUserSimulationLogs();
       }, 2000);
     } catch (err) {
+      if (controller.signal.aborted || err?.name === 'AbortError' || getAuthToken() !== token) return;
       console.error('Error fetching ADMET data:', err);
       setAdmetData({ error: err.message });
       setShowAdmetPopup(true);
     } finally {
-      setAdmetLoading(false);
+      if (admetControllerRef.current === controller) {
+        admetControllerRef.current = null;
+        if (getAuthToken() === token) setAdmetLoading(false);
+      }
     }
   };
 

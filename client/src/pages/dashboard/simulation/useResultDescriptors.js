@@ -1,15 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadCompoundDescriptors, peekCompoundDescriptors } from '@/utils/compoundDescriptors';
-import { rowSmiles } from './resultAnalytics';
+import {
+  DESCRIPTOR_ERROR_KINDS,
+  classifyDescriptorError,
+  clearDescriptorRuntimeError,
+  getDescriptorCacheVersion,
+  getDescriptorRuntimeError,
+  loadCompoundDescriptors,
+  peekCompoundDescriptors,
+  subscribeDescriptorRuntimeStatus,
+} from '../../../utils/compoundDescriptors.js';
+import { rowSmiles } from './resultTableCore.js';
+
+const EMPTY_DESCRIPTOR_MAP = new Map();
+const EMPTY_STRING_SET = new Set();
 
 // Hydrate RDKit descriptors across all loaded rows on demand (only when a user
 // sorts/filters by a descriptor, enables a descriptor column, or opens charts or
 // reports). Shares the global compoundDescriptors LRU cache and yields in short
 // slices without inventing values when a structure fails to parse.
-export function useResultDescriptors(topMolecules, indices, enabled) {
+export function useResultDescriptors(topMolecules, indices, enabled, options = {}) {
+  const loadRdkit = options?.loadRdkit;
   const [revision, setRevision] = useState(0);
-  const [progress, setProgress] = useState({ total: 0, resolved: 0, failed: 0, loading: false });
-  const failedRef = useRef(new Set());
+  const [retryToken, setRetryToken] = useState(0);
+  const [runtimeError, setRuntimeError] = useState(() => getDescriptorRuntimeError(loadRdkit));
+  const failureStateRef = useRef({
+    rows: topMolecules,
+    invalid: new Set(),
+    transientFailed: new Set(),
+  });
+  const renderedPendingRef = useRef(0);
+  const syncedCacheVersionRef = useRef(0);
 
   const uniqueSmiles = useMemo(() => {
     const list = [];
@@ -24,37 +44,41 @@ export function useResultDescriptors(topMolecules, indices, enabled) {
     return list;
   }, [topMolecules, indices]);
 
-  // Reset failed-SMILES tracking when the result list changes so retries work cleanly.
+  // Mirror shared RDKit runtime-load status so even Table-only TPSA cell
+  // failures surface a visible retry action and clear once RDKit recovers.
   useEffect(() => {
-    failedRef.current = new Set();
-  }, [topMolecules]);
+    setRuntimeError(getDescriptorRuntimeError(loadRdkit));
+    return subscribeDescriptorRuntimeStatus((message) => {
+      setRuntimeError(message);
+    }, loadRdkit);
+  }, [loadRdkit]);
 
   useEffect(() => {
+    if (failureStateRef.current.rows !== topMolecules) {
+      failureStateRef.current = {
+        rows: topMolecules,
+        invalid: new Set(),
+        transientFailed: new Set(),
+      };
+    }
+
     if (!enabled || uniqueSmiles.length === 0) {
-      setProgress((prev) => (prev.total === 0 && prev.resolved === 0 && prev.failed === 0 && !prev.loading
-        ? prev
-        : { total: 0, resolved: 0, failed: 0, loading: false }));
       return undefined;
     }
 
+    const { invalid: invalidSet, transientFailed: transientFailedSet } = failureStateRef.current;
     const missing = [];
-    let resolved = 0;
-    let failed = 0;
     for (const smiles of uniqueSmiles) {
-      if (peekCompoundDescriptors(smiles)) {
-        resolved += 1;
-      } else if (failedRef.current.has(smiles)) {
-        failed += 1;
-      } else {
-        missing.push(smiles);
-      }
+      if (peekCompoundDescriptors(smiles)) continue;
+      if (invalidSet.has(smiles)) continue;
+      if (transientFailedSet.has(smiles)) continue;
+      missing.push(smiles);
     }
 
-    const total = uniqueSmiles.length;
     if (missing.length === 0) {
-      setProgress((prev) => (prev.total === total && prev.resolved === resolved && prev.failed === failed && !prev.loading
-        ? prev
-        : { total, resolved, failed, loading: false }));
+      if (renderedPendingRef.current > 0 || syncedCacheVersionRef.current !== getDescriptorCacheVersion()) {
+        setRevision((count) => count + 1);
+      }
       return undefined;
     }
 
@@ -62,17 +86,12 @@ export function useResultDescriptors(topMolecules, indices, enabled) {
     let cancelled = false;
     let flushTimer = null;
     let dirty = false;
+    let remaining = missing.length;
 
     const flush = () => {
       flushTimer = null;
       if (cancelled || !dirty) return;
       dirty = false;
-      setProgress({
-        total,
-        resolved,
-        failed,
-        loading: resolved + failed < total,
-      });
       setRevision((count) => count + 1);
     };
 
@@ -91,20 +110,25 @@ export function useResultDescriptors(topMolecules, indices, enabled) {
       }
     };
 
-    setProgress({ total, resolved, failed, loading: true });
-
     for (const smiles of missing) {
-      loadCompoundDescriptors(smiles, undefined, { signal: controller.signal }).then(
+      loadCompoundDescriptors(smiles, loadRdkit, { signal: controller.signal }).then(
         () => {
           if (cancelled) return;
-          resolved += 1;
-          scheduleFlush(resolved + failed >= total);
+          invalidSet.delete(smiles);
+          transientFailedSet.delete(smiles);
+          remaining -= 1;
+          scheduleFlush(remaining <= 0);
         },
         (error) => {
           if (cancelled || error?.name === 'AbortError') return;
-          failedRef.current.add(smiles);
-          failed += 1;
-          scheduleFlush(resolved + failed >= total);
+          if (classifyDescriptorError(error) === DESCRIPTOR_ERROR_KINDS.INVALID_STRUCTURE) {
+            invalidSet.add(smiles);
+          } else {
+            transientFailedSet.add(smiles);
+            setRuntimeError(error?.message || 'RDKit descriptor runtime could not be loaded.');
+          }
+          remaining -= 1;
+          scheduleFlush(remaining <= 0);
         },
       );
     }
@@ -114,26 +138,91 @@ export function useResultDescriptors(topMolecules, indices, enabled) {
       if (flushTimer !== null) clearTimeout(flushTimer);
       controller.abort();
     };
-  }, [enabled, uniqueSmiles]);
+  }, [enabled, topMolecules, uniqueSmiles, retryToken, loadRdkit]);
 
-  // Build an immutable lookup Map from the shared cache for the current rows.
-  // `revision` triggers a refresh after batched descriptor calculations finish.
-  const bySmiles = useMemo(() => {
+  // Explicit user retry for transient RDKit runtime failures. Never auto-loops.
+  const retry = useMemo(() => () => {
+    failureStateRef.current = {
+      rows: failureStateRef.current.rows,
+      invalid: failureStateRef.current.invalid,
+      transientFailed: new Set(),
+    };
+    clearDescriptorRuntimeError(loadRdkit);
+    setRuntimeError('');
+    setRetryToken((count) => count + 1);
+  }, [loadRdkit]);
+
+  // Synchronously derive resolved, failed, and pending state from the shared cache
+  // and per-list failure sets. This keeps `loading` synchronously true on initial
+  // enable and Load-more appends (before useEffect runs) so ResultTables' layout
+  // effect never briefly reports `descriptorsLoading: false` and re-enables CSV.
+  const isCurrentRows = failureStateRef.current.rows === topMolecules;
+  const invalidSet = isCurrentRows ? failureStateRef.current.invalid : EMPTY_STRING_SET;
+  const transientFailedSet = isCurrentRows ? failureStateRef.current.transientFailed : EMPTY_STRING_SET;
+  const cacheVersion = enabled ? getDescriptorCacheVersion() : 0;
+
+  const snapshot = useMemo(() => {
     void revision;
-    const map = new Map();
+    void cacheVersion;
+    void retryToken;
+    if (!enabled || uniqueSmiles.length === 0) {
+      return {
+        bySmiles: EMPTY_DESCRIPTOR_MAP,
+        totalCount: 0,
+        resolvedCount: 0,
+        invalidCount: 0,
+        transientFailedCount: 0,
+        pendingCount: 0,
+      };
+    }
+    const bySmiles = new Map();
+    let resolvedCount = 0;
+    let invalidCount = 0;
+    let transientFailedCount = 0;
+    let pendingCount = 0;
     for (const smiles of uniqueSmiles) {
       const value = peekCompoundDescriptors(smiles);
-      if (value) map.set(smiles, value);
+      if (value) {
+        bySmiles.set(smiles, value);
+        resolvedCount += 1;
+      } else if (invalidSet.has(smiles)) {
+        invalidCount += 1;
+      } else if (transientFailedSet.has(smiles)) {
+        transientFailedCount += 1;
+      } else {
+        pendingCount += 1;
+      }
     }
-    return map;
-  }, [uniqueSmiles, revision]);
+    syncedCacheVersionRef.current = getDescriptorCacheVersion();
+    return {
+      bySmiles,
+      totalCount: uniqueSmiles.length,
+      resolvedCount,
+      invalidCount,
+      transientFailedCount,
+      pendingCount,
+    };
+  }, [enabled, uniqueSmiles, revision, cacheVersion, retryToken, invalidSet, transientFailedSet]);
+
+  renderedPendingRef.current = snapshot.pendingCount;
+  const loading = snapshot.pendingCount > 0;
+  const failedCount = snapshot.invalidCount + snapshot.transientFailedCount;
+  const hasRows = uniqueSmiles.length > 0;
+  const effectiveRuntimeError = hasRows ? runtimeError : '';
+  const canRetry = hasRows && !loading && (snapshot.transientFailedCount > 0 || Boolean(effectiveRuntimeError));
 
   return {
-    bySmiles,
-    failedCount: progress.failed,
-    pendingCount: Math.max(0, progress.total - progress.resolved - progress.failed),
-    resolvedCount: progress.resolved,
-    totalCount: progress.total,
-    loading: progress.loading,
+    bySmiles: snapshot.bySmiles,
+    failedCount,
+    invalidCount: snapshot.invalidCount,
+    transientFailedCount: snapshot.transientFailedCount,
+    pendingCount: snapshot.pendingCount,
+    resolvedCount: snapshot.resolvedCount,
+    totalCount: snapshot.totalCount,
+    loading,
+    runtimeError: effectiveRuntimeError,
+    canRetry,
+    retry,
+    retryGeneration: retryToken,
   };
 }

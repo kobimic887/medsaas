@@ -28,6 +28,8 @@ export const WORKSPACE_LINK_LABEL_MAX = 120;
 export const WORKSPACE_LINK_URL_MAX = 2000;
 export const WORKSPACE_ROWS_MAX = 500;
 export const WORKSPACE_ROW_ID_MAX = 512;
+// Compact list preview: at most this many stored display codes per set.
+export const WORKSPACE_SUMMARY_ROW_LABELS = 20;
 export const WORKSPACE_QUERY_MAX_DEPTH = 6;
 export const WORKSPACE_QUERY_MAX_KEYS = 100;
 export const WORKSPACE_QUERY_MAX_ARRAY = 200;
@@ -355,6 +357,18 @@ export function serializeProject(doc) {
   };
 }
 
+/** Compact project list item: same identity without the links payload. */
+export function serializeProjectSummary(doc) {
+  if (!doc) return null;
+  return {
+    id: doc.projectId,
+    name: doc.name,
+    note: doc.note || '',
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+  };
+}
+
 /** API shape: string id, name, note, nullable projectId, query, ordered rows. */
 export function serializeSet(doc) {
   if (!doc) return null;
@@ -367,5 +381,40 @@ export function serializeSet(doc) {
     rows: Array.isArray(doc.rows) ? doc.rows : [],
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
+  };
+}
+
+// Display codes are stored chunked in query.rowLabels (200 per array). Accept a
+// legacy flat array too (one-level flatten, matching Mongo's summary projection
+// and savedSets.js) and never let a malformed shape break the list.
+function summaryRowLabels(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .flat(1)
+    .filter((label) => typeof label === 'string' && label !== '')
+    .slice(0, WORKSPACE_SUMMARY_ROW_LABELS);
+}
+
+/**
+ * Compact set list item. Accepts either a full document (demo store) or the
+ * Mongo summary projection (rowCount/hasQuery/rowLabels already computed).
+ * Never exposes rows, query or rowChecks.
+ */
+export function serializeSetSummary(doc) {
+  if (!doc) return null;
+  const rows = Array.isArray(doc.rows) ? doc.rows : [];
+  const query = doc.query && typeof doc.query === 'object' && !Array.isArray(doc.query) ? doc.query : {};
+  return {
+    id: doc.setId,
+    name: doc.name,
+    note: doc.note || '',
+    projectId: doc.projectId || null,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    rowCount: Number.isInteger(doc.rowCount) && doc.rowCount >= 0 ? doc.rowCount : rows.length,
+    hasQuery: typeof doc.hasQuery === 'boolean' ? doc.hasQuery : Object.keys(query).length > 0,
+    rowLabels: Array.isArray(doc.rowLabels)
+      ? doc.rowLabels.filter((label) => typeof label === 'string' && label !== '').slice(0, WORKSPACE_SUMMARY_ROW_LABELS)
+      : summaryRowLabels(query.rowLabels),
   };
 }

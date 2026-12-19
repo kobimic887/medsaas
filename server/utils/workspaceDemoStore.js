@@ -21,7 +21,9 @@ import {
   projectNotEmptyError,
   projectNotFoundError,
   serializeProject,
+  serializeProjectSummary,
   serializeSet,
+  serializeSetSummary,
   setHasContent,
   WORKSPACE_MAX_PROJECTS,
   WORKSPACE_MAX_SETS,
@@ -50,9 +52,10 @@ export function createWorkspaceDemoStore() {
   return {
     // --- Projects -----------------------------------------------------------
 
-    async listProjects({ user }) {
+    async listProjects({ user, summary = false }) {
       const owner = workspaceOwner(user);
-      return ownedProjects(owner).sort(byUpdated('projectId')).map(serializeProject);
+      const rows = ownedProjects(owner).sort(byUpdated('projectId'));
+      return summary ? rows.map(serializeProjectSummary) : rows.map(serializeProject);
     },
 
     async getProject({ user, id }) {
@@ -95,14 +98,15 @@ export function createWorkspaceDemoStore() {
 
     // --- Sets ---------------------------------------------------------------
 
-    async listSets({ user, projectId: projectFilter }) {
+    async listSets({ user, projectId: projectFilter, summary = false }) {
       const owner = workspaceOwner(user);
       let rows = ownedSets(owner);
       if (projectFilter !== undefined && projectFilter !== null && projectFilter !== '') {
         const projectId = normalizeWorkspaceId(String(projectFilter));
         rows = rows.filter((doc) => doc.projectId === projectId);
       }
-      return rows.sort(byUpdated('setId')).map(serializeSet);
+      rows.sort(byUpdated('setId'));
+      return summary ? rows.map(serializeSetSummary) : rows.map(serializeSet);
     },
 
     async getSet({ user, id }) {

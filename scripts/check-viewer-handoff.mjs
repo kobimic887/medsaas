@@ -10,6 +10,7 @@ const frame = readFileSync(path.join(root, 'client/public/molstar/index.html'), 
 const server = readFileSync(path.join(root, 'server/index.js'), 'utf8');
 
 const memory = new Map();
+const sessionMemory = new Map();
 globalThis.localStorage = {
   getItem: (key) => (memory.has(key) ? memory.get(key) : null),
   setItem: (key, value) => { memory.set(key, String(value)); },
@@ -17,9 +18,10 @@ globalThis.localStorage = {
   clear: () => { memory.clear(); },
 };
 globalThis.sessionStorage = {
-  getItem: () => null,
-  setItem: () => {},
-  removeItem: () => {},
+  getItem: (key) => (sessionMemory.has(key) ? sessionMemory.get(key) : null),
+  setItem: (key, value) => { sessionMemory.set(key, String(value)); },
+  removeItem: (key) => { sessionMemory.delete(key); },
+  clear: () => { sessionMemory.clear(); },
 };
 
 const {
@@ -34,16 +36,41 @@ const {
   stampViewerResultSaved,
   purgeExpiredViewerStorage,
 } = await import(pathToFileURL(path.join(root, 'client/src/utils/viewerStorage.js')).href);
+const { RECENT_PAGES_STORAGE_KEY } = await import(pathToFileURL(path.join(root, 'client/src/utils/commandPaletteStorage.js')).href);
+const { RESULT_BASELINE_STORAGE_KEY } = await import(pathToFileURL(path.join(root, 'client/src/utils/resultViewStorage.js')).href);
+const { clearAuthStorage } = await import(pathToFileURL(path.join(root, 'client/src/utils/constants.js')).href);
 
 const now = 1_700_000_000_000;
 memory.clear();
+sessionMemory.clear();
 localStorage.setItem('molstar_simulation_key', 'sim-abc');
 localStorage.setItem('molstar_pdb_url', 'https://example.test/pdb');
+localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify(['/dashboard/protein-folding']));
+sessionStorage.setItem(RESULT_BASELINE_STORAGE_KEY, JSON.stringify({ label: 'Baseline A' }));
 stampViewerResultSaved(now);
 clearViewerHandoffFlag();
 const restoresWithinTtl = peekViewerLoadIntent('', now + VIEWER_RESULT_TTL_MS - 1_000) === true;
 const expiresAfterTtl = peekViewerLoadIntent('', now + VIEWER_RESULT_TTL_MS + 1) === false
   && localStorage.getItem('molstar_simulation_key') === null;
+const expiryPreservesRecentsAndBaselines =
+  localStorage.getItem(RECENT_PAGES_STORAGE_KEY) === JSON.stringify(['/dashboard/protein-folding'])
+  && sessionStorage.getItem(RESULT_BASELINE_STORAGE_KEY) === JSON.stringify({ label: 'Baseline A' });
+
+clearViewerStorage();
+const clearViewerPreservesRecentsAndBaselines =
+  localStorage.getItem(RECENT_PAGES_STORAGE_KEY) === JSON.stringify(['/dashboard/protein-folding'])
+  && sessionStorage.getItem(RESULT_BASELINE_STORAGE_KEY) === JSON.stringify({ label: 'Baseline A' });
+
+localStorage.setItem('user_info', JSON.stringify({ username: 'alice' }));
+localStorage.setItem('access_token', 'tok');
+localStorage.setItem('molstar_simulation_key', 'sim-abc');
+clearAuthStorage();
+const authLifecycleClearsAll =
+  localStorage.getItem('molstar_simulation_key') === null
+  && localStorage.getItem(RECENT_PAGES_STORAGE_KEY) === null
+  && sessionStorage.getItem(RESULT_BASELINE_STORAGE_KEY) === null
+  && localStorage.getItem('user_info') === null
+  && localStorage.getItem('access_token') === null;
 
 memory.clear();
 localStorage.setItem('molstar_simulation_key', 'legacy');
@@ -150,9 +177,12 @@ const checks = [
       && simulation.includes('markViewerHandoff()')],
   ['deep-link simulation writes refresh the TTL stamp',
     parent.includes('stampViewerResultSaved()')],
-  ['intentional clears still wipe viewer storage',
+  ['intentional clears still wipe viewer storage without touching recents or pinned baselines',
     parent.includes('clearViewerStorage()')
       && simulation.includes('clearViewerStorage()')
+      && expiryPreservesRecentsAndBaselines
+      && clearViewerPreservesRecentsAndBaselines
+      && authLifecycleClearsAll
       && (() => {
         memory.clear();
         stampViewerResultSaved(now);

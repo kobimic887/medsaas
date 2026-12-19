@@ -12,6 +12,15 @@ export const SEARCH_HISTORY_MAX_PER_OWNER = 100;
 export const SEARCH_HISTORY_MAX_QUERIES = 20;
 export const SEARCH_HISTORY_MAX_QUERY_LENGTH = 4000;
 const MODES = new Set(['similarity', 'id', 'exact', 'substructure']);
+
+// Compound indexes matching the list/prune sort (`lastRunAt` desc, then the
+// `searchId` tie-break) so neither needs a blocking SORT. The older shorter
+// `lastRunAt` index on a deployed cluster is a prefix; it is left in place.
+export const COMPOUND_SEARCH_INDEXES = [
+  { key: { ownerUserId: 1, ownerCompanyId: 1, key: 1 }, options: { unique: true } },
+  { key: { searchId: 1 }, options: { unique: true } },
+  { key: { ownerUserId: 1, ownerCompanyId: 1, lastRunAt: -1, searchId: -1 }, options: {} },
+];
 const SINGLE_SOURCES = new Set(['stock', 'both', 'real', 'virtual', 'open']);
 const MULTI_COLLECTIONS = new Set(['stock', 'smallvirtual', 'real', 'virtual']);
 
@@ -72,11 +81,9 @@ export class CompoundSearchStore {
 
   async collection() {
     const collection = this.getCollection();
-    this.indexReady ||= Promise.all([
-      collection.createIndex({ ownerUserId: 1, ownerCompanyId: 1, key: 1 }, { unique: true }),
-      collection.createIndex({ searchId: 1 }, { unique: true }),
-      collection.createIndex({ ownerUserId: 1, ownerCompanyId: 1, lastRunAt: -1 }),
-    ]).catch((error) => { this.indexReady = null; throw error; });
+    this.indexReady ||= Promise.all(
+      COMPOUND_SEARCH_INDEXES.map(({ key, options }) => collection.createIndex(key, options))
+    ).catch((error) => { this.indexReady = null; throw error; });
     await this.indexReady;
     return collection;
   }
@@ -118,7 +125,11 @@ export class CompoundSearchStore {
   async prune(collection, owner) {
     const excess = (await collection.countDocuments(owner)) - SEARCH_HISTORY_MAX_PER_OWNER;
     if (excess <= 0) return;
-    const stale = await collection.find(owner, { projection: { _id: 1 } }).sort({ lastRunAt: 1 }).limit(excess).toArray();
+    const stale = await collection
+      .find(owner, { projection: { _id: 1 } })
+      .sort({ lastRunAt: 1, searchId: 1 })
+      .limit(excess)
+      .toArray();
     if (stale.length) await collection.deleteMany({ ...owner, _id: { $in: stale.map((entry) => entry._id) } });
   }
 

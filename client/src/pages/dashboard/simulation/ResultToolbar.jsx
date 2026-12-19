@@ -314,6 +314,29 @@ export function ResultToolbar({
           Calculating RDKit descriptors locally across loaded rows ({descriptorStatus.resolvedCount + descriptorStatus.failedCount} / {descriptorStatus.totalCount})…
         </p>
       )}
+      {!descriptorStatus?.loading && descriptorStatus?.canRetry && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100">
+          <span>
+            RDKit descriptors could not be loaded locally
+            {descriptorStatus.transientFailedCount > 0 ? ` (${descriptorStatus.transientFailedCount} ${descriptorStatus.transientFailedCount === 1 ? 'structure' : 'structures'} affected)` : ''}.
+            {' '}Check your connection and retry.
+          </span>
+          {typeof descriptorStatus.retry === 'function' && (
+            <button
+              type="button"
+              onClick={descriptorStatus.retry}
+              className="shrink-0 rounded-md border border-amber-700 bg-white px-2.5 py-1 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-amber-400 dark:bg-slate-900 dark:text-amber-100 dark:hover:bg-slate-800"
+            >
+              Retry descriptors
+            </button>
+          )}
+        </div>
+      )}
+      {!descriptorStatus?.loading && !descriptorStatus?.canRetry && descriptorStatus?.invalidCount > 0 && (
+        <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
+          {descriptorStatus.invalidCount} {descriptorStatus.invalidCount === 1 ? 'structure could not be parsed by RDKit and is' : 'structures could not be parsed by RDKit and are'} left blank.
+        </p>
+      )}
       {totalExcludedMissing > 0 && (
         <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
           {totalExcludedMissing} {totalExcludedMissing === 1 ? 'row' : 'rows'} with missing or unparseable values excluded by active numeric filters. Enable “Include missing” inside Filters to retain them.

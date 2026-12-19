@@ -24,24 +24,46 @@ For History changes run `bun run test:shell-ux`. Verify a run beyond the first
 For staging browser storage run `bun run test:staging-build` and verify both
 builds in Chromium on one origin. A root-only token must leave staging signed
 out. Removing staging keys must preserve root data in both stores. Chromium
-treats overrides on individual Storage instances as string writes.
+treats overrides on individual Storage instances as string writes. Cross-tab
+`storage` listeners must use `matchStorageEventKey` (`storageNamespace.js`) to
+stay isolated between prod and `/staging/` (`pxstg__`) and must never mutate
+shared `localStorage` inside a `storage` handler (clears per-tab state via
+`clearTabPrivateStorage()` and remounts `<Dashboard />` via `sessionKey`).
+`accountIdentityOf` stays stable across `/api/validate-token` `_id` metadata
+enrichment, `isUserMatchingToken` detects torn `demo: true` vs omitted-`demo`
+writes, `AuthProvider` skips redundant mount `setSession`, and
+`authInterceptor.js` guards delayed same-origin 401s against switched tokens,
+`Request` + `init.headers` overrides, and mid-login torn writes.
+Viewer TTL expiry calls `clearViewerStorage()` only (verified by
+`test:viewer-handoff`); only auth lifecycle resets (`clearAuthStorage()` /
+`clearSessionClientStorage()` / `clearTabPrivateStorage()`) clear Spotlight
+recents, pinned baselines, and handoff queues.
 
 For startup changes run `test:staging-build` for the shared JavaScript budget.
 Check the shared and Home budgets. Keep the dashboard shell independent of
-Material Tailwind. Smoke-test menu keyboard focus, Escape and cart quantity.
+Material Tailwind, import `MainNavbar`/`Footer` directly (not layout barrel),
+and keep lightweight handoff/restore helpers in `searchHistory.js` /
+`sessionQueues.js`. Smoke-test menu keyboard focus, Escape and cart quantity.
 For the Cmd/Ctrl+K Spotlight command palette run `bun run test:shell-ux` and
 `bun run test:staging-build`: keep the palette lazy-loaded, static-route-only in
-persistent recents (cleared on logout/account switch/401), on-demand and
-account-scoped for private saved sets/projects/searches (refill-only restore or
-History focus, never autorun or charge), free of destructive/purchasing actions,
-and guarded against editable fields, IME composition, and other dialogs.
+persistent recents (cleared on logout/account switch/401, never on viewer expiry),
+on-demand and account-scoped for private saved sets/projects/searches using
+`?summary=1` lists + `createPrivateWorkLoader` (per-source timeouts, partial-failure
+retention, zero negative caching, Retry) and on-demand `getSet` for refill-only
+restore (never autorun or charge; `404` marks sets dirty), free of
+destructive/purchasing actions, and guarded against editable fields, IME
+composition, and other dialogs. `DashboardNavbar` validates via token-scoped
+`validateSessionToken` (30 s TTL, bypassed on `/dashboard/company-admin` and
+`/dashboard/paid-plans`; `200 { valid: false }` or `401` signs out, transient
+`5xx`/`429`/timeout preserves session).
 For Home check normal Enter adds a line, Ctrl/Command+Enter runs only enabled
 searches, and saved-search list/delete failures can be retried.
 For projects or saved sets run `test:workspace-ui` and `bun --cwd=server run test:workspace`;
 the contract is in [search-and-checkout.md](references/search-and-checkout.md#projects-and-saved-sets).
 For Home result sorting, configurable columns, numeric/collection filters, charts,
-comparisons, or annotated reports run `bun run test:result-views` (and
-`npm run test:result-views:node`); the contract is in
+comparisons, descriptor cache/retry, `Load more` view sync, or annotated reports
+run `bun run test:result-views` (and `npm run test:result-views:node`) plus
+`bun run test:simulation-search`; the contract is in
 [search-and-checkout.md](references/search-and-checkout.md#interactive-result-views-charts-and-annotated-reports).
 Check direct Home entry, signed-out sign-in and History in a browser. Only Home
 entry should request the simulation chunk. For result rows verify pack choices

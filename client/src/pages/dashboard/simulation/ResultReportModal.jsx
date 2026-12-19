@@ -6,6 +6,12 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import {
+  buildComparisonViewModel,
+  buildMultiCohortHistogram,
+  buildScatterDataset,
+  resolveChartFieldIds,
+} from './resultChartData';
+import {
   buildReportModel,
   describeSearchSource,
   renderReportHtml,
@@ -98,13 +104,18 @@ export default function ResultReportModal({
   provenanceExtras,
   comparisonMode,
   onComparisonModeChange,
-  comparisonOptions,
-  comparisonSummary,
-  histogram,
-  histogramField,
-  scatter,
-  scatterXField,
-  scatterYField,
+  comparisonOptions: providedComparisonOptions = null,
+  comparisonSummary: providedComparisonSummary = null,
+  numericFields = [],
+  pinnedBaseline = null,
+  histogramFieldId = '',
+  scatterXFieldId = '',
+  scatterYFieldId = '',
+  histogram: providedHistogram = null,
+  histogramField: providedHistogramField = null,
+  scatter: providedScatter = null,
+  scatterXField: providedScatterXField = null,
+  scatterYField: providedScatterYField = null,
   onExportFilteredCsv,
   exportingCsv,
   descriptorStatus,
@@ -160,7 +171,70 @@ export default function ResultReportModal({
     };
   }, [open, onClose]);
 
-  const activeComparisonOption = comparisonOptions.find((o) => o.id === comparisonMode);
+  const computedComparison = useMemo(() => {
+    if (!open || (providedComparisonOptions && providedComparisonSummary)) return null;
+    return buildComparisonViewModel({
+      topMolecules,
+      filteredIndices,
+      numericFields,
+      descriptorsBySmiles,
+      selectedMolecules,
+      moleculeSelectionId,
+      currency,
+      searchType,
+      searchSource,
+      macrocycleLabel,
+      smartsSnapshot,
+      comparisonMode,
+      activeBaseline: pinnedBaseline,
+    });
+  }, [
+    open, providedComparisonOptions, providedComparisonSummary,
+    topMolecules, filteredIndices, numericFields, descriptorsBySmiles,
+    selectedMolecules, moleculeSelectionId, currency, searchType,
+    searchSource, macrocycleLabel, smartsSnapshot, comparisonMode, pinnedBaseline,
+  ]);
+
+  const comparisonOptions = providedComparisonOptions || computedComparison?.comparisonOptions || [];
+  const comparisonSummary = providedComparisonSummary || computedComparison?.comparisonSummary || null;
+  const cohorts = computedComparison?.cohorts || [];
+  const effectiveComparisonMode = computedComparison ? computedComparison.effectiveComparisonMode : comparisonMode;
+
+  useEffect(() => {
+    if (computedComparison && computedComparison.effectiveComparisonMode !== comparisonMode) {
+      onComparisonModeChange?.(computedComparison.effectiveComparisonMode);
+    }
+  }, [computedComparison, comparisonMode, onComparisonModeChange]);
+
+  const resolvedAxes = useMemo(
+    () => resolveChartFieldIds(numericFields, { histogramFieldId, scatterXFieldId, scatterYFieldId }),
+    [numericFields, histogramFieldId, scatterXFieldId, scatterYFieldId],
+  );
+  const histogramField = providedHistogramField || numericFields.find((f) => f.id === resolvedAxes.histogramFieldId) || numericFields[0] || null;
+  const scatterXField = providedScatterXField || numericFields.find((f) => f.id === resolvedAxes.scatterXFieldId) || numericFields[0] || null;
+  const scatterYField = providedScatterYField || numericFields.find((f) => f.id === resolvedAxes.scatterYFieldId) || numericFields[Math.min(1, numericFields.length - 1)] || null;
+
+  const histogram = useMemo(() => {
+    if (providedHistogram) return providedHistogram;
+    if (!open || !histogramField || cohorts.length === 0) return null;
+    return buildMultiCohortHistogram(
+      cohorts.map((c) => ({
+        key: c.key,
+        label: c.label,
+        color: c.color,
+        values: c.items.map((item) => item.metrics?.[histogramField.id] ?? null),
+      })),
+      { binCount: 12 },
+    );
+  }, [providedHistogram, open, histogramField, cohorts]);
+
+  const scatter = useMemo(() => {
+    if (providedScatter) return providedScatter;
+    if (!open || !scatterXField || !scatterYField || cohorts.length === 0) return null;
+    return buildScatterDataset(cohorts, scatterXField.id, scatterYField.id);
+  }, [providedScatter, open, scatterXField, scatterYField, cohorts]);
+
+  const activeComparisonOption = comparisonOptions.find((o) => o.id === effectiveComparisonMode);
   const rdkitVersion = typeof window !== 'undefined' && typeof window.rdkitModule?.version === 'function'
     ? window.rdkitModule.version()
     : '';
@@ -288,6 +362,27 @@ export default function ResultReportModal({
                 Calculating RDKit descriptors ({descriptorStatus.resolvedCount + descriptorStatus.failedCount}/{descriptorStatus.totalCount})… wait a moment for complete summary metrics.
               </p>
             )}
+            {!descriptorStatus?.loading && descriptorStatus?.canRetry && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100">
+                <span>
+                  RDKit descriptors could not be loaded locally. Check your connection and retry.
+                </span>
+                {typeof descriptorStatus.retry === 'function' && (
+                  <button
+                    type="button"
+                    onClick={descriptorStatus.retry}
+                    className="shrink-0 rounded-md border border-amber-700 bg-white px-2.5 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-amber-400 dark:bg-slate-900 dark:text-amber-100"
+                  >
+                    Retry descriptors
+                  </button>
+                )}
+              </div>
+            )}
+            {!descriptorStatus?.loading && !descriptorStatus?.canRetry && descriptorStatus?.invalidCount > 0 && (
+              <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
+                {descriptorStatus.invalidCount} {descriptorStatus.invalidCount === 1 ? 'structure could not be parsed by RDKit and is' : 'structures could not be parsed by RDKit and are'} left blank.
+              </p>
+            )}
 
             <div className="space-y-3">
               <div>
@@ -355,7 +450,7 @@ export default function ResultReportModal({
                   </label>
                   <select
                     id={`${uid}-cmp`}
-                    value={comparisonMode}
+                    value={effectiveComparisonMode}
                     onChange={(e) => onComparisonModeChange(e.target.value)}
                     className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"
                   >

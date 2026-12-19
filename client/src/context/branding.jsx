@@ -31,27 +31,32 @@ const EMPTY_BRANDING = Object.freeze({
 const BrandingContext = createContext(null);
 
 export function BrandingProvider({ children }) {
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, token: authToken, sessionKey, isLoading: authLoading } = useAuth();
   const companyId = user?.companyId || null;
   const [branding, setBranding] = useState(EMPTY_BRANDING);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const requestVersion = useRef(0);
+  const requestController = useRef(null);
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      requestController.current?.abort();
+      requestController.current = null;
     };
   }, []);
 
   const refreshBranding = useCallback(async () => {
     const version = requestVersion.current + 1;
     requestVersion.current = version;
-    const token = getAuthToken();
+    requestController.current?.abort();
+    const token = authToken || getAuthToken();
 
     if (!companyId || !token) {
+      requestController.current = null;
       if (mounted.current && version === requestVersion.current) {
         setBranding(EMPTY_BRANDING);
         setLoading(false);
@@ -60,10 +65,13 @@ export function BrandingProvider({ children }) {
       return EMPTY_BRANDING;
     }
 
+    const controller = new AbortController();
+    requestController.current = controller;
     setLoading(true);
     setError(null);
     try {
       const response = await fetch(API_CONFIG.buildApiUrl("/company/branding"), {
+        signal: controller.signal,
         headers: { Authorization: `Bearer ${token}` },
       });
       const body = await response.json().catch(() => ({}));
@@ -79,34 +87,45 @@ export function BrandingProvider({ children }) {
           ...(body.branding?.palette || {}),
         },
       };
-      if (mounted.current && version === requestVersion.current) {
+      if (
+        mounted.current
+        && version === requestVersion.current
+        && !controller.signal.aborted
+        && getAuthToken() === token
+      ) {
         setBranding(nextBranding);
         setLoading(false);
       }
       return nextBranding;
     } catch (requestError) {
-      if (mounted.current && version === requestVersion.current) {
+      if (requestError?.name === "AbortError") return EMPTY_BRANDING;
+      if (
+        mounted.current
+        && version === requestVersion.current
+        && getAuthToken() === token
+      ) {
         setBranding(EMPTY_BRANDING);
         setLoading(false);
         setError(requestError.message);
       }
       throw requestError;
+    } finally {
+      if (requestController.current === controller) {
+        requestController.current = null;
+      }
     }
-  }, [companyId]);
+  }, [companyId, authToken]);
 
   useEffect(() => {
     if (authLoading) return undefined;
-    // Drop the previous tenant's palette immediately on any company change
-    // (including a direct A->B login with no intervening logout). Resetting to
-    // EMPTY_BRANDING here triggers the writer effect to remove the inline
-    // --brand-* variables in the same commit, so company A's custom palette can
-    // never linger on document.documentElement while company B's branding fetch
-    // is in flight. Without this, the version guard only prevents stale *state*
-    // writes — it does not clear the previously written DOM variables.
+    // Drop the previous tenant's palette immediately on any company/session change
+    // (including a direct A->B login or cross-tab token switch with no intervening logout).
     setBranding(EMPTY_BRANDING);
     setError(null);
-    if (!companyId) {
+    if (!companyId || !sessionKey) {
       requestVersion.current += 1;
+      requestController.current?.abort();
+      requestController.current = null;
       setLoading(false);
       return undefined;
     }
@@ -114,8 +133,10 @@ export function BrandingProvider({ children }) {
     refreshBranding().catch(() => {});
     return () => {
       requestVersion.current += 1;
+      requestController.current?.abort();
+      requestController.current = null;
     };
-  }, [authLoading, companyId, refreshBranding]);
+  }, [authLoading, companyId, sessionKey, refreshBranding]);
 
   // Variable-writer effect: reflect the in-memory branding state onto
   // document.documentElement so the `brand-*` Tailwind utilities re-theme

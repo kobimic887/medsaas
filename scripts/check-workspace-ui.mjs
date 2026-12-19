@@ -145,4 +145,94 @@ assert.equal(scope.reopen, queued);
 // Ordinary restores stay refill-only; History offers both actions.
 const history = read('pages/dashboard/controlpanel.jsx');
 assert(/onRestore=\{\(query\) => \{\s*queueSavedSearchRestore\(query\);/.test(history) && /onReopen=\{\(set\) => \{\s*queueSetReopen\(set\);/.test(history));
+
+// --- Summary endpoints (?summary=1), on-demand detail fetches & independent timeouts ---
+const memLocal = new Map([['access_token', 'tok-summary-test']]);
+globalThis.localStorage = {
+  getItem: (k) => (memLocal.has(k) ? memLocal.get(k) : null),
+  setItem: (k, v) => memLocal.set(k, String(v)),
+  removeItem: (k) => memLocal.delete(k),
+  clear: () => memLocal.clear(),
+};
+globalThis.window = {
+  location: { hostname: 'localhost', origin: 'http://localhost:5173', href: 'http://localhost:5173/dashboard/controlpanel' },
+  dispatchEvent: () => {},
+};
+const recordedRequests = [];
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (url, opts = {}) => {
+  const pathUrl = String(url);
+  recordedRequests.push({ url: pathUrl, method: opts.method || 'GET', auth: opts.headers?.Authorization || '' });
+  if (pathUrl.endsWith('/api/workspace/projects?summary=1')) {
+    return new Response(JSON.stringify({ projects: [{ id: 'p1', name: 'EGFR', note: 'n', createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T00:00:00Z' }] }), { status: 200 });
+  }
+  if (pathUrl.endsWith('/api/workspace/projects')) {
+    return new Response(JSON.stringify({ projects: [{ id: 'p1', name: 'EGFR', note: 'n', links: [{ label: 'Doc', url: 'https://example.com' }], createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T00:00:00Z' }] }), { status: 200 });
+  }
+  if (pathUrl.endsWith('/api/workspace/projects/p1')) {
+    return new Response(JSON.stringify({ project: { id: 'p1', name: 'EGFR', note: 'n', links: [{ label: 'Doc', url: 'https://example.com' }], createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T00:00:00Z' } }), { status: 200 });
+  }
+  if (pathUrl.endsWith('/api/workspace/sets?summary=1')) {
+    return new Response(JSON.stringify({ sets: [{ id: 's1', name: 'Hits', note: '', projectId: 'p1', rowCount: 2, hasQuery: true, rowLabels: ['RPX 1', 'RPX 2'], createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T00:00:00Z' }] }), { status: 200 });
+  }
+  if (pathUrl.endsWith('/api/workspace/sets')) {
+    return new Response(JSON.stringify({ sets: [{ id: 's1', name: 'Hits', note: '', projectId: 'p1', query, rows: [{ id: '5', collection: 'real' }], createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T00:00:00Z' }] }), { status: 200 });
+  }
+  if (pathUrl.endsWith('/api/workspace/sets/s1')) {
+    return new Response(JSON.stringify({ set: { id: 's1', name: 'Hits', note: '', projectId: 'p1', query, rows: [{ id: '5', collection: 'real' }], createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T00:00:00Z' } }), { status: 200 });
+  }
+  return new Response('{}', { status: 404 });
+};
+
+try {
+  const api = await import('../client/src/utils/workspaceApi.js');
+  const fullProjects = await api.listProjects();
+  const sumProjects = await api.listProjects({ summary: true });
+  const detailProject = await api.getProject('p1');
+  const fullSets = await api.listSets();
+  const sumSets = await api.listSets({ summary: true });
+  const detailSet = await api.getSet('s1');
+
+  assert.equal(api.isFullProject(fullProjects[0]), true, 'default listProjects remains full-endpoint compatible');
+  assert.equal(api.isFullProject(sumProjects[0]), false, 'summary project has no links');
+  assert.equal(api.isFullProject(detailProject), true, 'getProject returns full project with links');
+  assert.equal(api.isFullSet(fullSets[0]), true, 'default listSets remains full-endpoint compatible');
+  assert.equal(api.isFullSet(sumSets[0]), false, 'summary set omits query and rows');
+  assert.equal(api.setRowCount(sumSets[0]), 2);
+  assert.deepEqual(api.setSummaryRowLabels(sumSets[0]), ['RPX 1', 'RPX 2']);
+  assert.equal(api.isFullSet(detailSet), true, 'getSet returns full set with query and rows');
+  assert.ok(recordedRequests.every((r) => r.auth === 'Bearer tok-summary-test'), 'every workspace request sends Bearer token');
+
+  // Independent request timeouts: a slow listProjects timeout never aborts sibling listSets sharing a parent controller.
+  globalThis.fetch = (url, opts = {}) => {
+    if (String(url).includes('/projects')) {
+      return new Promise((_resolve, reject) => {
+        opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+      });
+    }
+    return new Promise((resolve) => {
+      setTimeout(() => resolve(new Response(JSON.stringify({ sets: [{ id: 's1', name: 'Hits', rowCount: 1, hasQuery: true, rowLabels: [] }] }), { status: 200 })), 40);
+    });
+  };
+  const sharedParent = new AbortController();
+  const [projRes, setRes] = await Promise.allSettled([
+    api.listProjects({ controller: sharedParent, summary: true, timeout: 15 }),
+    api.listSets({ controller: sharedParent, summary: true, timeout: 500 }),
+  ]);
+  assert.equal(projRes.status, 'rejected');
+  assert.equal(projRes.reason?.code, 'TIMEOUT');
+  assert.equal(sharedParent.signal.aborted, false, 'timeout in one request must not abort the shared parent controller');
+  assert.equal(setRes.status, 'fulfilled', 'sibling request succeeds despite other source timing out');
+  assert.equal(setRes.value.length, 1);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+// WorkspacePanel uses ?summary=1 lists and guards project editing & set launches with on-demand detail fetches.
+const panel = read('components/workspace/WorkspacePanel.jsx');
+assert.ok(panel.includes('listProjects({ controller, summary: true, token })') && panel.includes('listSets({ controller, summary: true, token })'), 'WorkspacePanel loads summary lists');
+assert.ok(panel.includes('getProject(id,') && panel.includes('getSet(id,'), 'WorkspacePanel fetches full project/set on demand');
+assert.ok(panel.includes('startEditProject(project)') && panel.includes('Could not load project links before editing'), 'WorkspacePanel never opens ProjectForm before loading links');
+assert.ok(panel.includes("handleSetLaunch(set, 'reopen')") && panel.includes("handleSetLaunch(set, 'restore')"), 'WorkspacePanel loads full set on demand for reopen and refill-only restore');
+
 console.log('✓ Saved sets and reopen checks passed');

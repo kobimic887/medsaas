@@ -790,10 +790,13 @@ if (!DEMO_MODE) {
     middleware: [ensureMongoConnected, authenticateToken, requireActiveUser],
   }));
   // Workspace projects + saved result sets (user AND company scoped).
+  // Production and full staging share Atlas: pass the client so the store
+  // serializes per-owner writes with transactions against a guard document.
   app.use('/api/workspace', createWorkspaceRouter({
     store: new MongoWorkspaceStore(
       () => client.db().collection('workspace_projects'),
       () => client.db().collection('workspace_sets'),
+      { getClient: () => client }
     ),
     middleware: [ensureMongoConnected, authenticateToken, requireActiveUser],
   }));

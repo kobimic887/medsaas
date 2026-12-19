@@ -18,7 +18,9 @@ import { useThemeMode } from "@/context/theme";
 import { useAuth } from "@/context/auth";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
+import { isRoleSensitivePath, validateSessionToken } from "@/utils/authSession";
 import { withAppBase, IS_STAGING_BUILD } from "@/utils/appEnv";
+import { matchStorageEventKey } from "@/utils/storageNamespace";
 import { readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
 import {
   isMacLikePlatform,
@@ -30,10 +32,15 @@ import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
 const loadCommandPalette = () => import("@/widgets/layout/command-palette");
 const LazyCommandPalette = lazy(loadCommandPalette);
 
-const NAVBAR_VALIDATE_TIMEOUT_MS = 15_000;
 const CART_FETCH_TIMEOUT_MS = 15_000;
 
-const getStoredNavbarUser = () => {
+const getStoredNavbarUser = (authUser = null) => {
+  if (authUser && typeof authUser === "object") {
+    return {
+      name: authUser.username || authUser.email || "User",
+      simulationTokens: Number(authUser.simulationTokens) || 0,
+    };
+  }
   try {
     const storedUser = JSON.parse(localStorage.getItem("user_info") || "null");
     if (!storedUser) return { name: "", simulationTokens: 0 };
@@ -51,7 +58,7 @@ export function DashboardNavbar() {
   const { openSidenav } = controller;
   const { isDark, toggleTheme } = useThemeMode();
   const { logout: clearAuthSession } = useAuth();
-  const { user: authUser, isAdmin } = useAuth();
+  const { user: authUser, sessionKey, syncUser, isAdmin } = useAuth();
   const { pathname } = useLocation();
   const routeSegments = pathname.split("/").filter(Boolean);
   const page = routeSegments.length === 0 || (routeSegments.length === 1 && routeSegments[0] === "dashboard")
@@ -83,12 +90,11 @@ export function DashboardNavbar() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteLoaded, setPaletteLoaded] = useState(false);
   const shortcutLabel = isMacLikePlatform() ? "⌘K" : "Ctrl K";
-  const accountKey = authUser
-    ? `${authUser.id || authUser._id || authUser.username || ""}::${authUser.companyId || ""}::${authUser.demo ? "demo" : "live"}`
-    : "";
+  const accountKey = sessionKey || "";
 
-  // User info state
-  const [user, setUser] = useState(getStoredNavbarUser);
+  // Derive navbar display from live AuthContext so cross-tab updates and
+  // /api/validate-token refreshes stay synchronized without duplicate state.
+  const user = getStoredNavbarUser(authUser);
   const [cartItems, setCartItems] = useState([]);
   const [cartTotal, setCartTotal] = useState(0);
   const [cartAction, setCartAction] = useState(null);
@@ -99,6 +105,8 @@ export function DashboardNavbar() {
   const cartRequestControllerRef = useRef(null);
   const cartTimeoutRef = useRef(null);
   const navigate = useNavigate();
+  const authHandlersRef = useRef({ clearAuthSession, syncUser, isAdmin });
+  authHandlersRef.current = { clearAuthSession, syncUser, isAdmin };
 
   const paletteToggleRef = useRef(null);
   const previousFocus = useRef(null);
@@ -164,7 +172,7 @@ export function DashboardNavbar() {
     
     // Set up storage event listener to update cart when changed in other tabs/components
     const handleStorageChange = (e) => {
-      if (e.key === (IS_STAGING_BUILD ? 'pxstg__moleculeCart' : 'moleculeCart')) {
+      if (matchStorageEventKey(e.key, ["moleculeCart"], { isStaging: IS_STAGING_BUILD })) {
         loadCartFromStorage();
       }
     };
@@ -193,59 +201,49 @@ export function DashboardNavbar() {
     if (!accountKey) setPaletteOpen(false);
   }, [accountKey]);
 
-  useEffect(() => {
-    closePalette(false);
-    if (pathname !== "/dashboard/company-admin" || isAdmin()) {
-      recordRecentPagePath(pathname);
-    }
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), NAVBAR_VALIDATE_TIMEOUT_MS);
-    validateTokenAndLoadUser(controller.signal);
-    return () => {
-      window.clearTimeout(timeoutId);
-      controller.abort();
-    };
-  }, [pathname, closePalette]);
-
-  const validateTokenAndLoadUser = async (signal) => {
+  const validateTokenAndLoadUser = useCallback(async (signal, currentPath) => {
     const token = getAuthToken();
-    const apiUrl = API_CONFIG.buildApiUrl("/validate-token");
-    
     if (!token) {
+      authHandlersRef.current.clearAuthSession();
       navigate("/auth/sign-in", { replace: true });
       return;
     }
-    
-    try {
-      const response = await fetch(apiUrl, {
-        method: "POST",
-        signal,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      if (!response.ok) throw new Error("Invalid token");
-      const data = await response.json();
 
-      if (!data?.valid) {
-        navigate("/auth/sign-in", { replace: true });
-        return;
-      }
+    const outcome = await validateSessionToken({
+      token,
+      force: isRoleSensitivePath(currentPath),
+      signal,
+      requestUrl: API_CONFIG.buildApiUrl("/validate-token"),
+    });
 
-      if (data.user) localStorage.setItem("user_info", JSON.stringify(data.user));
-      setUser(data.user && typeof data.user.simulationTokens !== "undefined"
-        ? {
-            name: data.user.username || data.user.email || "User",
-            simulationTokens: data.user.simulationTokens,
-          }
-        : getStoredNavbarUser());
-    } catch (err) {
-      if (err.name === "AbortError") return;
-      console.error("Token validation failed:", err);
+    if (signal?.aborted || outcome.status === "aborted") return;
+    // Ignore stale validation results if another tab switched or cleared the token.
+    if (getAuthToken() !== token) return;
+
+    if (outcome.status === "invalid") {
+      authHandlersRef.current.clearAuthSession();
       navigate("/auth/sign-in", { replace: true });
+      return;
     }
-  };
+
+    if (outcome.status === "valid" && outcome.user) {
+      authHandlersRef.current.syncUser(outcome.user, token);
+    }
+    // Transient offline/5xx/timeout outcomes keep the active session intact and
+    // never redirect to /auth/sign-in (avoiding a GuestOnly redirect storm).
+  }, [navigate]);
+
+  useEffect(() => {
+    closePalette(false);
+    if (pathname !== "/dashboard/company-admin" || authHandlersRef.current.isAdmin()) {
+      recordRecentPagePath(pathname);
+    }
+    const controller = new AbortController();
+    validateTokenAndLoadUser(controller.signal, pathname);
+    return () => {
+      controller.abort();
+    };
+  }, [pathname, sessionKey, closePalette, validateTokenAndLoadUser]);
 
   const loadCartFromStorage = () => {
     const items = readShopCart(localStorage);
@@ -263,12 +261,18 @@ export function DashboardNavbar() {
     updateCart(readShopCart(localStorage).map((item, itemIndex) => itemIndex === index ? { ...item, quantity } : item));
   };
   useEffect(() => {
+    const token = getAuthToken();
+    if (!token) return undefined;
     const controller = new AbortController();
-    fetch(API_CONFIG.buildApiUrl('/compound-shop/config'), { signal: controller.signal, headers: { Authorization: `Bearer ${getAuthToken()}` } })
-      .then(async (response) => { if (response.ok) setShopConfig(await response.json()); })
+    fetch(API_CONFIG.buildApiUrl('/compound-shop/config'), { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } })
+      .then(async (response) => {
+        if (!response.ok || controller.signal.aborted || getAuthToken() !== token) return;
+        const data = await response.json().catch(() => null);
+        if (!controller.signal.aborted && getAuthToken() === token && data) setShopConfig(data);
+      })
       .catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [sessionKey]);
 
   const handleSendEnquiry = async () => {
     cartRequestControllerRef.current?.abort();

@@ -7,13 +7,33 @@ import {
   buildWorkspaceCommandItems,
   canCommitPrivateFetch,
   clearCommandPaletteStorage,
+  createPrivateWorkLoader,
+  formatPrivateFailureMessage,
   getVisiblePageDestinations,
   readRecentPagePaths,
   recordRecentPagePath,
   scoreCommandItem,
   shouldHandleCommandPaletteShortcut,
 } from '../client/src/utils/commandPalette.js';
-import { installStorageNamespace } from '../client/src/utils/storageNamespace.js';
+import {
+  accountIdentityOf,
+  classifyValidateTokenResponse,
+  createTokenValidator,
+  isAuthStorageEvent,
+  isRoleSensitivePath,
+  isSameAccount,
+  isUserMatchingToken,
+  readStoredAuthSession,
+  sessionKeyFor,
+} from '../client/src/utils/authSession.js';
+import {
+  appPathname,
+  createAuthFetch,
+  extractRequestAuth,
+  isSameOrigin,
+} from '../client/src/utils/authInterceptor.js';
+import { installStorageNamespace, matchStorageEventKey } from '../client/src/utils/storageNamespace.js';
+import { RESULT_BASELINE_STORAGE_KEY } from '../client/src/utils/resultViewStorage.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -22,6 +42,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relativePath) => readFileSync(path.join(root, relativePath), 'utf8');
 const navbar = read('client/src/widgets/layout/dashboard-navbar.jsx');
 const commandPalette = read('client/src/widgets/layout/command-palette.jsx');
+const authSession = read('client/src/utils/authSession.js');
+const authContext = read('client/src/context/auth.jsx');
+const appSrc = read('client/src/App.jsx');
+const mainpage = read('client/src/layouts/mainpage.jsx');
+const workspacePanel = read('client/src/components/workspace/WorkspacePanel.jsx');
+const constants = read('client/src/utils/constants.js');
 const viewerStorage = read('client/src/utils/viewerStorage.js');
 const dashboard = read('client/src/layouts/dashboard.jsx');
 const dashboardhome = read('client/src/pages/dashboard/dashboardhome.jsx');
@@ -40,12 +66,19 @@ const glioblastoma = read('client/src/pages/dashboard/glioblastoma-predict.jsx')
 const checks = [
   ['dashboard exposes a skip link to main content', dashboard.includes('SkipLink') && dashboard.includes('id="main-content"')],
   ['navbar token balance uses tabular numerals', navbar.includes('tabular-nums') && navbar.includes('Simulation Tokens:')],
-  ['navbar validation requests are cancellable', navbar.includes('validateTokenAndLoadUser(controller.signal)') && navbar.includes('controller.abort()')],
-  ['navbar validation fetch receives its signal', navbar.includes('method: "POST",\n        signal,')],
-  ['navbar validation has a hard timeout', navbar.includes('NAVBAR_VALIDATE_TIMEOUT_MS') && navbar.includes('window.setTimeout(() => controller.abort(), NAVBAR_VALIDATE_TIMEOUT_MS)')],
+  ['navbar validation requests are cancellable', navbar.includes('validateTokenAndLoadUser(controller.signal, pathname)') && navbar.includes('controller.abort()')],
+  ['navbar validation fetch receives its signal and has a hard timeout',
+    authSession.includes("method: 'POST'") && authSession.includes('signal: controller.signal')
+    && authSession.includes('VALIDATE_TOKEN_TIMEOUT_MS') && authSession.includes('controller.abort()')],
+  ['navbar validation handles 200 valid:false cleanup without transient sign-out',
+    navbar.includes('validateSessionToken({')
+    && navbar.includes('isRoleSensitivePath(currentPath)')
+    && navbar.includes('outcome.status === "invalid"')
+    && navbar.includes('authHandlersRef.current.clearAuthSession()')
+    && navbar.includes('authHandlersRef.current.syncUser(outcome.user, token)')],
   ['home activity fetch has a hard timeout', dashboardhome.includes('DASHBOARD_FETCH_TIMEOUT_MS') && dashboardhome.includes('controller.abort()')],
   ['History loads logs independently of the activity feed', controlpanel.includes("buildApiUrl('/simulation-logs')") && !controlpanel.includes("'/activity'") && !controlpanel.includes('activityData')],
-  ['History timeout leaves loading and allows retry', /setLogsError\("Request timed out"\);\s*setLogsLoading\(false\);\s*}, CONTROL_PANEL_FETCH_TIMEOUT_MS/.test(controlpanel) && controlpanel.includes('Retry')],
+  ['History timeout leaves loading and allows retry', /setLogsError\("Request timed out"\);\s*setLogsLoading\(false\);[\s\S]*?CONTROL_PANEL_FETCH_TIMEOUT_MS/.test(controlpanel) && controlpanel.includes('Retry')],
   ['Home opens Simulation and prior activity is labeled History', /name: "home",\s*path: "\/simulation"/.test(routes) && /name: "history",\s*path: "\/controlpanel"/.test(routes) && navbar.includes('simulation: "Home"') && navbar.includes('controlpanel: "History"')],
   ['Scaffolding Hop retains the linker route and command palette destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && navbar.includes('"link-fragments": "Scaffolding Hop"') && PAGE_DESTINATIONS.some((d) => d.label === 'Scaffolding Hop' && d.path === '/dashboard/link-fragments')],
   ['home page does not show compute-admin URLs', !controlpanel.includes('Compute services') && !controlpanel.includes('fetchComputeEndpoints')],
@@ -57,7 +90,23 @@ const checks = [
   ['glioblastoma page stays readable in dark mode', glioblastoma.includes('dark:bg-slate-900') && glioblastoma.includes('dark:text-slate-100')],
   ['gromacs and glioblastoma requests abort on route exit', gromacs.includes('requestControllerRef.current?.abort()') && glioblastoma.includes('requestControllerRef.current?.abort()')],
   ['literature ghost chips stay readable in dark mode', literature.includes('variant="ghost"') && literature.includes('cb-activity-chip')],
-  ['navbar initializes from the stored account', navbar.includes('useState(getStoredNavbarUser)')],
+  ['navbar derives display from live AuthContext with stored fallback', navbar.includes('getStoredNavbarUser(authUser)')],
+  ['cross-tab auth listens to storage events, guards mount re-render, and remounts Dashboard on session switch',
+    authContext.includes('window.addEventListener("storage", handleStorage)')
+    && authContext.includes('isAuthStorageEvent(event, { isStaging: IS_STAGING_BUILD })')
+    && authContext.includes('if (!sessionsMatch(sessionRef.current, initial))')
+    && authContext.includes('if (!isUserMatchingToken(mergedUser, liveToken)) return false;')
+    && appSrc.includes('<Fragment key={sessionKey}>{children}</Fragment>')],
+  ['marketing layout imports MainNavbar and Footer directly instead of the layout barrel',
+    mainpage.includes('from "@/widgets/layout/main-navbar"')
+    && mainpage.includes('from "@/widgets/layout/footer"')
+    && !mainpage.includes('from "@/widgets/layout"')],
+  ['SearchHistory restore/event helpers split out so CommandPalette and WorkspacePanel avoid eager component import',
+    commandPalette.includes("from '@/utils/searchHistory'")
+    && !commandPalette.includes("from '@/components/SearchHistory'")
+    && workspacePanel.includes("from '@/utils/searchHistory'")
+    && !workspacePanel.includes("from '@/components/SearchHistory'")
+    && controlpanel.includes('from "@/utils/searchHistory"')],
   ['command palette trigger, lazy modal, ARIA roles, focus trap and restore stay wired',
     navbar.includes('aria-keyshortcuts="Control+k Meta+k"')
     && navbar.includes('lazy(loadCommandPalette)')
@@ -73,12 +122,19 @@ const checks = [
     && commandPalette.includes('scrollIntoView')
     && commandPalette.includes("event.key === 'Tab'")
     && commandPalette.includes('event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229')],
-  ['command palette uses refill-only restore (never autorun/charge) and clears recents on auth reset',
+  ['command palette uses refill-only restore, summary endpoints, partial failure retry, and auth cleanup clears recents (not viewer expiry)',
     commandPalette.includes('queueSavedSearchRestore')
     && !commandPalette.includes('queueSetReopen')
+    && commandPalette.includes('summary: true')
+    && commandPalette.includes('getSet(')
+    && commandPalette.includes('createPrivateWorkLoader')
+    && commandPalette.includes('retryFailedOnly: true')
     && commandPalette.includes('canCommitPrivateFetch')
     && commandPalette.includes('Authorization: `Bearer ${token}`')
-    && viewerStorage.includes('clearCommandPaletteStorage()')],
+    && !viewerStorage.includes('clearCommandPaletteStorage')
+    && !viewerStorage.includes('clearResultViewStorage')
+    && constants.includes('clearCommandPaletteStorage()')
+    && constants.includes('clearResultViewStorage()')],
   ['cart actions use non-blocking status UI', navbar.includes('showActionMessage') && !navbar.includes('alert(')],
   ['cart actions cannot be double-submitted', navbar.includes('disabled={cartAction !== null}')],
   ['cart actions abort on shell exit', navbar.includes('cartRequestControllerRef.current?.abort()') && navbar.includes('signal: controller.signal')],
@@ -318,6 +374,609 @@ checks.push(['shortcut safeguard enforces editable, dialog, IME and modifier rul
 checks.push(['exact match outranks typo match for identical item',
   scoreCommandItem(memberPages.find((p) => p.path === '/dashboard/controlpanel'), 'history')
   > scoreCommandItem(memberPages.find((p) => p.path === '/dashboard/controlpanel'), 'histroy')]);
+
+// --- Summary workspace items in Spotlight -----------------------------------
+const summaryWorkspace = buildWorkspaceCommandItems({
+  projects: [
+    { id: 'proj-sum', name: 'Summary Kinase Project', note: 'No links field on summary', updatedAt: '2026-12-19T10:00:00Z' },
+  ],
+  sets: [
+    {
+      id: 'set-sum-run',
+      name: 'Summary Runnable Set',
+      note: 'Summary set with query',
+      projectId: 'proj-sum',
+      rowCount: 14,
+      hasQuery: true,
+      rowLabels: ['RPX-777', 'BAS 888'],
+      updatedAt: '2026-12-19T11:00:00Z',
+    },
+    {
+      id: 'set-sum-norun',
+      name: 'Summary Static Set',
+      note: 'No query stored',
+      projectId: null,
+      rowCount: 3,
+      hasQuery: false,
+      rowLabels: ['BAS 999'],
+      updatedAt: '2026-12-18T11:00:00Z',
+    },
+  ],
+  searches: [],
+});
+checks.push(['command palette handles ?summary=1 sets & projects and indexes flat rowLabels',
+  summaryWorkspace.setItems.find((s) => s.id === 'set:set-sum-run')?.data.runnable === true
+  && summaryWorkspace.setItems.find((s) => s.id === 'set:set-sum-run')?.data.needsDetail === true
+  && summaryWorkspace.setItems.find((s) => s.id === 'set:set-sum-run')?.subtitle.includes('14 compounds')
+  && summaryWorkspace.setItems.find((s) => s.id === 'set:set-sum-norun')?.data.runnable === false
+  && summaryWorkspace.setItems.find((s) => s.id === 'set:set-sum-norun')?.hint === 'View in History'
+  && summaryWorkspace.projectItems.find((p) => p.id === 'project:proj-sum')?.subtitle.includes('1 saved set')
+  && topMatch('RPX-777', { workspaceItems: summaryWorkspace })?.id === 'set:set-sum-run'
+  && topMatch('Summary Kinase', { workspaceItems: summaryWorkspace })?.id === 'project:proj-sum']);
+
+// --- Cross-tab auth session & staging storage-event isolation ---------------
+const makeJwt = (payload) => {
+  const encode = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(payload)}.sig`;
+};
+const futureExp = Math.floor(Date.now() / 1000) + 3600;
+const pastExp = Math.floor(Date.now() / 1000) - 60;
+const tokenAlice1 = makeJwt({ username: 'alice', companyId: 'comp-a', role: 'admin', exp: futureExp, jti: '1' });
+const tokenAlice2 = makeJwt({ username: 'alice', companyId: 'comp-a', role: 'admin', exp: futureExp + 10, jti: '2' });
+const tokenBob = makeJwt({ username: 'bob', companyId: 'comp-b', role: 'member', exp: futureExp, jti: '3' });
+const tokenExpired = makeJwt({ username: 'alice', companyId: 'comp-a', role: 'admin', exp: pastExp });
+
+const mockLocal = new PaletteStorage();
+const mockSession = new PaletteStorage();
+checks.push(['storage event matcher enforces production vs staging namespace isolation',
+  isAuthStorageEvent({ key: 'access_token', storageArea: mockLocal }, { isStaging: false, targetStorage: mockLocal }) === true
+  && isAuthStorageEvent({ key: 'pxstg__access_token', storageArea: mockLocal }, { isStaging: false, targetStorage: mockLocal }) === false
+  && isAuthStorageEvent({ key: 'pxstg__access_token', storageArea: mockLocal }, { isStaging: true, targetStorage: mockLocal }) === true
+  && isAuthStorageEvent({ key: 'access_token', storageArea: mockLocal }, { isStaging: true, targetStorage: mockLocal }) === false
+  && isAuthStorageEvent({ key: null, storageArea: mockLocal }, { isStaging: true, targetStorage: mockLocal }) === true
+  && isAuthStorageEvent({ key: 'access_token', storageArea: mockSession }, { isStaging: false, targetStorage: mockLocal }) === false
+  && matchStorageEventKey('pxstg__moleculeCart', ['moleculeCart'], { isStaging: true }) === true
+  && matchStorageEventKey('moleculeCart', ['moleculeCart'], { isStaging: true }) === false]);
+
+// Torn cross-tab write detection (user_info = Bob while access_token is still Alice's JWT).
+const authStore = new PaletteStorage();
+authStore.setItem('user_info', JSON.stringify({ username: 'alice', companyId: 'comp-a', role: 'admin', simulationTokens: 50 }));
+authStore.setItem('access_token', tokenAlice1);
+const aliceSession1 = readStoredAuthSession(authStore);
+authStore.setItem('user_info', JSON.stringify({ username: 'alice', companyId: 'comp-a', role: 'admin', simulationTokens: 48 }));
+const aliceSessionUpdated = readStoredAuthSession(authStore);
+authStore.setItem('access_token', tokenAlice2);
+const aliceSessionRotated = readStoredAuthSession(authStore);
+authStore.setItem('user_info', JSON.stringify({ username: 'bob', companyId: 'comp-b', role: 'member' }));
+const tornSwitch = readStoredAuthSession(authStore);
+authStore.setItem('access_token', tokenBob);
+const bobSession = readStoredAuthSession(authStore);
+authStore.setItem('access_token', tokenExpired);
+const expiredSession = readStoredAuthSession(authStore);
+checks.push(['readStoredAuthSession detects torn switches, rotates sessionKey on new token, and preserves sessionKey on token-count refresh',
+  aliceSession1.authenticated === true
+  && aliceSessionUpdated.authenticated === true
+  && aliceSession1.sessionKey === aliceSessionUpdated.sessionKey
+  && aliceSessionRotated.authenticated === true
+  && aliceSessionRotated.sessionKey !== aliceSession1.sessionKey
+  && tornSwitch.authenticated === false && tornSwitch.torn === true
+  && bobSession.authenticated === true && bobSession.sessionKey !== aliceSessionRotated.sessionKey
+  && expiredSession.authenticated === false && expiredSession.hasStaleKeys === true]);
+
+// --- Real server auth payloads: stable accountIdentityOf on metadata enrichment & torn demo detection ---
+const realSigninJwt = makeJwt({
+  username: 'alice',
+  email: 'alice@lab.com',
+  userId: '65f000000000000000000001',
+  companyId: 'comp-a',
+  companyName: 'Pyxis Labs',
+  role: 'member',
+  exp: futureExp,
+});
+const realSigninUser = {
+  username: 'alice',
+  email: 'alice@lab.com',
+  companyId: 'comp-a',
+  companyName: 'Pyxis Labs',
+  role: 'member',
+  simulationTokens: 20,
+  verified: true,
+  mustChangePassword: false,
+};
+const realValidateUser = {
+  _id: '65f000000000000000000001',
+  username: 'alice',
+  email: 'alice@lab.com',
+  companyId: 'comp-a',
+  companyName: 'Pyxis Labs',
+  role: 'member',
+  simulationTokens: 19,
+  verified: true,
+  active: true,
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+const realSignupJwt = makeJwt({
+  username: 'newowner',
+  email: 'owner@lab.com',
+  userId: '65f000000000000000000002',
+  companyId: 'comp-new',
+  companyName: 'New Co',
+  role: 'owner',
+  exp: futureExp,
+});
+const realSignupUser = {
+  username: 'newowner',
+  email: 'owner@lab.com',
+  companyId: 'comp-new',
+  companyName: 'New Co',
+  role: 'owner',
+  simulationTokens: 10,
+  verified: true,
+  mustChangePassword: false,
+};
+const realSignupValidateUser = {
+  ...realSignupUser,
+  _id: '65f000000000000000000002',
+  active: true,
+};
+const realDemoJwt = makeJwt({
+  username: 'alice',
+  email: 'alice@lab.com',
+  userId: '65f000000000000000000001',
+  companyId: 'comp-a',
+  companyName: 'Pyxis Labs',
+  role: 'owner',
+  demo: true,
+  exp: futureExp,
+});
+const realDemoUser = {
+  username: 'alice',
+  email: 'alice@lab.com',
+  companyId: 'comp-a',
+  companyName: 'Pyxis Labs',
+  role: 'owner',
+  simulationTokens: 50,
+  verified: true,
+  mustChangePassword: false,
+  demo: true,
+};
+const realDemoValidateMerged = {
+  _id: '65f000000000000000000001',
+  ...realDemoUser,
+  active: true,
+};
+const stagingDemoJwt = makeJwt({
+  username: 'pyxis-staging-tester',
+  email: 'staging-tester@pyxis-discovery.test',
+  companyId: null,
+  companyName: null,
+  role: 'member',
+  demo: true,
+  simulationTokens: 20,
+  verified: true,
+  exp: futureExp,
+});
+const stagingDemoUser = {
+  username: 'pyxis-staging-tester',
+  email: 'staging-tester@pyxis-discovery.test',
+  companyId: null,
+  companyName: null,
+  role: 'member',
+  simulationTokens: 20,
+  verified: true,
+  mustChangePassword: false,
+  demo: true,
+};
+const realSigninJwt2 = makeJwt({
+  username: 'alice',
+  email: 'alice@lab.com',
+  userId: '65f000000000000000000001',
+  companyId: 'comp-a',
+  companyName: 'Pyxis Labs',
+  role: 'member',
+  exp: futureExp + 30,
+});
+
+checks.push(['accountIdentityOf and sessionKeyFor stay stable across signin/signup/demo -> validate-token _id enrichment while isolating real account/token changes',
+  accountIdentityOf(realSigninUser) === accountIdentityOf(realValidateUser)
+  && sessionKeyFor(realSigninUser, realSigninJwt) === sessionKeyFor(realValidateUser, realSigninJwt)
+  && isSameAccount(realSigninUser, realValidateUser) === true
+  && sessionKeyFor(realSignupUser, realSignupJwt) === sessionKeyFor(realSignupValidateUser, realSignupJwt)
+  && sessionKeyFor(realDemoUser, realDemoJwt) === sessionKeyFor(realDemoValidateMerged, realDemoJwt)
+  && sessionKeyFor(stagingDemoUser, stagingDemoJwt) === sessionKeyFor({ ...stagingDemoUser, _id: 'demo-id' }, stagingDemoJwt)
+  // Genuine changes remain strictly isolated:
+  && sessionKeyFor(realSigninUser, realSigninJwt) !== sessionKeyFor(realSigninUser, realSigninJwt2)
+  && accountIdentityOf(realSigninUser) !== accountIdentityOf(realDemoUser)
+  && accountIdentityOf(realSigninUser) !== accountIdentityOf({ ...realSigninUser, companyId: 'comp-b' })
+  && accountIdentityOf(realSigninUser) !== accountIdentityOf({ ...realSigninUser, username: 'bob' })]);
+
+const tornDemoStore = new PaletteStorage();
+tornDemoStore.setItem('user_info', JSON.stringify(realDemoUser));
+tornDemoStore.setItem('access_token', realSigninJwt);
+const tornDemoOverLive = readStoredAuthSession(tornDemoStore);
+
+tornDemoStore.setItem('user_info', JSON.stringify(realSigninUser));
+tornDemoStore.setItem('access_token', realDemoJwt);
+const tornLiveOverDemo = readStoredAuthSession(tornDemoStore);
+
+tornDemoStore.setItem('user_info', JSON.stringify({ ...realSigninUser, companyId: null }));
+tornDemoStore.setItem('access_token', realSigninJwt);
+const tornCompanyNull = readStoredAuthSession(tornDemoStore);
+
+checks.push(['isUserMatchingToken catches torn demo:true vs omitted-demo and companyId null vs non-null writes',
+  isUserMatchingToken(realSigninUser, realSigninJwt) === true
+  && isUserMatchingToken(realSignupUser, realSignupJwt) === true
+  && isUserMatchingToken(realDemoUser, realDemoJwt) === true
+  && isUserMatchingToken(stagingDemoUser, stagingDemoJwt) === true
+  && isUserMatchingToken(realDemoUser, realSigninJwt) === false
+  && isUserMatchingToken(realSigninUser, realDemoJwt) === false
+  && isUserMatchingToken({ ...realSigninUser, companyId: null }, realSigninJwt) === false
+  && tornDemoOverLive.authenticated === false && tornDemoOverLive.torn === true
+  && tornLiveOverDemo.authenticated === false && tornLiveOverDemo.torn === true
+  && tornCompanyNull.authenticated === false && tornCompanyNull.torn === true]);
+
+// --- authInterceptor delayed same-origin 401 & Request+init override tests --
+const sampleRequestWithOld = new Request('https://pyxis.example/api/activity', {
+  headers: { Authorization: `Bearer ${tokenAlice1}` },
+});
+checks.push(['authInterceptor extractRequestAuth handles Request, Headers, tuples, and init.headers overrides',
+  extractRequestAuth('/api/a', { headers: { Authorization: `Bearer ${tokenAlice1}` } }).token === tokenAlice1
+  && extractRequestAuth('/api/a', { headers: new Headers({ authorization: `bearer ${tokenAlice1}` }) }).token === tokenAlice1
+  && extractRequestAuth('/api/a', { headers: [['Authorization', `Bearer ${tokenAlice1}`]] }).token === tokenAlice1
+  && extractRequestAuth(sampleRequestWithOld).token === tokenAlice1
+  && extractRequestAuth(sampleRequestWithOld, { method: 'POST' }).token === tokenAlice1
+  && extractRequestAuth(sampleRequestWithOld, { headers: { Authorization: `Bearer ${tokenBob}` } }).token === tokenBob
+  && extractRequestAuth(sampleRequestWithOld, { headers: {} }).kind === 'none'
+  && extractRequestAuth(sampleRequestWithOld, { headers: new Headers({ 'X-Test': '1' }) }).kind === 'none'
+  && extractRequestAuth('/api/basic', { headers: { Authorization: 'Basic dXNlcjpwYXNz' } }).kind === 'other'
+  && extractRequestAuth('/api/bare').kind === 'none'
+  && isSameOrigin('/api/a', { href: 'https://pyxis.example/dashboard/simulation', origin: 'https://pyxis.example' }) === true
+  && isSameOrigin('//evil.example/api/a', { href: 'https://pyxis.example/dashboard/simulation', origin: 'https://pyxis.example' }) === false
+  && isSameOrigin('https://api.stripe.com/v1/charges', { href: 'https://pyxis.example/dashboard/simulation', origin: 'https://pyxis.example' }) === false
+  && appPathname('/staging/auth/sign-in', '/staging') === '/auth/sign-in']);
+
+async function runInterceptorScenario(fn) {
+  const store = new PaletteStorage();
+  const loc = { href: 'https://pyxis.example/dashboard/simulation', pathname: '/dashboard/simulation', origin: 'https://pyxis.example' };
+  let clears = 0;
+  const redirects = [];
+  let responder = async () => ({ status: 401 });
+  const authFetch = createAuthFetch({
+    originalFetch: (input, init) => responder(input, init),
+    getLocation: () => loc,
+    getStorage: () => store,
+    basePath: '',
+    signInPath: '/auth/sign-in',
+    onClearAuth: () => {
+      clears += 1;
+      store.removeItem('user_info');
+      store.removeItem('access_token');
+      store.removeItem('auth_token');
+    },
+    onRedirect: (p) => { redirects.push(p); },
+  });
+  return fn({ store, loc, authFetch, setResponder: (r) => { responder = r; }, getState: () => ({ clears, redirects }) });
+}
+
+// 1. Delayed same-origin 401 for Alice's old token after cross-tab switch to Bob must NOT clear Bob.
+const delayedSwitchSafe = await runInterceptorScenario(async ({ store, authFetch, setResponder, getState }) => {
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  store.setItem('auth_token', realSigninJwt);
+  let resolveOld;
+  setResponder(() => new Promise((resolve) => { resolveOld = () => resolve({ status: 401 }); }));
+  const inflight = authFetch('/api/activity', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  // Another tab switches to Bob while Alice's request is in flight.
+  store.setItem('user_info', JSON.stringify({ username: 'bob', companyId: 'comp-b', role: 'member' }));
+  store.setItem('access_token', tokenBob);
+  store.setItem('auth_token', tokenBob);
+  resolveOld();
+  await inflight;
+  return getState().clears === 0 && getState().redirects.length === 0 && store.getItem('access_token') === tokenBob;
+});
+
+// 2. Delayed 401 during mid-login torn write (user_info = Bob written, access_token still Alice) must NOT clear Bob.
+const delayedTornUserSafe = await runInterceptorScenario(async ({ store, authFetch, setResponder, getState }) => {
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  store.setItem('auth_token', realSigninJwt);
+  let resolveOld;
+  setResponder(() => new Promise((resolve) => { resolveOld = () => resolve({ status: 401 }); }));
+  const inflight = authFetch('/api/activity', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  // Mid-login step 1: user_info updated to Bob before access_token is written.
+  store.setItem('user_info', JSON.stringify({ username: 'bob', companyId: 'comp-b', role: 'member' }));
+  resolveOld();
+  await inflight;
+  return getState().clears === 0 && getState().redirects.length === 0 && store.getItem('user_info')?.includes('bob');
+});
+
+// 3. Delayed 401 during mid-login torn write switching live -> demo for the SAME user must NOT clear.
+const delayedTornDemoSafe = await runInterceptorScenario(async ({ store, authFetch, setResponder, getState }) => {
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  store.setItem('auth_token', realSigninJwt);
+  let resolveOld;
+  setResponder(() => new Promise((resolve) => { resolveOld = () => resolve({ status: 401 }); }));
+  const inflight = authFetch('/api/activity', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  store.setItem('user_info', JSON.stringify(realDemoUser));
+  resolveOld();
+  await inflight;
+  return getState().clears === 0 && getState().redirects.length === 0 && store.getItem('user_info')?.includes('"demo":true');
+});
+
+// 4. Delayed 401 during post-logout mid-login (user_info = Bob written, access_token null) must NOT clear Bob.
+const delayedPostLogoutTornSafe = await runInterceptorScenario(async ({ store, authFetch, setResponder, getState }) => {
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  let resolveOld;
+  setResponder(() => new Promise((resolve) => { resolveOld = () => resolve({ status: 401 }); }));
+  const inflight = authFetch('/api/activity', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  store.removeItem('access_token');
+  store.setItem('user_info', JSON.stringify({ username: 'bob', companyId: 'comp-b', role: 'member' }));
+  resolveOld();
+  await inflight;
+  return getState().clears === 0 && store.getItem('user_info')?.includes('bob');
+});
+
+// 5. Request + init.headers override: stale Request header overridden by active token DOES log out;
+//    active Request header overridden by stale token does NOT log out.
+const requestInitOverrideBehavior = await runInterceptorScenario(async ({ store, authFetch, getState }) => {
+  store.setItem('user_info', JSON.stringify({ username: 'bob', companyId: 'comp-b', role: 'member' }));
+  store.setItem('access_token', tokenBob);
+  store.setItem('auth_token', tokenBob);
+  // Active token in Request overridden by stale Alice token in init.headers -> ignore 401.
+  const reqActive = new Request('https://pyxis.example/api/logs', { headers: { Authorization: `Bearer ${tokenBob}` } });
+  await authFetch(reqActive, { headers: { Authorization: `Bearer ${tokenAlice1}` } });
+  const ignoredStaleInit = getState().clears === 0 && store.getItem('access_token') === tokenBob;
+  // Stale Alice token in Request overridden by active Bob token in init.headers -> log out Bob.
+  const reqStale = new Request('https://pyxis.example/api/logs', { headers: { Authorization: `Bearer ${tokenAlice1}` } });
+  await authFetch(reqStale, { headers: { Authorization: `Bearer ${tokenBob}` } });
+  return ignoredStaleInit && getState().clears === 1 && getState().redirects.length === 1 && store.getItem('access_token') === null;
+});
+
+// 6. Active-session concurrent 401s still log out exactly once; bare/other-auth 401 logs out when session unchanged,
+//    and cross-origin or /auth/* 401 never logs out.
+const preservesCurrent401Semantics = await runInterceptorScenario(async ({ store, loc, authFetch, getState }) => {
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  store.setItem('auth_token', realSigninJwt);
+  // Cross-origin ignored:
+  await authFetch('https://api.stripe.com/v1/charges', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  // /auth/sign-in ignored:
+  loc.pathname = '/auth/sign-in';
+  await authFetch('/api/signin', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  const skippedAuthAndCross = getState().clears === 0 && store.getItem('access_token') === realSigninJwt;
+  // Concurrent active-session 401s trigger single clear + redirect:
+  loc.pathname = '/dashboard/simulation';
+  await Promise.all([
+    authFetch('/api/activity', { headers: { Authorization: `Bearer ${realSigninJwt}` } }),
+    authFetch('/api/simulation-logs', { headers: { Authorization: `Bearer ${realSigninJwt}` } }),
+  ]);
+  return skippedAuthAndCross && getState().clears === 1 && getState().redirects.length === 1 && store.getItem('access_token') === null;
+});
+
+const bareAndOtherAuthPreserved = await runInterceptorScenario(async ({ store, authFetch, setResponder, getState }) => {
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  store.setItem('auth_token', realSigninJwt);
+  // Bare fetch while session switches mid-flight must NOT clear Bob:
+  let resolveBare;
+  setResponder(() => new Promise((resolve) => { resolveBare = () => resolve({ status: 401 }); }));
+  const bareSwitching = authFetch('/api/bare');
+  store.setItem('user_info', JSON.stringify({ username: 'bob', companyId: 'comp-b', role: 'member' }));
+  store.setItem('access_token', tokenBob);
+  store.setItem('auth_token', tokenBob);
+  resolveBare();
+  await bareSwitching;
+  const skippedOnSwitch = getState().clears === 0 && store.getItem('access_token') === tokenBob;
+  // Non-Bearer auth (or bare fetch via Request + init.headers:{}) when session unchanged DOES log out:
+  setResponder(async () => ({ status: 401 }));
+  const reqCleared = new Request('https://pyxis.example/api/bare', { headers: { Authorization: `Bearer ${tokenAlice1}` } });
+  await authFetch(reqCleared, { headers: {} });
+  return skippedOnSwitch && getState().clears === 1 && store.getItem('access_token') === null;
+});
+
+checks.push(['authInterceptor guards delayed 401 across switches & torn writes, honors Request+init overrides, and preserves 401 logout semantics',
+  delayedSwitchSafe
+  && delayedTornUserSafe
+  && delayedTornDemoSafe
+  && delayedPostLogoutTornSafe
+  && requestInitOverrideBehavior
+  && preservesCurrent401Semantics
+  && bareAndOtherAuthPreserved]);
+
+// --- /api/validate-token classification, dedupe & role-sensitive bypass -----
+checks.push(['validate-token classifier separates 200 valid:false / 401 from transient 5xx/429/malformed',
+  classifyValidateTokenResponse({ status: 200, ok: true, body: { valid: false, error: 'disabled' } }).status === 'invalid'
+  && classifyValidateTokenResponse({ status: 401, ok: false, body: { error: 'expired' } }).status === 'invalid'
+  && classifyValidateTokenResponse({ status: 200, ok: true, body: { valid: true, user: { role: 'member' } } }).status === 'valid'
+  && classifyValidateTokenResponse({ status: 503, ok: false, body: null }).status === 'transient-error'
+  && classifyValidateTokenResponse({ status: 500, ok: false, body: { error: 'db' } }).status === 'transient-error'
+  && classifyValidateTokenResponse({ status: 429, ok: false, body: null }).status === 'transient-error'
+  && classifyValidateTokenResponse({ status: 200, ok: true, body: null }).status === 'transient-error'
+  && isRoleSensitivePath('/dashboard/company-admin') === true
+  && isRoleSensitivePath('/staging/dashboard/company-admin/') === true
+  && isRoleSensitivePath('/dashboard/paid-plans') === true
+  && isRoleSensitivePath('/dashboard/simulation') === false]);
+
+let fakeClock = 1_000_000;
+let validateCalls = 0;
+let nextValidateBehavior = () => Promise.resolve({
+  status: 200,
+  ok: true,
+  json: async () => ({ valid: true, user: { username: 'alice', role: 'admin', simulationTokens: 20 } }),
+});
+const validator = createTokenValidator({
+  url: '/api/validate-token',
+  ttlMs: 30_000,
+  timeoutMs: 80,
+  now: () => fakeClock,
+  fetchImpl: (_url, opts) => {
+    validateCalls += 1;
+    return nextValidateBehavior(opts);
+  },
+});
+
+// Concurrent dedupe: 2 simultaneous validations for same token -> 1 fetch.
+let releaseInFlight;
+nextValidateBehavior = () => new Promise((resolve) => {
+  releaseInFlight = () => resolve({
+    status: 200,
+    ok: true,
+    json: async () => ({ valid: true, user: { username: 'alice', role: 'admin', simulationTokens: 20 } }),
+  });
+});
+const p1 = validator.validate({ token: tokenAlice1 });
+const p2 = validator.validate({ token: tokenAlice1 });
+releaseInFlight();
+const [r1, r2] = await Promise.all([p1, p2]);
+const dedupedConcurrent = validateCalls === 1 && r1.status === 'valid' && r2.status === 'valid';
+
+// TTL cache hit within 30s on non-role-sensitive route -> 0 new fetches.
+fakeClock += 5_000;
+const rCached = await validator.validate({ token: tokenAlice1, force: false });
+const ttlCacheHit = validateCalls === 1 && rCached.status === 'valid' && rCached.cached === true;
+
+// Role-sensitive route (`force: true`) bypasses TTL and sees immediate demotion.
+nextValidateBehavior = async () => ({
+  status: 200,
+  ok: true,
+  json: async () => ({ valid: true, user: { username: 'alice', role: 'member', simulationTokens: 20 } }),
+});
+const rForced = await validator.validate({ token: tokenAlice1, force: true });
+const forcedSeesDemotion = validateCalls === 2 && rForced.status === 'valid' && rForced.user.role === 'member';
+
+// Token rotation never reuses previous token's cached result.
+const rOtherToken = await validator.validate({ token: tokenAlice2, force: false });
+const rotatedRefetches = validateCalls === 3 && rOtherToken.status === 'valid' && !rOtherToken.cached;
+
+// Transient offline / 503 never clears or negative-caches.
+validator.reset();
+validateCalls = 0;
+nextValidateBehavior = async () => { throw new TypeError('Failed to fetch'); };
+const rOffline = await validator.validate({ token: tokenAlice1 });
+nextValidateBehavior = async () => ({ status: 503, ok: false, json: async () => ({ error: 'Mongo down' }) });
+const r503 = await validator.validate({ token: tokenAlice1 });
+// Timeout returns transient-error and aborts underlying request cleanly.
+nextValidateBehavior = (opts) => new Promise((_resolve, reject) => {
+  opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+});
+const rTimeout = await validator.validate({ token: tokenAlice1 });
+// 200 valid:false returns invalid immediately.
+nextValidateBehavior = async () => ({ status: 200, ok: true, json: async () => ({ valid: false, error: 'Account disabled' }) });
+const rInvalid200 = await validator.validate({ token: tokenAlice1 });
+
+checks.push(['token validator dedupes safely, enforces force on admin routes, isolates tokens, and distinguishes transient vs 200 valid:false',
+  dedupedConcurrent
+  && ttlCacheHit
+  && forcedSeesDemotion
+  && rotatedRefetches
+  && rOffline.status === 'transient-error'
+  && r503.status === 'transient-error'
+  && rTimeout.status === 'transient-error' && rTimeout.reason === 'timeout'
+  && rInvalid200.status === 'invalid'
+  && validateCalls === 4]);
+
+// --- Spotlight independent per-source timeouts, partial failure & retry -----
+let liveToken = tokenAlice1;
+let loaderClock = 5_000_000;
+const loaderSnapshots = [];
+const privateLoader = createPrivateWorkLoader({
+  ttlMs: 15_000,
+  now: () => loaderClock,
+  getCurrentToken: () => liveToken,
+  onChange: (snap) => loaderSnapshots.push(snap),
+});
+const callsBySource = { projects: 0, sets: 0, searches: 0 };
+let failSearches = true;
+const makeLoaders = () => ({
+  projects: async () => {
+    callsBySource.projects += 1;
+    return [{ id: 'p1', name: 'Project Alpha', note: '' }];
+  },
+  sets: async () => {
+    callsBySource.sets += 1;
+    return [{ id: 's1', name: 'Set Alpha', note: '', projectId: 'p1', rowCount: 5, hasQuery: true, rowLabels: ['RPX-1'] }];
+  },
+  searches: async () => {
+    callsBySource.searches += 1;
+    if (failSearches) throw Object.assign(new Error('Recent searches timed out.'), { code: 'TIMEOUT' });
+    return [{ searchId: 'sr1', source: 'stock', mode: 'similarity', queries: ['CCO'], lastRunAt: '2026-12-19T00:00:00Z' }];
+  },
+});
+
+const snapPartial = await privateLoader.load({ accountKey: 'alice-key', token: tokenAlice1, loaders: makeLoaders() });
+const retainedOnPartial =
+  snapPartial.data.projects.length === 1
+  && snapPartial.data.sets.length === 1
+  && snapPartial.data.searches.length === 0
+  && snapPartial.isLoading === false
+  && JSON.stringify(snapPartial.failedSources) === JSON.stringify(['searches'])
+  && formatPrivateFailureMessage(snapPartial.failedSources) === 'Couldn’t load recent searches.';
+
+// Reopening 2s later does NOT negative-cache searches, and skips fresh projects & sets.
+loaderClock += 2_000;
+failSearches = false;
+const snapRecovered = await privateLoader.load({ accountKey: 'alice-key', token: tokenAlice1, loaders: makeLoaders() });
+const noNegativeCacheRetry =
+  callsBySource.projects === 1
+  && callsBySource.sets === 1
+  && callsBySource.searches === 2
+  && snapRecovered.data.projects.length === 1
+  && snapRecovered.data.sets.length === 1
+  && snapRecovered.data.searches.length === 1
+  && snapRecovered.failedSources.length === 0;
+
+// Cross-tab token rotation while a fetch is in flight discards the stale response.
+let resolveLateBob;
+const latePromise = privateLoader.load({
+  accountKey: 'alice-key-2',
+  token: tokenAlice2,
+  loaders: {
+    projects: () => new Promise((resolve) => { resolveLateBob = () => resolve([{ id: 'stale', name: 'Stale' }]); }),
+    sets: async () => [],
+    searches: async () => [],
+  },
+});
+liveToken = tokenBob;
+privateLoader.reset('bob-key', tokenBob);
+resolveLateBob();
+await latePromise;
+const droppedStaleAfterTokenSwitch = privateLoader.getSnapshot().data.projects.length === 0;
+
+checks.push(['Spotlight private loader isolates timeouts, retains successes, avoids negative caching, and drops stale token responses',
+  retainedOnPartial && noNegativeCacheRetry && droppedStaleAfterTokenSwitch]);
+
+// --- Scoring parity & prepared-field performance sanity ---------------------
+const diacriticItems = buildWorkspaceCommandItems({
+  projects: [{ id: 'p-cafe', name: 'EGFR Café Series', note: 'Degraders', updatedAt: '2026-12-19T00:00:00Z' }],
+  sets: [],
+  searches: [],
+});
+checks.push(['prepared scoring preserves diacritic folding and stays fast over large workspaces', (() => {
+  if (topMatch('egfr cafe', { workspaceItems: diacriticItems })?.id !== 'project:p-cafe') return false;
+  const bigSets = Array.from({ length: 500 }, (_, i) => ({
+    id: `s-${i}`,
+    name: `Macrocycle Hit Set ${i}`,
+    note: `Top compounds ${i}`,
+    projectId: null,
+    rowCount: 10,
+    hasQuery: true,
+    rowLabels: [`RPX-${1000 + i}`, `BAS ${2000 + i}`],
+    updatedAt: '2026-12-19T00:00:00Z',
+  }));
+  const bigWorkspace = buildWorkspaceCommandItems({ projects: [], sets: bigSets, searches: [] });
+  const t0 = performance.now();
+  const sampleQueries = ['histroy', 'macrocycle hit 42', 'RPX-1499', 'pf', 'zzzzqqqq999'];
+  for (const q of sampleQueries) {
+    buildCommandGroups({ query: q, pages: adminPages, actions: desktopHomeActions, workspaceItems: bigWorkspace, recentPaths: [], currentPath: '/dashboard/simulation' });
+  }
+  const perKeyMs = (performance.now() - t0) / sampleQueries.length;
+  return perKeyMs < 25 && topMatch('RPX-1499', { workspaceItems: bigWorkspace })?.id === 'set:s-499';
+})()]);
+
+// Ensure unused import warning stays clean and pinned baseline key is referenced in auth cleanup check.
+checks.push(['result baseline key constant remains exported for auth cleanup checks', Boolean(RESULT_BASELINE_STORAGE_KEY)]);
 
 const failures = checks.filter(([, passed]) => !passed).map(([label]) => label);
 if (failures.length) {

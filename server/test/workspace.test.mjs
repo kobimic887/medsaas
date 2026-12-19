@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
 import { MongoClient } from 'mongodb';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet, MongoMemoryServer } from 'mongodb-memory-server';
 import { createWorkspaceRouter } from '../routes/workspace.js';
 import {
   compareWorkspaceUpdated,
+  serializeSetSummary,
   WORKSPACE_LINKS_MAX,
   WORKSPACE_MAX_PROJECTS,
   WORKSPACE_MAX_SETS,
@@ -17,7 +18,12 @@ import {
   WORKSPACE_ROWS_MAX,
 } from '../utils/workspace.js';
 import { createWorkspaceDemoStore } from '../utils/workspaceDemoStore.js';
-import { MongoWorkspaceStore } from '../utils/workspaceStore.js';
+import {
+  MongoWorkspaceStore,
+  WORKSPACE_PROJECT_INDEXES,
+  WORKSPACE_SET_INDEXES,
+} from '../utils/workspaceStore.js';
+import { COMPOUND_SEARCH_INDEXES } from '../utils/compoundSearchStore.js';
 
 const memory = await MongoMemoryServer.create();
 const mongo = await new MongoClient(memory.getUri('workspace_test')).connect();
@@ -30,6 +36,7 @@ const users = {
   bob: { userId: 'u-bob', username: 'bob', companyId: 'c-1' }, // same company, other user
   aliceOtherCompany: { userId: 'u-alice', username: 'alice', companyId: 'c-2' },
   lone: { userId: 'u-lone', username: 'lone', companyId: null },
+  sum: { userId: 'u-sum', username: 'sum', companyId: 'c-sum' },
 };
 
 function makeApp(workspaceStore) {
@@ -582,6 +589,500 @@ try {
     await setsCol.deleteMany({ ownerUserId: setOwner.userId, ownerCompanyId: setOwner.companyId });
   });
 
+  await check('summary lists are compact, owner-scoped, and exclude rows/query/checks', async () => {
+    const p1 = (await call('sum', 'POST', '/projects', validProject())).body.project;
+    const p2 = (await call('sum', 'POST', '/projects', { name: 'Second' })).body.project;
+    const longLabels = Array.from({ length: 25 }, (_, i) => `CODE-${i}`);
+    const s1 = (await call('sum', 'POST', '/sets', {
+      name: 'Labelled set',
+      note: 'A note',
+      projectId: p1.id,
+      query: {
+        source: 'stock', mode: 'id', queries: ['CCO'],
+        rowLabels: [['ASN 1', 'ASN 2'], ['ASN 3'], 7, ['']],
+        rowChecks: [['SECRETCHECK']],
+      },
+      rows: [
+        { id: 'R1', collection: 'stock' },
+        { id: 'R2', collection: 'stock' },
+        { id: 'R3', collection: 'real' },
+      ],
+    })).body.set;
+    assert.equal(s1.projectId, p1.id);
+    const s2 = (await call('sum', 'POST', '/sets', {
+      name: 'Many labels',
+      query: { source: 'stock', rowLabels: [longLabels.slice(0, 20), longLabels.slice(20)] },
+      rows: [{ id: 'ONLY', collection: 'open' }],
+    })).body.set;
+    const s3 = (await call('sum', 'POST', '/sets', {
+      name: 'Rows only',
+      query: {},
+      rows: [{ id: 'ROW', collection: 'open' }],
+    })).body.set;
+
+    const projectsSummary = await call('sum', 'GET', '/projects?summary=1');
+    assert.equal(projectsSummary.status, 200);
+    assert.deepEqual(Object.keys(projectsSummary.body), ['projects']);
+    assert.equal(projectsSummary.body.projects.length, 2);
+    for (const item of projectsSummary.body.projects) {
+      assert.deepEqual(Object.keys(item).sort(), ['createdAt', 'id', 'name', 'note', 'updatedAt']);
+      assert.equal('links' in item, false);
+      assert.equal('rows' in item, false);
+    }
+    const p1Summary = projectsSummary.body.projects.find((item) => item.id === p1.id);
+    assert.equal(p1Summary.name, p1.name);
+    assert.equal(p1Summary.note, p1.note);
+    assert.ok(projectsSummary.body.projects.some((item) => item.id === p2.id));
+
+    const setsSummary = await call('sum', 'GET', '/sets?summary=1');
+    assert.equal(setsSummary.status, 200);
+    assert.deepEqual(Object.keys(setsSummary.body), ['sets']);
+    assert.equal(setsSummary.body.sets.length, 3);
+    for (const item of setsSummary.body.sets) {
+      assert.deepEqual(Object.keys(item).sort(), [
+        'createdAt', 'hasQuery', 'id', 'name', 'note', 'projectId', 'rowCount', 'rowLabels', 'updatedAt',
+      ]);
+      assert.equal('rows' in item, false);
+      assert.equal('query' in item, false);
+      assert.equal('links' in item, false);
+      assert.equal(typeof item.hasQuery, 'boolean');
+      assert.ok(Number.isInteger(item.rowCount));
+      assert.ok(Array.isArray(item.rowLabels));
+      assert.ok(item.rowLabels.length <= 20);
+      assert.ok(item.rowLabels.every((label) => typeof label === 'string' && label !== ''));
+    }
+    const first = setsSummary.body.sets.find((item) => item.id === s1.id);
+    assert.equal(first.rowCount, 3);
+    assert.equal(first.hasQuery, true);
+    assert.equal(first.projectId, p1.id);
+    assert.deepEqual(first.rowLabels, ['ASN 1', 'ASN 2', 'ASN 3']);
+    assert.equal(JSON.stringify(setsSummary.body).includes('SECRETCHECK'), false);
+    assert.equal(JSON.stringify(setsSummary.body).includes('rowChecks'), false);
+    const many = setsSummary.body.sets.find((item) => item.id === s2.id);
+    assert.deepEqual(many.rowLabels, longLabels.slice(0, 20));
+    const rowsOnly = setsSummary.body.sets.find((item) => item.id === s3.id);
+    assert.equal(rowsOnly.hasQuery, false);
+    assert.deepEqual(rowsOnly.rowLabels, []);
+
+    // Project filter combines with the summary projection; other owners see nothing.
+    const filtered = await call('sum', 'GET', `/sets?projectId=${encodeURIComponent(p1.id)}&summary=1`);
+    assert.equal(filtered.status, 200);
+    assert.deepEqual(filtered.body.sets.map((item) => item.id), [s1.id]);
+    for (const user of ['bob', 'aliceOtherCompany', 'lone', 'alice']) {
+      const otherProjects = (await call(user, 'GET', '/projects?summary=1')).body.projects;
+      assert.ok(!otherProjects.some((item) => item.id === p1.id || item.id === p2.id), user);
+      const otherSets = (await call(user, 'GET', '/sets?summary=1')).body.sets;
+      assert.ok(!otherSets.some((item) => [s1.id, s2.id, s3.id].includes(item.id)), user);
+    }
+    // `?summary=true` also selects the compact contract; duplicate or other
+    // values preserve the full payload with links and rows.
+    const summaryTrueSets = await call('sum', 'GET', '/sets?summary=true');
+    assert.equal(summaryTrueSets.status, 200);
+    assert.ok(summaryTrueSets.body.sets.every((item) => !('rows' in item) && !('query' in item)));
+    const fullProjects = await call('sum', 'GET', '/projects?summary=0');
+    assert.ok(fullProjects.body.projects.every((item) => Array.isArray(item.links)));
+    const dupSummarySets = await call('sum', 'GET', '/sets?summary=1&summary=1');
+    assert.ok(dupSummarySets.body.sets.every((item) => Array.isArray(item.rows) && typeof item.query === 'object'));
+    const fullSets = await call('sum', 'GET', '/sets?summary=0');
+    assert.equal(fullSets.body.sets.length, 3);
+    assert.ok(fullSets.body.sets.every((item) => Array.isArray(item.rows) && typeof item.query === 'object'));
+  });
+
+  await check('summary projection tolerates malformed stored rows/query/rowLabels with demo parity', async () => {
+    const owner = { ownerUserId: 'u-sum-bad', ownerCompanyId: 'c-sum-bad' };
+    const now = new Date().toISOString();
+    const malformedDocs = [
+      {
+        ...owner,
+        setId: 'bad-shape-set',
+        name: 'Malformed doc',
+        note: 'legacy',
+        projectId: null,
+        rows: 'not-an-array',
+        query: { rowLabels: 'not-an-array' },
+        createdAt: now,
+        updatedAt: '2026-01-01T00:00:03.000Z',
+      },
+      {
+        ...owner,
+        setId: 'bad-array-query',
+        name: 'Array query doc',
+        note: '',
+        projectId: null,
+        rows: [{ id: 'R1', collection: 'stock' }],
+        query: [{ rowLabels: ['LEAK'] }],
+        createdAt: now,
+        updatedAt: '2026-01-01T00:00:02.000Z',
+      },
+      {
+        ...owner,
+        setId: 'bad-deep-labels',
+        name: 'Deeply nested labels',
+        note: '',
+        projectId: null,
+        rows: [{ id: 'R2', collection: 'stock' }],
+        query: { rowLabels: [[['DEEP']], ['OK', ''], 9] },
+        createdAt: now,
+        updatedAt: '2026-01-01T00:00:01.000Z',
+      },
+    ];
+    await setsCol.insertMany(malformedDocs);
+    const badUser = { userId: 'u-sum-bad', username: 'sumbad', companyId: 'c-sum-bad' };
+    const badApp = express();
+    badApp.use(express.json());
+    badApp.use('/api/workspace', createWorkspaceRouter({
+      store,
+      middleware: [(req, _res, next) => { req.user = badUser; next(); }],
+    }));
+    const badServer = badApp.listen(0, '127.0.0.1');
+    await once(badServer, 'listening');
+    const response = await fetch(`http://127.0.0.1:${badServer.address().port}/api/workspace/sets?summary=1`)
+      .then(async (r) => ({ status: r.status, body: await r.json() }));
+    badServer.close();
+    assert.equal(response.status, 200);
+    assert.equal(response.body.sets.length, 3);
+    assert.deepEqual(response.body.sets, malformedDocs.map(serializeSetSummary));
+    assert.equal(response.body.sets[0].rowCount, 0);
+    assert.equal(response.body.sets[0].hasQuery, true);
+    assert.deepEqual(response.body.sets[0].rowLabels, []);
+    assert.equal(response.body.sets[1].rowCount, 1);
+    assert.equal(response.body.sets[1].hasQuery, false);
+    assert.deepEqual(response.body.sets[1].rowLabels, []);
+    assert.equal(response.body.sets[2].rowCount, 1);
+    assert.equal(response.body.sets[2].hasQuery, true);
+    assert.deepEqual(response.body.sets[2].rowLabels, ['OK']);
+    await setsCol.deleteMany(owner);
+  });
+
+  await check('summary endpoints dramatically cut HTTP payload bytes at scale (measured)', async () => {
+    const scaleOwner = { ownerUserId: 'u-scale', ownerCompanyId: 'c-scale' };
+    const scaleUser = { userId: 'u-scale', username: 'scale', companyId: 'c-scale' };
+    const scaleCount = 200;
+    const links = Array.from({ length: WORKSPACE_LINKS_MAX }, (_, i) => ({
+      label: `Ligand study link ${i + 1}`,
+      url: `https://example.org/workspace/studies/kinase-panel-series/report-${i + 1}.pdf`,
+    }));
+    const rows = Array.from({ length: WORKSPACE_ROWS_MAX }, (_, i) => ({
+      id: `${30900000 + i}`,
+      collection: i % 2 === 0 ? 'stock' : 'real',
+    }));
+    const labels = Array.from({ length: WORKSPACE_ROWS_MAX }, (_, i) => `ASN ${30900000 + i}`);
+    const rowLabels = [labels.slice(0, 200), labels.slice(200, 400), labels.slice(400)];
+    const rowChecks = ['a1b2c3d'.repeat(250), 'e4f5g6h'.repeat(250)];
+    const scaleQuery = {
+      source: 'multi:stock,real',
+      mode: 'similarity',
+      queries: ['CC(=O)Nc1ccc(O)cc1', 'O=C(O)c1ccccc1OC(=O)C'],
+      settings: { threshold: 0.7, fingerprint: 'morgan', metric: 'tanimoto' },
+      loaded: WORKSPACE_ROWS_MAX,
+      rowChecks,
+      rowLabels,
+    };
+
+    await projectsCol.insertMany(Array.from({ length: scaleCount }, (_, i) => ({
+      ...scaleOwner,
+      projectId: `scale-proj-${String(i).padStart(3, '0')}`,
+      name: `Kinase panel ${i}`,
+      note: 'Summary scale benchmark project note.',
+      links,
+      createdAt: new Date(2026, 0, 1, 0, 0, i % 60).toISOString(),
+      updatedAt: new Date(2026, 0, 2, 0, Math.floor(i / 60), i % 60).toISOString(),
+    })));
+    await setsCol.insertMany(Array.from({ length: scaleCount }, (_, i) => ({
+      ...scaleOwner,
+      setId: `scale-set-${String(i).padStart(3, '0')}`,
+      name: `Saved hit list ${i}`,
+      note: 'Summary scale benchmark set note.',
+      projectId: `scale-proj-${String(i % 20).padStart(3, '0')}`,
+      query: scaleQuery,
+      rows,
+      createdAt: new Date(2026, 0, 1, 0, 0, i % 60).toISOString(),
+      updatedAt: new Date(2026, 0, 3, 0, Math.floor(i / 60), i % 60).toISOString(),
+    })));
+
+    const scaleApp = express();
+    scaleApp.use(express.json());
+    scaleApp.use('/api/workspace', createWorkspaceRouter({
+      store,
+      middleware: [(req, _res, next) => { req.user = scaleUser; next(); }],
+    }));
+    const scaleServer = scaleApp.listen(0, '127.0.0.1');
+    await once(scaleServer, 'listening');
+    const measureGet = async (path) => {
+      const start = performance.now();
+      const res = await fetch(`http://127.0.0.1:${scaleServer.address().port}/api/workspace${path}`);
+      const text = await res.text();
+      return {
+        status: res.status,
+        bytes: Buffer.byteLength(text, 'utf8'),
+        ms: Math.round((performance.now() - start) * 10) / 10,
+        body: JSON.parse(text),
+      };
+    };
+
+    try {
+      const [projFull, projSum, setFull, setSum] = [
+        await measureGet('/projects'),
+        await measureGet('/projects?summary=1'),
+        await measureGet('/sets'),
+        await measureGet('/sets?summary=1'),
+      ];
+      assert.equal(projFull.status, 200);
+      assert.equal(projSum.status, 200);
+      assert.equal(setFull.status, 200);
+      assert.equal(setSum.status, 200);
+      assert.equal(projSum.body.projects.length, scaleCount);
+      assert.equal(setSum.body.sets.length, scaleCount);
+      assert.deepEqual(projSum.body.projects.map((p) => p.id), projFull.body.projects.map((p) => p.id));
+      assert.deepEqual(setSum.body.sets.map((s) => s.id), setFull.body.sets.map((s) => s.id));
+      assert.ok(projSum.body.projects.every((p) => !('links' in p)));
+      assert.ok(setSum.body.sets.every((s) =>
+        s.rowCount === WORKSPACE_ROWS_MAX &&
+        s.hasQuery === true &&
+        s.rowLabels.length === 20 &&
+        !('rows' in s) &&
+        !('query' in s)));
+      assert.equal(JSON.stringify(setSum.body).includes('rowChecks'), false);
+
+      const projPct = Math.round((1 - projSum.bytes / projFull.bytes) * 1000) / 10;
+      const setPct = Math.round((1 - setSum.bytes / setFull.bytes) * 1000) / 10;
+      assert.ok(projSum.bytes < projFull.bytes * 0.15, `expected >85% projects reduction, got ${projPct}%`);
+      assert.ok(setSum.bytes < setFull.bytes * 0.05, `expected >95% sets reduction, got ${setPct}%`);
+      console.log(`  measure summary projects (${scaleCount}x${WORKSPACE_LINKS_MAX} links): full ${projFull.bytes} B (${projFull.ms}ms) -> summary ${projSum.bytes} B (${projSum.ms}ms) [-${projPct}%]`);
+      console.log(`  measure summary sets (${scaleCount}x${WORKSPACE_ROWS_MAX} rows): full ${setFull.bytes} B (${setFull.ms}ms) -> summary ${setSum.bytes} B (${setSum.ms}ms) [-${setPct}%]`);
+    } finally {
+      scaleServer.close();
+      await projectsCol.deleteMany(scaleOwner);
+      await setsCol.deleteMany(scaleOwner);
+    }
+  });
+
+  await check('a failed move to an unknown project leaves name/note/rows untouched', async () => {
+    const project = (await call('sum', 'POST', '/projects', { name: 'Move target' })).body.project;
+    const created = (await call('sum', 'POST', '/sets', {
+      name: 'Before name',
+      note: 'Before note',
+      projectId: project.id,
+      query: { source: 'stock', queries: ['CCO'] },
+      rows: [{ id: 'R1', collection: 'stock' }],
+    })).body.set;
+    const failed = await call('sum', 'PATCH', `/sets/${created.id}`, {
+      projectId: '00000000-0000-4000-8000-000000000000',
+      name: 'After name',
+      note: 'After note',
+      rows: [{ id: 'R2', collection: 'stock' }],
+      query: { source: 'stock', queries: ['CCC'] },
+    });
+    assert.equal(failed.status, 400);
+    assert.equal(failed.body.code, 'WORKSPACE_PROJECT_NOT_FOUND');
+    const after = (await call('sum', 'GET', `/sets/${created.id}`)).body.set;
+    assert.equal(after.name, 'Before name');
+    assert.equal(after.note, 'Before note');
+    assert.equal(after.projectId, project.id);
+    assert.deepEqual(after.rows, [{ id: 'R1', collection: 'stock' }]);
+    assert.deepEqual(after.query, { source: 'stock', queries: ['CCO'] });
+  });
+
+  await check('standalone test deployment reports single-document mode without admin DB privileges', async () => {
+    assert.equal(await store.ready(), 'single-document');
+    delete store.mode;
+    assert.equal(await store.ready(), 'single-document');
+
+    // A least-privilege client that rejects any `.admin()` access still detects
+    // standalone mode from SDAM topology and (when topology is absent) via
+    // app-DB `hello: 1`.
+    let adminCalls = 0;
+    let dbHelloCalls = 0;
+    const noAdminClient = {
+      topology: mongo.topology,
+      db(name) {
+        const db = mongo.db(name);
+        return {
+          admin() { adminCalls += 1; throw new Error('admin DB forbidden'); },
+          command(cmd) { dbHelloCalls += 1; return db.command(cmd); },
+          collection(col) { return db.collection(col); },
+        };
+      },
+    };
+    const sdamStore = new MongoWorkspaceStore(() => projectsCol, () => setsCol, { getClient: () => noAdminClient });
+    assert.equal(await sdamStore.ready(), 'single-document');
+    assert.equal(adminCalls, 0);
+    assert.equal(dbHelloCalls, 0);
+
+    const fallbackClient = { ...noAdminClient, topology: null };
+    const fallbackStore = new MongoWorkspaceStore(() => projectsCol, () => setsCol, { getClient: () => fallbackClient });
+    assert.equal(await fallbackStore.ready(), 'single-document');
+    assert.equal(adminCalls, 0);
+    assert.equal(dbHelloCalls, 1);
+  });
+
+  await check('compound indexes are non-destructive, eliminate SORT, and cut docs examined', async () => {
+    const db = mongo.db();
+    const stamp = Date.now();
+    const otherDocs = (owner, collectionName, n, extra) => Array.from({ length: n }, (_, i) => ({
+      ownerUserId: owner.ownerUserId,
+      ownerCompanyId: owner.ownerCompanyId,
+      [`${collectionName}Id`]: `${collectionName === 'set' ? 'set' : 'proj'}-other-${i}`,
+      name: `O${i}`, note: '', projectId: null, links: [], query: {}, rows: [],
+      updatedAt: new Date(2026, 0, 1, 0, 0, i % 60).toISOString(),
+      createdAt: new Date(2026, 0, 1).toISOString(),
+      ...extra(i),
+    }));
+    const size = { ownerTotal: 250, others: 3000, limit: 25 };
+
+    const ownProjects = { ownerUserId: `u-mp-${stamp}`, ownerCompanyId: `c-mp-${stamp}` };
+    const projects = db.collection(`measure_projects_${stamp}`);
+    const projectOthers = { ownerUserId: `u-mp-other-${stamp}`, ownerCompanyId: `c-mp-other-${stamp}` };
+    // Exact legacy HEAD indexes (must survive untouched alongside new indexes).
+    await projects.createIndex({ projectId: 1 }, { unique: true });
+    await projects.createIndex({ ownerUserId: 1, ownerCompanyId: 1, updatedAt: -1 });
+    await projects.insertMany([
+      ...Array.from({ length: size.ownerTotal }, (_, i) => ({
+        ownerUserId: ownProjects.ownerUserId, ownerCompanyId: ownProjects.ownerCompanyId,
+        projectId: `mp-${i}`, name: `P${i}`, note: '', links: [],
+        updatedAt: new Date(2026, 0, 2, 0, 0, i % 60).toISOString(),
+        createdAt: new Date(2026, 0, 2).toISOString(),
+      })),
+      ...otherDocs(projectOthers, 'project', size.others, (i) => ({ projectId: `mp-other-${i}` })),
+    ]);
+    const explainSort = async (collection, filter, sort, limit = 0, projection = undefined) => {
+      let cursor = collection.find(filter, projection ? { projection } : {}).sort(sort);
+      if (limit > 0) cursor = cursor.limit(limit);
+      const explained = await cursor.explain('executionStats');
+      const stages = [];
+      let indexName = null;
+      const walk = (node) => {
+        if (!node) return;
+        if (node.stage) stages.push(node.stage);
+        if (node.indexName) indexName = node.indexName;
+        if (node.inputStage) walk(node.inputStage);
+        if (Array.isArray(node.inputStages)) node.inputStages.forEach(walk);
+      };
+      walk(explained.queryPlanner.winningPlan);
+      return {
+        stages: [...new Set(stages)],
+        indexName,
+        docsExamined: explained.executionStats.totalDocsExamined,
+        keysExamined: explained.executionStats.totalKeysExamined,
+        ms: explained.executionStats.executionTimeMillis,
+      };
+    };
+    const projectsBeforeFull = await explainSort(projects, ownProjects, { updatedAt: -1, projectId: -1 });
+    const projectsBefore = await explainSort(projects, ownProjects, { updatedAt: -1, projectId: -1 }, size.limit);
+    await Promise.all(WORKSPACE_PROJECT_INDEXES.map(({ key, options }) => projects.createIndex(key, options)));
+    // Idempotent second run must not conflict with either legacy or new indexes.
+    await Promise.all(WORKSPACE_PROJECT_INDEXES.map(({ key, options }) => projects.createIndex(key, options)));
+    const projectIndexNames = (await projects.listIndexes().toArray()).map((idx) => idx.name);
+    assert.ok(projectIndexNames.includes('ownerUserId_1_ownerCompanyId_1_updatedAt_-1'), 'legacy project index preserved');
+    assert.ok(projectIndexNames.includes('ownerUserId_1_ownerCompanyId_1_updatedAt_-1_projectId_-1'));
+
+    const projectsAfterFull = await explainSort(projects, ownProjects, { updatedAt: -1, projectId: -1 });
+    const projectsAfter = await explainSort(projects, ownProjects, { updatedAt: -1, projectId: -1 }, size.limit);
+
+    assert.ok(projectsBeforeFull.stages.includes('SORT'), JSON.stringify(projectsBeforeFull));
+    assert.ok(!projectsAfterFull.stages.includes('SORT'), JSON.stringify(projectsAfterFull));
+    assert.ok(projectsBefore.stages.includes('SORT'), JSON.stringify(projectsBefore));
+    assert.equal(projectsBefore.docsExamined, size.ownerTotal);
+    assert.ok(!projectsAfter.stages.includes('SORT'), JSON.stringify(projectsAfter));
+    assert.equal(projectsAfter.docsExamined, size.limit);
+
+    const ownSets = { ownerUserId: `u-ms-${stamp}`, ownerCompanyId: `c-ms-${stamp}` };
+    const sets = db.collection(`measure_sets_${stamp}`);
+    const setOthers = { ownerUserId: `u-ms-other-${stamp}`, ownerCompanyId: `c-ms-other-${stamp}` };
+    // Exact legacy HEAD indexes (left in place, non-destructive).
+    await sets.createIndex({ setId: 1 }, { unique: true });
+    await sets.createIndex({ ownerUserId: 1, ownerCompanyId: 1, updatedAt: -1 });
+    await sets.createIndex({ ownerUserId: 1, ownerCompanyId: 1, projectId: 1 });
+    const ownSetDocs = Array.from({ length: size.ownerTotal }, (_, i) => ({
+      ownerUserId: ownSets.ownerUserId, ownerCompanyId: ownSets.ownerCompanyId,
+      setId: `ms-${i}`, name: `S${i}`, note: '', query: { q: 'x' }, rows: [],
+      projectId: i < 100 ? 'mp-target' : `mp-other-${i}`,
+      updatedAt: new Date(2026, 0, 3, 0, 0, i % 60).toISOString(),
+      createdAt: new Date(2026, 0, 3).toISOString(),
+    }));
+    await sets.insertMany([
+      ...ownSetDocs,
+      ...otherDocs(setOthers, 'set', size.others, (_i) => ({ projectId: null })),
+    ]);
+    const setsBeforeFull = await explainSort(sets, ownSets, { updatedAt: -1, setId: -1 });
+    const filteredBeforeFull = await explainSort(sets, { ...ownSets, projectId: 'mp-target' }, { updatedAt: -1, setId: -1 });
+    const setsBefore = await explainSort(sets, ownSets, { updatedAt: -1, setId: -1 }, size.limit);
+    const filteredBefore = await explainSort(sets, { ...ownSets, projectId: 'mp-target' }, { updatedAt: -1, setId: -1 }, size.limit);
+    await Promise.all(WORKSPACE_SET_INDEXES.map(({ key, options }) => sets.createIndex(key, options)));
+    await Promise.all(WORKSPACE_SET_INDEXES.map(({ key, options }) => sets.createIndex(key, options)));
+    const setIndexNames = (await sets.listIndexes().toArray()).map((idx) => idx.name);
+    assert.ok(setIndexNames.includes('ownerUserId_1_ownerCompanyId_1_updatedAt_-1'), 'legacy set index preserved');
+    assert.ok(setIndexNames.includes('ownerUserId_1_ownerCompanyId_1_projectId_1'), 'legacy set projectId index preserved');
+    assert.ok(setIndexNames.includes('ownerUserId_1_ownerCompanyId_1_updatedAt_-1_setId_-1'));
+    assert.ok(setIndexNames.includes('ownerUserId_1_ownerCompanyId_1_projectId_1_updatedAt_-1_setId_-1'));
+
+    const setsAfterFull = await explainSort(sets, ownSets, { updatedAt: -1, setId: -1 });
+    const filteredAfterFull = await explainSort(sets, { ...ownSets, projectId: 'mp-target' }, { updatedAt: -1, setId: -1 });
+    const setsAfter = await explainSort(sets, ownSets, { updatedAt: -1, setId: -1 }, size.limit);
+    const filteredAfter = await explainSort(sets, { ...ownSets, projectId: 'mp-target' }, { updatedAt: -1, setId: -1 }, size.limit);
+
+    assert.ok(setsBeforeFull.stages.includes('SORT'), JSON.stringify(setsBeforeFull));
+    assert.ok(!setsAfterFull.stages.includes('SORT'), JSON.stringify(setsAfterFull));
+    assert.ok(filteredBeforeFull.stages.includes('SORT'), JSON.stringify(filteredBeforeFull));
+    assert.ok(!filteredAfterFull.stages.includes('SORT'), JSON.stringify(filteredAfterFull));
+    assert.ok(setsBefore.stages.includes('SORT'), JSON.stringify(setsBefore));
+    assert.equal(setsBefore.docsExamined, size.ownerTotal);
+    assert.ok(!setsAfter.stages.includes('SORT'), JSON.stringify(setsAfter));
+    assert.equal(setsAfter.docsExamined, size.limit);
+    assert.ok(filteredBefore.stages.includes('SORT'), JSON.stringify(filteredBefore));
+    assert.equal(filteredBefore.docsExamined, 100);
+    assert.ok(!filteredAfter.stages.includes('SORT'), JSON.stringify(filteredAfter));
+    assert.equal(filteredAfter.docsExamined, size.limit);
+
+    const ownSearches = { ownerUserId: `u-mc-${stamp}`, ownerCompanyId: `c-mc-${stamp}` };
+    const searches = db.collection(`measure_searches_${stamp}`);
+    const searchOthers = { ownerUserId: `u-mc-other-${stamp}`, ownerCompanyId: `c-mc-other-${stamp}` };
+    // Exact legacy HEAD indexes (unique identity + shorter sort index).
+    await searches.createIndex({ ownerUserId: 1, ownerCompanyId: 1, key: 1 }, { unique: true });
+    await searches.createIndex({ searchId: 1 }, { unique: true });
+    await searches.createIndex({ ownerUserId: 1, ownerCompanyId: 1, lastRunAt: -1 });
+    await searches.insertMany([
+      ...Array.from({ length: size.ownerTotal }, (_, i) => ({
+        ownerUserId: ownSearches.ownerUserId, ownerCompanyId: ownSearches.ownerCompanyId,
+        key: `k-${i}`, searchId: `search-${i}`, source: 'stock', mode: 'id', queries: ['CCO'],
+        lastRunAt: new Date(2026, 0, 4, 0, 0, i % 60).toISOString(), createdAt: new Date(2026, 0, 4).toISOString(),
+      })),
+      ...Array.from({ length: size.others }, (_, i) => ({
+        ownerUserId: searchOthers.ownerUserId, ownerCompanyId: searchOthers.ownerCompanyId,
+        key: `k-other-${i}`, searchId: `search-other-${i}`, source: 'stock', mode: 'id', queries: ['CCC'],
+        lastRunAt: new Date(2026, 0, 5, 0, 0, i % 60).toISOString(), createdAt: new Date(2026, 0, 5).toISOString(),
+      })),
+    ]);
+    const searchLimit = 20;
+    const searchesBefore = await explainSort(searches, ownSearches, { lastRunAt: -1, searchId: -1 }, searchLimit);
+    const pruneBefore = await explainSort(searches, ownSearches, { lastRunAt: 1, searchId: 1 }, 5, { _id: 1 });
+    await Promise.all(COMPOUND_SEARCH_INDEXES.map(({ key, options }) => searches.createIndex(key, options)));
+    await Promise.all(COMPOUND_SEARCH_INDEXES.map(({ key, options }) => searches.createIndex(key, options)));
+    const searchIndexNames = (await searches.listIndexes().toArray()).map((idx) => idx.name);
+    assert.ok(searchIndexNames.includes('ownerUserId_1_ownerCompanyId_1_lastRunAt_-1'), 'legacy search index preserved');
+    assert.ok(searchIndexNames.includes('ownerUserId_1_ownerCompanyId_1_lastRunAt_-1_searchId_-1'));
+
+    const searchesAfter = await explainSort(searches, ownSearches, { lastRunAt: -1, searchId: -1 }, searchLimit);
+    const pruneAfter = await explainSort(searches, ownSearches, { lastRunAt: 1, searchId: 1 }, 5, { _id: 1 });
+
+    assert.ok(searchesBefore.stages.includes('SORT'), JSON.stringify(searchesBefore));
+    assert.equal(searchesBefore.docsExamined, size.ownerTotal);
+    assert.ok(!searchesAfter.stages.includes('SORT'), JSON.stringify(searchesAfter));
+    assert.equal(searchesAfter.docsExamined, searchLimit);
+    assert.ok(pruneBefore.stages.includes('SORT'), JSON.stringify(pruneBefore));
+    assert.ok(!pruneAfter.stages.includes('SORT'), JSON.stringify(pruneAfter));
+    assert.equal(pruneAfter.docsExamined, 5);
+
+    console.log(`  measure projects (all ${size.ownerTotal}): before ${JSON.stringify(projectsBeforeFull.stages)} -> after ${JSON.stringify(projectsAfterFull.stages)} [${projectsAfterFull.indexName}]`);
+    console.log(`  measure projects (top ${size.limit}): before ${JSON.stringify(projectsBefore)} -> after ${JSON.stringify(projectsAfter)}`);
+    console.log(`  measure sets (all ${size.ownerTotal}): before ${JSON.stringify(setsBeforeFull.stages)} -> after ${JSON.stringify(setsAfterFull.stages)} [${setsAfterFull.indexName}]`);
+    console.log(`  measure sets (top ${size.limit}): before ${JSON.stringify(setsBefore)} -> after ${JSON.stringify(setsAfter)}`);
+    console.log(`  measure filtered sets (all 100): before ${JSON.stringify(filteredBeforeFull.stages)} -> after ${JSON.stringify(filteredAfterFull.stages)} [${filteredAfterFull.indexName}]`);
+    console.log(`  measure filtered sets (top ${size.limit}): before ${JSON.stringify(filteredBefore)} -> after ${JSON.stringify(filteredAfter)}`);
+    console.log(`  measure searches (top ${searchLimit}): before ${JSON.stringify(searchesBefore)} -> after ${JSON.stringify(searchesAfter)}`);
+    console.log(`  measure searches prune (oldest 5): before ${JSON.stringify(pruneBefore)} -> after ${JSON.stringify(pruneAfter)}`);
+  });
+
   await check('storage failures are 503 without database details and never 401', async () => {
     const failing = express();
     failing.use(express.json());
@@ -677,6 +1178,37 @@ try {
       freshServer.close();
       assert.deepEqual(response, { projects: [] });
     });
+    await check('demo store summary endpoints match the Atlas compact contract', async () => {
+      const project = (await demoCall('lone', 'POST', '/projects', {
+        name: 'Summary project', note: 'note', links: [{ label: 'Home', url: '/dashboard/simulation' }],
+      })).body.project;
+      const set = (await demoCall('lone', 'POST', '/sets', {
+        name: 'Summary set',
+        projectId: project.id,
+        query: { source: 'stock', queries: ['CCO'], rowLabels: [['A', 'B'], ['C']] },
+        rows: [{ id: 'R1', collection: 'stock' }, { id: 'R2', collection: 'open' }],
+      })).body.set;
+      const projects = await demoCall('lone', 'GET', '/projects?summary=1');
+      const projectSummary = projects.body.projects.find((entry) => entry.id === project.id);
+      assert.deepEqual(Object.keys(projectSummary).sort(), ['createdAt', 'id', 'name', 'note', 'updatedAt']);
+      assert.equal('links' in projectSummary, false);
+      const sets = await demoCall('lone', 'GET', `/sets?projectId=${encodeURIComponent(project.id)}&summary=1`);
+      assert.equal(sets.body.sets.length, 1);
+      const item = sets.body.sets[0];
+      assert.deepEqual(Object.keys(item).sort(), [
+        'createdAt', 'hasQuery', 'id', 'name', 'note', 'projectId', 'rowCount', 'rowLabels', 'updatedAt',
+      ]);
+      assert.equal(item.rowCount, 2);
+      assert.equal(item.hasQuery, true);
+      assert.deepEqual(item.rowLabels, ['A', 'B', 'C']);
+      assert.equal(item.projectId, project.id);
+      assert.equal('rows' in item, false);
+      assert.equal('query' in item, false);
+      const full = await demoCall('lone', 'GET', '/sets');
+      assert.equal(full.body.sets.find((entry) => entry.id === set.id).rows.length, 2);
+      await demoCall('lone', 'DELETE', `/sets/${set.id}`);
+      await demoCall('lone', 'DELETE', `/projects/${project.id}`);
+    });
   } finally {
     demoServer.close();
   }
@@ -697,4 +1229,375 @@ try {
   server.close();
   await mongo.close();
   await memory.stop();
+}
+
+// ---------------------------------------------------------------------------
+// Production and full staging write the same Atlas records from separate
+// application processes. Two MongoClients against an ephemeral single-node
+// replica set model that: each store owns its own connection, so only the
+// transactional owner guard (not the in-process lock) can serialize them.
+// ---------------------------------------------------------------------------
+console.log('\nCross-process writes (ephemeral replica set, two store instances):');
+const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+const raceUri = replSet.getUri('workspace_race');
+const raceClientA = await new MongoClient(raceUri).connect();
+const raceClientB = await new MongoClient(raceUri).connect();
+const raceProjectsA = raceClientA.db().collection('workspace_projects');
+const raceSetsA = raceClientA.db().collection('workspace_sets');
+const raceProjectsB = raceClientB.db().collection('workspace_projects');
+const raceSetsB = raceClientB.db().collection('workspace_sets');
+const storeA = new MongoWorkspaceStore(() => raceProjectsA, () => raceSetsA, { getClient: () => raceClientA });
+const storeB = new MongoWorkspaceStore(() => raceProjectsB, () => raceSetsB, { getClient: () => raceClientB });
+const raceUser = { userId: 'u-race', username: 'race', companyId: 'c-race' };
+const raceSetPayload = (projectId = null) => ({
+  name: 'Race set',
+  note: 'race note',
+  projectId,
+  query: { source: 'stock', queries: ['CCO'] },
+  rows: [{ id: 'R1', collection: 'stock' }],
+});
+const seededProject = (ownerId, companyId, i) => ({
+  ownerUserId: ownerId,
+  ownerCompanyId: companyId,
+  projectId: `seed-${ownerId}-${i}`,
+  name: `P${i}`,
+  note: '',
+  links: [],
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+});
+const seededSet = (ownerId, companyId, i) => ({
+  ownerUserId: ownerId,
+  ownerCompanyId: companyId,
+  setId: `seed-${ownerId}-${i}`,
+  name: `S${i}`,
+  note: '',
+  projectId: null,
+  query: { q: 'x' },
+  rows: [],
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+});
+
+try {
+  await check('replica-set store detects transactions mode without admin DB and places guards in app DB', async () => {
+    assert.equal(await storeA.ready(), 'transactions');
+    assert.equal(await storeB.ready(), 'transactions');
+    assert.equal(await raceClientA.db().collection('workspace_guards').countDocuments(), 0);
+    const project = await storeA.createProject({ user: raceUser, payload: { name: 'Guard check' } });
+    const guardId = JSON.stringify([raceUser.userId, raceUser.companyId]);
+    const guard = await raceClientA.db().collection('workspace_guards').findOne({ _id: guardId });
+    assert.ok(guard, 'owner guard document was created');
+    assert.ok(guard.version >= 1);
+    await storeA.deleteProject({ user: raceUser, id: project.id });
+    assert.ok((await raceClientA.db().collection('workspace_guards').findOne({ _id: guardId })).version > guard.version);
+
+    // Custom named DB + forbidden `.admin()` verifies guards follow projects.dbName
+    // and never assume admin or default-DB privileges.
+    let adminCalls = 0;
+    const customDb = raceClientA.db('workspace_custom_db');
+    const customProjects = customDb.collection('workspace_projects');
+    const customSets = customDb.collection('workspace_sets');
+    const restrictedClient = {
+      topology: raceClientA.topology,
+      startSession: () => raceClientA.startSession(),
+      db(name) {
+        const target = raceClientA.db(name);
+        return {
+          admin() { adminCalls += 1; throw new Error('admin DB forbidden'); },
+          command(cmd) { return target.command(cmd); },
+          collection(col) { return target.collection(col); },
+        };
+      },
+    };
+    const customStore = new MongoWorkspaceStore(() => customProjects, () => customSets, { getClient: () => restrictedClient });
+    assert.equal(await customStore.ready(), 'transactions');
+    assert.equal(adminCalls, 0);
+    const customUser = { userId: 'u-custom', username: 'custom', companyId: 'c-custom' };
+    const created = await customStore.createProject({ user: customUser, payload: { name: 'Custom DB proj' } });
+    const customGuard = await customDb.collection('workspace_guards')
+      .findOne({ _id: JSON.stringify([customUser.userId, customUser.companyId]) });
+    assert.ok(customGuard, 'guard stored in custom app DB');
+    assert.equal(
+      await raceClientA.db().collection('workspace_guards').findOne({ _id: JSON.stringify([customUser.userId, customUser.companyId]) }),
+      null,
+      'guard not leaked into default DB'
+    );
+    await customStore.deleteProject({ user: customUser, id: created.id });
+  });
+
+  await check('parallel project creates across two store instances obey the cap', async () => {
+    const owner = { userId: 'u-race-cap-proj', username: 'rcp', companyId: 'c-race-cap-proj' };
+    await raceProjectsA.insertMany(Array.from({ length: WORKSPACE_MAX_PROJECTS - 1 }, (_, i) =>
+      seededProject(owner.userId, owner.companyId, i)));
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+      (i % 2 === 0 ? storeA : storeB).createProject({ user: owner, payload: { name: `Race ${i}` } })
+        .then(() => ({ status: 201 }))
+        .catch((error) => ({ status: error.status, code: error.code }))));
+    assert.equal(results.filter((result) => result.status === 201).length, 1, JSON.stringify(results));
+    assert.equal(results.filter((result) => result.status === 409 && result.code === 'WORKSPACE_LIMIT_REACHED').length, 5);
+    assert.equal(
+      await raceProjectsA.countDocuments({ ownerUserId: owner.userId, ownerCompanyId: owner.companyId }),
+      WORKSPACE_MAX_PROJECTS
+    );
+  });
+
+  await check('parallel set creates across two store instances obey the cap', async () => {
+    const owner = { userId: 'u-race-cap-set', username: 'rcs', companyId: 'c-race-cap-set' };
+    await raceSetsA.insertMany(Array.from({ length: WORKSPACE_MAX_SETS - 1 }, (_, i) =>
+      seededSet(owner.userId, owner.companyId, i)));
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+      (i % 2 === 0 ? storeA : storeB).createSet({ user: owner, payload: raceSetPayload() })
+        .then(() => ({ status: 201 }))
+        .catch((error) => ({ status: error.status, code: error.code }))));
+    assert.equal(results.filter((result) => result.status === 201).length, 1, JSON.stringify(results));
+    assert.equal(results.filter((result) => result.status === 409 && result.code === 'WORKSPACE_LIMIT_REACHED').length, 5);
+    assert.equal(
+      await raceSetsA.countDocuments({ ownerUserId: owner.userId, ownerCompanyId: owner.companyId }),
+      WORKSPACE_MAX_SETS
+    );
+  });
+
+  await check('concurrent PATCHes across two instances cannot empty a set on replica set', async () => {
+    for (let i = 0; i < 6; i += 1) {
+      const set = await storeA.createSet({
+        user: raceUser,
+        payload: {
+          name: `Cross-process empty race ${i}`,
+          query: { source: 'stock', queries: ['CCO'] },
+          rows: [{ id: `XR-${i}`, collection: 'stock' }],
+        },
+      });
+      const [clearedRows, clearedQuery] = await Promise.allSettled([
+        storeA.updateSet({ user: raceUser, id: set.id, payload: { rows: [] } }),
+        storeB.updateSet({ user: raceUser, id: set.id, payload: { query: {} } }),
+      ]);
+      const statuses = [clearedRows, clearedQuery].map((r) => (r.status === 'fulfilled' ? 200 : r.reason.status)).sort();
+      assert.deepEqual(statuses, [200, 400]);
+      const final = await storeA.getSet({ user: raceUser, id: set.id });
+      assert.ok(final.rows.length > 0 || Object.keys(final.query).length > 0);
+      await storeA.deleteSet({ user: raceUser, id: set.id });
+    }
+  });
+
+  await check('project delete racing a set create across instances never leaves a dangling link', async () => {
+    for (let i = 0; i < 8; i += 1) {
+      const project = await storeA.createProject({ user: raceUser, payload: { name: `Delete race ${i}` } });
+      const [created, deleted] = await Promise.allSettled([
+        storeB.createSet({ user: raceUser, payload: raceSetPayload(project.id) }),
+        storeA.deleteProject({ user: raceUser, id: project.id }),
+      ]);
+      if (created.status === 'fulfilled') {
+        assert.equal(deleted.status, 'rejected', `iteration ${i}: delete must be refused`);
+        assert.equal(deleted.reason.status, 409);
+        assert.equal(deleted.reason.code, 'WORKSPACE_PROJECT_NOT_EMPTY');
+        assert.ok(await storeA.getProject({ user: raceUser, id: project.id }));
+        const stored = await storeA.getSet({ user: raceUser, id: created.value.id });
+        assert.equal(stored.projectId, project.id);
+        await storeA.deleteSet({ user: raceUser, id: created.value.id });
+        assert.equal(await storeA.deleteProject({ user: raceUser, id: project.id }), true);
+      } else {
+        assert.equal(created.reason.status, 400, `iteration ${i}: ${created.reason.message}`);
+        assert.equal(created.reason.code, 'WORKSPACE_PROJECT_NOT_FOUND');
+        assert.equal(deleted.status, 'fulfilled');
+        assert.equal(deleted.value, true);
+        assert.equal(await storeA.getProject({ user: raceUser, id: project.id }), null);
+        assert.equal(await raceSetsA.countDocuments({
+          ownerUserId: raceUser.userId, ownerCompanyId: raceUser.companyId, projectId: project.id,
+        }), 0);
+      }
+    }
+  });
+
+  await check('project delete racing a set move leaves no dangling link and no partial name/note', async () => {
+    for (let i = 0; i < 8; i += 1) {
+      const project = await storeA.createProject({ user: raceUser, payload: { name: `Move race ${i}` } });
+      const set = await storeA.createSet({
+        user: raceUser,
+        payload: {
+          name: 'Before',
+          note: 'before note',
+          projectId: null,
+          query: { source: 'stock', queries: ['CCO'] },
+          rows: [{ id: 'R1', collection: 'stock' }],
+        },
+      });
+      const [moved, deleted] = await Promise.allSettled([
+        storeB.updateSet({
+          user: raceUser,
+          id: set.id,
+          payload: { projectId: project.id, name: 'After', note: 'after note' },
+        }),
+        storeA.deleteProject({ user: raceUser, id: project.id }),
+      ]);
+      const after = await storeA.getSet({ user: raceUser, id: set.id });
+      if (moved.status === 'fulfilled') {
+        assert.equal(deleted.status, 'rejected', `iteration ${i}: delete must be refused`);
+        assert.equal(deleted.reason.status, 409);
+        assert.equal(deleted.reason.code, 'WORKSPACE_PROJECT_NOT_EMPTY');
+        assert.ok(await storeA.getProject({ user: raceUser, id: project.id }));
+        assert.equal(after.projectId, project.id);
+        assert.equal(after.name, 'After');
+        assert.equal(after.note, 'after note');
+        await storeA.deleteSet({ user: raceUser, id: set.id });
+        assert.equal(await storeA.deleteProject({ user: raceUser, id: project.id }), true);
+      } else {
+        assert.equal(moved.reason.status, 400, `iteration ${i}: ${moved.reason.message}`);
+        assert.equal(moved.reason.code, 'WORKSPACE_PROJECT_NOT_FOUND');
+        assert.equal(deleted.status, 'fulfilled');
+        assert.equal(deleted.value, true);
+        assert.equal(await storeA.getProject({ user: raceUser, id: project.id }), null);
+        assert.equal(after.projectId, null);
+        assert.equal(after.name, 'Before');
+        assert.equal(after.note, 'before note');
+        assert.deepEqual(after.rows, [{ id: 'R1', collection: 'stock' }]);
+        await storeA.deleteSet({ user: raceUser, id: set.id });
+      }
+    }
+  });
+
+  await check('deterministic write-skew barrier: overlapping snapshot tx cannot breach cap, orphan set, or partially patch move', async () => {
+    const guardsCol = raceClientA.db().collection('workspace_guards');
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const runHeldTx = async (guardId, mutate) => {
+      let locked;
+      const lockedPromise = new Promise((resolve) => { locked = resolve; });
+      const session = raceClientA.startSession();
+      const txPromise = (async () => {
+        try {
+          await session.withTransaction(async () => {
+            await guardsCol.updateOne(
+              { _id: guardId },
+              { $inc: { version: 1 }, $set: { touchedAt: new Date().toISOString() } },
+              { session }
+            );
+            await mutate(session);
+            locked();
+            // Hold the guard lock across an overlap window so the competing
+            // storeB write starts while our uncommitted change is invisible to
+            // a stale snapshot; without the guard, storeB would commit write skew.
+            await sleep(120);
+          }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary' });
+        } finally {
+          await session.endSession();
+        }
+      })();
+      await lockedPromise;
+      return txPromise;
+    };
+
+    // 1) Cap write-skew barrier: TxA inserts project #200 while paused; storeB
+    // starts concurrently and MUST conflict, retry after TxA commits, and fail 409.
+    const capOwner = { userId: 'u-skew-cap', username: 'skewcap', companyId: 'c-skew-cap' };
+    const capGuardId = JSON.stringify([capOwner.userId, capOwner.companyId]);
+    await raceProjectsA.insertMany(Array.from({ length: WORKSPACE_MAX_PROJECTS - 1 }, (_, i) =>
+      seededProject(capOwner.userId, capOwner.companyId, i)));
+    await guardsCol.updateOne({ _id: capGuardId }, { $setOnInsert: { ownerUserId: capOwner.userId, ownerCompanyId: capOwner.companyId, version: 0 } }, { upsert: true });
+    const capTx = runHeldTx(capGuardId, async (session) => {
+      await raceProjectsA.insertOne(seededProject(capOwner.userId, capOwner.companyId, WORKSPACE_MAX_PROJECTS), { session });
+    });
+    const capContender = storeB.createProject({ user: capOwner, payload: { name: 'Skew overflow' } })
+      .then(() => ({ status: 201 }))
+      .catch((error) => ({ status: error.status, code: error.code }));
+    const [, capResult] = await Promise.all([capTx, capContender]);
+    assert.deepEqual(capResult, { status: 409, code: 'WORKSPACE_LIMIT_REACHED' });
+    assert.equal(await raceProjectsA.countDocuments({ ownerUserId: capOwner.userId, ownerCompanyId: capOwner.companyId }), WORKSPACE_MAX_PROJECTS);
+
+    // 2) Delete-vs-move write-skew barrier: TxA deletes project P while paused
+    // (P is still visible to stale snapshots); storeB tries to move set S into P
+    // with new name/note/rows and MUST reject 400 with zero partial mutation.
+    const skewUser = { userId: 'u-skew-ref', username: 'skewref', companyId: 'c-skew-ref' };
+    const refGuardId = JSON.stringify([skewUser.userId, skewUser.companyId]);
+    const proj1 = await storeA.createProject({ user: skewUser, payload: { name: 'Skew target 1' } });
+    const set1 = await storeA.createSet({
+      user: skewUser,
+      payload: {
+        name: 'Intact name',
+        note: 'Intact note',
+        projectId: null,
+        query: { source: 'stock', queries: ['CCO'] },
+        rows: [{ id: 'ORIG', collection: 'stock' }],
+      },
+    });
+    const moveTx = runHeldTx(refGuardId, async (session) => {
+      await raceProjectsA.deleteOne({ ownerUserId: skewUser.userId, ownerCompanyId: skewUser.companyId, projectId: proj1.id }, { session });
+    });
+    const moveContender = storeB.updateSet({
+      user: skewUser,
+      id: set1.id,
+      payload: {
+        projectId: proj1.id,
+        name: 'Partial name',
+        note: 'Partial note',
+        rows: [{ id: 'NEW', collection: 'stock' }],
+      },
+    })
+      .then(() => ({ status: 200 }))
+      .catch((error) => ({ status: error.status, code: error.code }));
+    const [, moveResult] = await Promise.all([moveTx, moveContender]);
+    assert.deepEqual(moveResult, { status: 400, code: 'WORKSPACE_PROJECT_NOT_FOUND' });
+    assert.equal(await storeA.getProject({ user: skewUser, id: proj1.id }), null);
+    const setAfterMove = await storeA.getSet({ user: skewUser, id: set1.id });
+    assert.equal(setAfterMove.projectId, null);
+    assert.equal(setAfterMove.name, 'Intact name');
+    assert.equal(setAfterMove.note, 'Intact note');
+    assert.deepEqual(setAfterMove.rows, [{ id: 'ORIG', collection: 'stock' }]);
+    assert.equal(setAfterMove.updatedAt, set1.updatedAt);
+
+    // 3) Delete-vs-createSet write-skew barrier: TxA deletes project P2 while
+    // paused; storeB tries to create a set linked to P2 and MUST reject 400
+    // with zero orphaned sets.
+    const proj2 = await storeA.createProject({ user: skewUser, payload: { name: 'Skew target 2' } });
+    const createTx = runHeldTx(refGuardId, async (session) => {
+      await raceProjectsA.deleteOne({ ownerUserId: skewUser.userId, ownerCompanyId: skewUser.companyId, projectId: proj2.id }, { session });
+    });
+    const createContender = storeB.createSet({ user: skewUser, payload: raceSetPayload(proj2.id) })
+      .then(() => ({ status: 201 }))
+      .catch((error) => ({ status: error.status, code: error.code }));
+    const [, createResult] = await Promise.all([createTx, createContender]);
+    assert.deepEqual(createResult, { status: 400, code: 'WORKSPACE_PROJECT_NOT_FOUND' });
+    assert.equal(await raceSetsA.countDocuments({ ownerUserId: skewUser.userId, ownerCompanyId: skewUser.companyId, projectId: proj2.id }), 0);
+  });
+
+  await check('guard self-heals if removed externally and never silently downgrades on tx failure', async () => {
+    const healUser = { userId: 'u-heal', username: 'heal', companyId: 'c-heal' };
+    const healGuardId = JSON.stringify([healUser.userId, healUser.companyId]);
+    const p1 = await storeA.createProject({ user: healUser, payload: { name: 'Before guard drop' } });
+    // Simulate external deletion of the guard doc while cached in knownGuards.
+    await raceClientA.db().collection('workspace_guards').deleteOne({ _id: healGuardId });
+    const p2 = await storeA.createProject({ user: healUser, payload: { name: 'After guard drop' } });
+    assert.ok(p2.id);
+    assert.ok(await raceClientA.db().collection('workspace_guards').findOne({ _id: healGuardId }));
+    await storeA.deleteProject({ user: healUser, id: p1.id });
+    await storeA.deleteProject({ user: healUser, id: p2.id });
+
+    // A failing guard collection inside transactions mode must surface an error
+    // rather than silently retrying outside a transaction.
+    let writeCount = 0;
+    const brokenGuardStore = new MongoWorkspaceStore(() => raceProjectsA, () => raceSetsA, {
+      getClient: () => raceClientA,
+      getGuards: () => ({
+        updateOne: async (_filter, _update, opts) => {
+          if (opts?.session) {
+            writeCount += 1;
+            throw new Error('simulated tx failure');
+          }
+          return { matchedCount: 1, upsertedCount: 0 };
+        },
+      }),
+    });
+    assert.equal(await brokenGuardStore.ready(), 'transactions');
+    await assert.rejects(
+      () => brokenGuardStore.createProject({ user: healUser, payload: { name: 'Must fail' } }),
+      /simulated tx failure/
+    );
+    assert.equal(writeCount, 1);
+    assert.equal(await raceProjectsA.countDocuments({ ownerUserId: healUser.userId, ownerCompanyId: healUser.companyId, name: 'Must fail' }), 0);
+  });
+
+  console.log(`\nworkspace (replica set): ${passed} total passed`);
+} finally {
+  await raceClientA.close();
+  await raceClientB.close();
+  await replSet.stop();
 }

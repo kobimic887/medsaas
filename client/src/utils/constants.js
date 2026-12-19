@@ -4,7 +4,22 @@ import {
   API_HOSTNAME as RESOLVED_API_HOSTNAME,
   API_PORT as RESOLVED_API_PORT,
 } from './api.js';
-import { clearViewerStorage } from './viewerStorage.js';
+import {
+  ACCESS_TOKEN_KEY,
+  AUTH_TOKEN_KEY,
+  LEGACY_USER_KEY,
+  USER_STORAGE_KEY,
+  decodeTokenPayload,
+  getStoredTokenFrom,
+  isTokenUnexpired,
+  resetTokenValidationCache,
+} from './authSession.js';
+import { clearCommandPaletteStorage, takeQueuedHomeSearchFocus } from './commandPaletteStorage.js';
+import { clearResultViewStorage } from './resultViewStorage.js';
+import { clearSessionHandoffQueues } from './sessionQueues.js';
+import { clearViewerHandoffFlag, clearViewerStorage } from './viewerStorage.js';
+
+export { decodeTokenPayload };
 
 // Utility function to check if running on localhost
 export const isLocalhost = () => {
@@ -15,45 +30,46 @@ export const isLocalhost = () => {
 
 // Utility function to get auth token
 export const getAuthToken = () => {
-  // Try both token names
-  return localStorage.getItem('access_token') || localStorage.getItem('auth_token');
-};
-
-// Decode a JWT payload without verifying the signature (client-side only — used
-// purely to read `exp` so we don't mount authed pages with an already-dead token).
-export const decodeTokenPayload = (token) => {
-  if (!token || typeof token !== 'string') return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  try {
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const json = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
+  return getStoredTokenFrom();
 };
 
 // True if a token exists and its `exp` is in the future (with a small skew margin).
 export const hasValidToken = () => {
-  const payload = decodeTokenPayload(getAuthToken());
-  if (!payload || typeof payload.exp !== 'number') return false;
-  // 10s skew so a token that's about to expire is treated as already dead.
-  return payload.exp * 1000 > Date.now() + 10_000;
+  return isTokenUnexpired(getAuthToken());
+};
+
+// Clear per-tab private state (sessionStorage + in-memory handoff queues + validation
+// cache) without touching shared localStorage. Used when another tab switches accounts.
+export const clearTabPrivateStorage = () => {
+  clearViewerHandoffFlag();
+  clearResultViewStorage();
+  clearSessionHandoffQueues();
+  takeQueuedHomeSearchFocus();
+  resetTokenValidationCache();
+};
+
+// Clear all client storage scoped to an authenticated session (viewer bundles,
+// command palette recents, pinned comparison baselines, handoff queues, and
+// token validation cache). Viewer TTL expiry calls clearViewerStorage() directly
+// and never runs this.
+export const clearSessionClientStorage = () => {
+  clearViewerStorage();
+  clearCommandPaletteStorage();
+  clearTabPrivateStorage();
 };
 
 // Remove every auth-related key. Mirrors AuthContext.logout() for use outside React.
+// Removing `user_info` first lets other tabs detect logout on the very first storage event.
 export const clearAuthStorage = () => {
-  clearViewerStorage();
-  localStorage.removeItem('user_info');
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('auth_token');
-  localStorage.removeItem('user'); // legacy key
+  clearSessionClientStorage();
+  try {
+    localStorage.removeItem(USER_STORAGE_KEY);
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_USER_KEY);
+  } catch {
+    // Ignore restricted browser storage errors.
+  }
 };
 
 export const API_CONFIG = {

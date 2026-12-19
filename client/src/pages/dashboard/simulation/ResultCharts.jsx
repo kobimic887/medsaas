@@ -1,9 +1,11 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { BookmarkIcon, CheckCircleIcon, FunnelIcon } from '@heroicons/react/24/outline';
 import {
+  buildComparisonViewModel,
   buildMultiCohortHistogram,
   buildScatterDataset,
-} from './resultAnalytics';
+  resolveChartFieldIds,
+} from './resultChartData';
 import { formatNumericMetric, numericFieldUnit } from './resultTableColumns';
 
 function formatAxisTick(value, decimals = 2) {
@@ -594,12 +596,18 @@ function PropertyScatterCard({
 }
 
 export default function ResultCharts({
-  cohorts,
+  cohorts: providedCohorts = null,
   comparisonMode,
   onComparisonModeChange,
-  comparisonOptions,
-  comparisonSummary,
+  comparisonOptions: providedComparisonOptions = null,
+  comparisonSummary: providedComparisonSummary = null,
   numericFields,
+  descriptorsBySmiles = null,
+  selectedMolecules = null,
+  moleculeSelectionId = null,
+  searchSource = 'stock',
+  searchType = 'similarity',
+  macrocycleLabel = '',
   histogramFieldId,
   onHistogramFieldChange,
   scatterXFieldId,
@@ -621,6 +629,46 @@ export default function ResultCharts({
   onPinBaseline,
 }) {
   const uid = useId();
+
+  const computedComparison = useMemo(() => {
+    if (providedCohorts && providedComparisonOptions && providedComparisonSummary) return null;
+    return buildComparisonViewModel({
+      topMolecules,
+      filteredIndices,
+      numericFields,
+      descriptorsBySmiles,
+      selectedMolecules,
+      moleculeSelectionId,
+      currency,
+      searchType,
+      searchSource,
+      macrocycleLabel,
+      smartsSnapshot,
+      comparisonMode,
+      activeBaseline: pinnedBaseline,
+    });
+  }, [
+    providedCohorts, providedComparisonOptions, providedComparisonSummary,
+    topMolecules, filteredIndices, numericFields, descriptorsBySmiles,
+    selectedMolecules, moleculeSelectionId, currency, searchType,
+    searchSource, macrocycleLabel, smartsSnapshot, comparisonMode, pinnedBaseline,
+  ]);
+
+  const cohorts = providedCohorts || computedComparison?.cohorts || [];
+  const comparisonOptions = providedComparisonOptions || computedComparison?.comparisonOptions || [];
+  const comparisonSummary = providedComparisonSummary || computedComparison?.comparisonSummary || { cohorts: [], metrics: [] };
+  const effectiveComparisonMode = computedComparison ? computedComparison.effectiveComparisonMode : comparisonMode;
+
+  useEffect(() => {
+    if (computedComparison && computedComparison.effectiveComparisonMode !== comparisonMode) {
+      onComparisonModeChange?.(computedComparison.effectiveComparisonMode);
+    }
+  }, [computedComparison, comparisonMode, onComparisonModeChange]);
+
+  const resolvedAxes = useMemo(
+    () => resolveChartFieldIds(numericFields, { histogramFieldId, scatterXFieldId, scatterYFieldId }),
+    [numericFields, histogramFieldId, scatterXFieldId, scatterYFieldId],
+  );
 
   // Compute SMARTS match breakdown for currently filtered rows when SMARTS is active.
   const smartsBreakdown = useMemo(() => {
@@ -654,7 +702,7 @@ export default function ResultCharts({
           </label>
           <select
             id={`${uid}-compare`}
-            value={comparisonMode}
+            value={effectiveComparisonMode}
             onChange={(e) => onComparisonModeChange(e.target.value)}
             className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
           >
@@ -695,7 +743,7 @@ export default function ResultCharts({
         <DistributionHistogramCard
           cohorts={cohorts}
           numericFields={numericFields}
-          metricId={histogramFieldId}
+          metricId={resolvedAxes.histogramFieldId}
           onMetricChange={onHistogramFieldChange}
           currency={currency}
           onApplyBinFilter={onApplyBinFilter}
@@ -704,8 +752,8 @@ export default function ResultCharts({
         <PropertyScatterCard
           cohorts={cohorts}
           numericFields={numericFields}
-          xFieldId={scatterXFieldId}
-          yFieldId={scatterYFieldId}
+          xFieldId={resolvedAxes.scatterXFieldId}
+          yFieldId={resolvedAxes.scatterYFieldId}
           onXChange={onScatterXFieldChange}
           onYChange={onScatterYFieldChange}
           currency={currency}

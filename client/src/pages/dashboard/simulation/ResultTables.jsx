@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EyeIcon } from '@heroicons/react/24/outline';
 import { ShoppingCartIcon } from '@heroicons/react/24/solid';
 import { PolarSurfaceValue } from '@/components/CompoundDescriptorCells';
@@ -17,18 +17,12 @@ import {
   shouldRevealMoreOnScroll,
 } from './progressiveRows';
 import {
-  COHORT_PALETTE,
-  buildChartItems,
-  buildComparisonSummary,
-  buildMultiCohortHistogram,
-  buildScatterDataset,
-  createBaselineSnapshot,
   describeSearchSource,
   filterAndSortIndices,
   readPinnedBaseline,
   rowSmiles,
   writePinnedBaseline,
-} from './resultAnalytics';
+} from './resultTableCore';
 import {
   TABLE_FAMILIES,
   defaultColumnLayout,
@@ -47,6 +41,8 @@ import { useResultDescriptors } from './useResultDescriptors';
 import { ConfigurableTableHead, OpenOptionalCell, OwnedOptionalCell } from './ResultCells';
 import { ResultToolbar } from './ResultToolbar';
 import './resultViews.css';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const LazyResultCharts = lazy(() => import('./ResultCharts'));
 const LazyResultReportModal = lazy(() => import('./ResultReportModal'));
@@ -146,7 +142,7 @@ const formatSnapshotMg = (value) => {
 export const OwnedResultRow = memo(function OwnedResultRow({
   mol, idx, code, mixed, checked, expanded, amountMg, searchType, smartsSnapshot,
   handleCheckboxChange, structurePreviewTrigger, showMessage, onSelectPack,
-  visibleColumns, currency, descriptor,
+  visibleColumns, currency, descriptor, descriptorRetryKey = 0,
 }) {
   const collection = mol.isStockRow ? 'stock' : mol.macrocycleSource;
   const madeToOrder = collection === 'virtual' || collection === 'smallvirtual';
@@ -191,7 +187,7 @@ export const OwnedResultRow = memo(function OwnedResultRow({
           </td>
         );
       case 'tpsa':
-        return <td key="tpsa" className="px-3 py-2.5"><PolarSurfaceValue smiles={mol.SMILES_STRING} /></td>;
+        return <td key="tpsa" className="px-3 py-2.5"><PolarSurfaceValue smiles={mol.SMILES_STRING} key={descriptorRetryKey} /></td>;
       case 'similarity':
         return (
           <td key="similarity" className="px-3 py-2.5" title={mol.SIMILARITY == null ? undefined : `Similarity: ${mol.SIMILARITY}`}>
@@ -208,6 +204,7 @@ export const OwnedResultRow = memo(function OwnedResultRow({
             currency={activeCurrency}
             descriptor={descriptor}
             smartsSnapshot={smartsSnapshot}
+            retryGeneration={descriptorRetryKey}
           />
         );
     }
@@ -449,7 +446,7 @@ export function OpenResults({
   moleculeLimit, showClipboardConfirmation, showMessage, ownedSearchSummary, openExportKind,
   downloadOpenExport, structurePreviewTrigger, previewExpanded, smartsSnapshot,
   moleculeSelectionId, visibleColumns = null, sort = null, onToggleSort = null,
-  orderedIndices = null, descriptorsBySmiles = null,
+  orderedIndices = null, descriptorsBySmiles = null, descriptorRetryKey = 0,
   renderedCount = null, totalCount = null, onRevealMore = null, active = true, scrollResetKey = 0,
   emptyFilteredMessage = '', onClearFilters = null,
 }) {
@@ -628,11 +625,11 @@ export function OpenResults({
                     </td>
                   );
                 case 'tpsa':
-                  return <td key="tpsa" className="px-3 py-2.5"><PolarSurfaceValue smiles={openSmiles} /></td>;
+                  return <td key="tpsa" className="px-3 py-2.5"><PolarSurfaceValue smiles={openSmiles} key={descriptorRetryKey} /></td>;
                 case 'source':
                   return <td key="source" className="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">{mol.sourceLabel || "ChEMBL"}</td>;
                 default:
-                  return <OpenOptionalCell key={colId} colId={colId} mol={mol} descriptor={descriptor} />;
+                  return <OpenOptionalCell key={colId} colId={colId} mol={mol} descriptor={descriptor} retryGeneration={descriptorRetryKey} />;
               }
             };
 
@@ -994,25 +991,6 @@ export default function SimulationResultTables({
     });
   }, [searchType]);
 
-  // Keep chart axis picks valid for the current table family / search mode.
-  useEffect(() => {
-    if (!numericFields.length) return;
-    if (!allowedFieldIds.has(histogramFieldId)) {
-      setHistogramFieldId(allowedFieldIds.has('similarity') ? 'similarity' : numericFields[0].id);
-    }
-    if (!allowedFieldIds.has(scatterXFieldId)) {
-      setScatterXFieldId(allowedFieldIds.has('tpsa') ? 'tpsa' : numericFields[0].id);
-    }
-    if (!allowedFieldIds.has(scatterYFieldId)) {
-      const fallbackY = allowedFieldIds.has('clogp')
-        ? 'clogp'
-        : allowedFieldIds.has('similarity')
-          ? 'similarity'
-          : (numericFields[1] || numericFields[0]).id;
-      setScatterYFieldId(fallbackY);
-    }
-  }, [numericFields, allowedFieldIds, histogramFieldId, scatterXFieldId, scatterYFieldId]);
-
   useEffect(() => {
     if (!active) {
       closeStructurePreview();
@@ -1068,15 +1046,19 @@ export default function SimulationResultTables({
     });
   }, [tableFamily, viewMode, reportOpen, sort, visibleColumns, numericFields, numericFilters]);
 
-  const allLoadedIndices = useMemo(() => topMolecules.map((_, idx) => idx), [topMolecules]);
+  const activeBaseline = comparisonBaseline || pinnedBaseline;
+  const chartDataNeeded = viewMode !== 'table' || reportOpen;
+  const needsAllLoadedForComparison = chartDataNeeded && comparisonMode === 'filtered-vs-all';
+
   const baseIndices = useMemo(
-    () => (Array.isArray(visibleSmartsIndices) ? visibleSmartsIndices : allLoadedIndices),
-    [visibleSmartsIndices, allLoadedIndices],
+    () => (Array.isArray(visibleSmartsIndices) ? visibleSmartsIndices : topMolecules.map((_, idx) => idx)),
+    [visibleSmartsIndices, topMolecules],
   );
-  const descriptorIndices = useMemo(
-    () => (comparisonMode === 'filtered-vs-all' ? allLoadedIndices : baseIndices),
-    [comparisonMode, allLoadedIndices, baseIndices],
+  const allLoadedIndices = useMemo(
+    () => (needsAllLoadedForComparison ? topMolecules.map((_, idx) => idx) : null),
+    [needsAllLoadedForComparison, topMolecules],
   );
+  const descriptorIndices = needsAllLoadedForComparison ? allLoadedIndices : baseIndices;
   const descriptorStatus = useResultDescriptors(topMolecules, descriptorIndices, needsFullDescriptors);
 
   // Filter + sort over ALL baseIndices (never truncated to progressive batch).
@@ -1100,20 +1082,34 @@ export default function SimulationResultTables({
   const filteredIndices = viewResult.indices;
   const hasLocalViewTransform = viewResult.hasActiveFilter || viewResult.hasActiveSort;
 
-  // Notify optional parent listener when filtered/sorted indices change.
-  // Bind to exact (topMolecules, baseIndices) so the parent can reject stale snapshots.
-  useEffect(() => {
+  const descriptorTransformActive = useMemo(() => {
+    if (sort?.field && DESCRIPTOR_SORT_FIELDS.has(sort.field)) return true;
+    return viewResult.activeNumericFilters.some((filter) => {
+      const field = numericFieldById(tableFamily, filter.fieldId, { searchType });
+      return Boolean(field?.requiresDescriptors);
+    });
+  }, [sort, viewResult.activeNumericFilters, tableFamily, searchType]);
+  const descriptorTransformLoading = descriptorTransformActive && descriptorStatus.loading;
+
+  // Notify optional parent listener synchronously before paint when filtered or
+  // sorted indices change, bound to exact (topMolecules, baseIndices).
+  useIsomorphicLayoutEffect(() => {
     if (typeof onFilteredIndicesChange === 'function') {
       onFilteredIndicesChange(filteredIndices, {
         rows: topMolecules,
         baseIndices,
+        searchSource,
         hasActiveFilter: viewResult.hasActiveFilter,
         hasActiveSort: viewResult.hasActiveSort,
+        descriptorsLoading: descriptorTransformLoading,
         sort,
         activeNumericFilters: viewResult.activeNumericFilters,
       });
     }
-  }, [onFilteredIndicesChange, topMolecules, baseIndices, filteredIndices, viewResult.hasActiveFilter, viewResult.hasActiveSort, sort, viewResult.activeNumericFilters]);
+  }, [
+    onFilteredIndicesChange, topMolecules, baseIndices, searchSource, filteredIndices,
+    viewResult.hasActiveFilter, viewResult.hasActiveSort, descriptorTransformLoading, sort, viewResult.activeNumericFilters,
+  ]);
 
   // Local progressive rendering state when sorting/filtering locally (or on Open tables).
   const [localRenderedCount, setLocalRenderedCount] = useState(() => initialRenderedCount(filteredIndices.length, OWNED_RENDER_INITIAL_BATCH));
@@ -1267,176 +1263,18 @@ export default function SimulationResultTables({
     showMessage?.(`Filtered ${field?.label || fieldId} to ${minStr}–${maxStr}${unit ? ` ${unit}` : ''}.`);
   }, [tableFamily, searchType, currency, showMessage]);
 
-  // Build chart & comparison cohorts only when Charts, Split, Report, or Pin Baseline needs them.
-  const activeBaseline = comparisonBaseline || pinnedBaseline;
-  const chartDataNeeded = viewMode !== 'table' || reportOpen;
-
-  const filteredItems = useMemo(() => {
-    if (!chartDataNeeded) return [];
-    return buildChartItems(topMolecules, filteredIndices, {
-      fields: numericFields,
-      descriptorsBySmiles: descriptorStatus.bySmiles,
-      selectedMolecules,
-      moleculeSelectionId,
-      currency,
-      searchType,
-      smartsSnapshot,
-    });
-  }, [
-    chartDataNeeded, topMolecules, filteredIndices, numericFields,
-    descriptorStatus.bySmiles, selectedMolecules, moleculeSelectionId, currency, searchType, smartsSnapshot,
-  ]);
-
-  const allLoadedItems = useMemo(() => {
-    if (!chartDataNeeded || comparisonMode !== 'filtered-vs-all') return [];
-    return buildChartItems(topMolecules, allLoadedIndices, {
-      fields: numericFields,
-      descriptorsBySmiles: descriptorStatus.bySmiles,
-      selectedMolecules,
-      moleculeSelectionId,
-      currency,
-      searchType,
-      smartsSnapshot,
-    });
-  }, [
-    chartDataNeeded, comparisonMode, topMolecules, allLoadedIndices, numericFields,
-    descriptorStatus.bySmiles, selectedMolecules, moleculeSelectionId, currency, searchType, smartsSnapshot,
-  ]);
-
-  const distinctFilteredCollections = useMemo(() => {
-    const keys = new Set();
-    for (const idx of filteredIndices) {
-      const mol = topMolecules[idx];
-      if (!mol) continue;
-      keys.add(mol.isStockRow ? 'stock' : mol.macrocycleSource || (mol.isOpenRow ? 'open' : 'catalog'));
-    }
-    return [...keys];
-  }, [filteredIndices, topMolecules]);
-
-  const selectedInFilteredCount = useMemo(() => {
-    let count = 0;
-    for (const idx of filteredIndices) {
-      if (selectedMolecules.has(moleculeSelectionId(topMolecules[idx], idx))) count += 1;
-    }
-    return count;
-  }, [filteredIndices, topMolecules, selectedMolecules, moleculeSelectionId]);
-
-  const comparisonOptions = useMemo(() => [
-    { id: 'none', label: 'Single dataset (current filtered)', disabled: false },
-    {
-      id: 'filtered-vs-all',
-      label: 'Filtered vs. All loaded',
-      disabled: filteredIndices.length === topMolecules.length,
-      hint: 'apply a filter first',
-    },
-    {
-      id: 'selected-vs-unselected',
-      label: 'Selected vs. Unselected',
-      disabled: selectedInFilteredCount === 0 || selectedInFilteredCount === filteredIndices.length,
-      hint: 'select a subset of rows',
-    },
-    {
-      id: 'by-collection',
-      label: 'Compare collections',
-      disabled: distinctFilteredCollections.length < 2,
-      hint: 'needs 2+ collections',
-    },
-    {
-      id: 'vs-baseline',
-      label: activeBaseline ? `Current vs. ${activeBaseline.label}` : 'Current vs. Pinned baseline',
-      disabled: !activeBaseline,
-      hint: 'pin a baseline first',
-    },
-  ], [filteredIndices.length, topMolecules.length, selectedInFilteredCount, distinctFilteredCollections.length, activeBaseline]);
-
-  // Fall back cleanly if the active comparison mode becomes unavailable.
-  useEffect(() => {
-    const current = comparisonOptions.find((o) => o.id === comparisonMode);
-    if (current?.disabled) setComparisonMode('none');
-  }, [comparisonOptions, comparisonMode]);
-
-  const currentProvenanceSummary = `${describeSearchSource(searchSource, macrocycleLabel)} · ${filteredIndices.length} rows`;
-
-  const comparisonCohorts = useMemo(() => {
-    if (!chartDataNeeded) return [];
-    if (comparisonMode === 'filtered-vs-all' && allLoadedItems.length > 0) {
-      return [
-        { key: 'filtered', label: 'Filtered', color: COHORT_PALETTE[0], items: filteredItems, provenance: `${filteredItems.length} of ${allLoadedItems.length}` },
-        { key: 'all', label: 'All loaded', color: COHORT_PALETTE[1], items: allLoadedItems, provenance: `${allLoadedItems.length} loaded` },
-      ];
-    }
-    if (comparisonMode === 'selected-vs-unselected') {
-      const selected = filteredItems.filter((item) => item.selected);
-      const unselected = filteredItems.filter((item) => !item.selected);
-      if (selected.length > 0 && unselected.length > 0) {
-        return [
-          { key: 'selected', label: 'Selected', color: COHORT_PALETTE[0], items: selected, provenance: 'Selected for docking/order' },
-          { key: 'unselected', label: 'Unselected', color: COHORT_PALETTE[1], items: unselected, provenance: 'Remaining filtered rows' },
-        ];
-      }
-    }
-    if (comparisonMode === 'by-collection') {
-      const groups = new Map();
-      for (const item of filteredItems) {
-        const list = groups.get(item.collection) || { label: item.collectionLabel, items: [] };
-        list.items.push(item);
-        groups.set(item.collection, list);
-      }
-      if (groups.size >= 2) {
-        return [...groups.entries()].map(([key, group], idx) => ({
-          key,
-          label: group.label,
-          color: COHORT_PALETTE[idx % COHORT_PALETTE.length],
-          items: group.items,
-          provenance: `${group.items.length} compounds`,
-        }));
-      }
-    }
-    if (comparisonMode === 'vs-baseline' && activeBaseline) {
-      return [
-        { key: 'current', label: 'Current filtered', color: COHORT_PALETTE[0], items: filteredItems, provenance: currentProvenanceSummary },
-        { key: 'baseline', label: activeBaseline.label, color: COHORT_PALETTE[1], items: activeBaseline.items || [], provenance: activeBaseline.provenance || '' },
-      ];
-    }
-    return [
-      { key: 'filtered', label: 'Filtered results', color: COHORT_PALETTE[0], items: filteredItems, provenance: currentProvenanceSummary },
-    ];
-  }, [chartDataNeeded, comparisonMode, filteredItems, allLoadedItems, activeBaseline, currentProvenanceSummary]);
-
-  const comparisonSummary = useMemo(() => {
-    if (!chartDataNeeded) return { cohorts: [], metrics: [] };
-    return buildComparisonSummary(comparisonCohorts, numericFields);
-  }, [chartDataNeeded, comparisonCohorts, numericFields]);
-
-  const reportHistogramField = numericFields.find((f) => f.id === histogramFieldId) || numericFields[0] || null;
-  const reportScatterXField = numericFields.find((f) => f.id === scatterXFieldId) || numericFields[0] || null;
-  const reportScatterYField = numericFields.find((f) => f.id === scatterYFieldId) || numericFields[Math.min(1, numericFields.length - 1)] || null;
-
-  const reportHistogram = useMemo(() => {
-    if (!reportOpen || !reportHistogramField) return null;
-    return buildMultiCohortHistogram(
-      comparisonCohorts.map((c) => ({
-        key: c.key,
-        label: c.label,
-        color: c.color,
-        values: c.items.map((item) => item.metrics?.[reportHistogramField.id] ?? null),
-      })),
-      { binCount: 12 },
-    );
-  }, [reportOpen, reportHistogramField, comparisonCohorts]);
-
-  const reportScatter = useMemo(() => {
-    if (!reportOpen || !reportScatterXField || !reportScatterYField) return null;
-    return buildScatterDataset(comparisonCohorts, reportScatterXField.id, reportScatterYField.id);
-  }, [reportOpen, reportScatterXField, reportScatterYField, comparisonCohorts]);
-
-  // Pin current filtered results as a comparison baseline (hydrating descriptors first when needed).
+  // Pin current filtered results as a comparison baseline (loading chart helpers
+  // and descriptors dynamically only when the user actually pins a baseline).
   const handlePinBaseline = useCallback(async () => {
     if (filteredIndices.length === 0) return;
     let map = descriptorStatus.bySmiles;
-    if (tableFamily !== TABLE_FAMILIES.CATALOG) {
+    const [{ buildChartItems, createBaselineSnapshot }, descriptorsModule] = await Promise.all([
+      import('./resultChartData'),
+      tableFamily !== TABLE_FAMILIES.CATALOG ? import('@/utils/compoundDescriptors') : Promise.resolve(null),
+    ]);
+    if (descriptorsModule) {
       try {
-        const { loadCompoundDescriptors } = await import('@/utils/compoundDescriptors');
+        const { loadCompoundDescriptors } = descriptorsModule;
         const populated = new Map(map);
         await Promise.all(filteredIndices.map(async (idx) => {
           const smiles = rowSmiles(topMolecules[idx]);
@@ -1533,7 +1371,8 @@ export default function SimulationResultTables({
         searchType={searchType} smartsSnapshot={smartsSnapshot} handleCheckboxChange={handleCheckboxChange}
         structurePreviewTrigger={structurePreviewTrigger} showMessage={showMessage} onSelectPack={handleSelectPack}
         visibleColumns={visibleColumns} currency={currency}
-        descriptor={smiles ? descriptorStatus.bySmiles.get(smiles) || null : null} />
+        descriptor={smiles ? descriptorStatus.bySmiles.get(smiles) || null : null}
+        descriptorRetryKey={descriptorStatus.retryGeneration} />
     );
   };
 
@@ -1604,12 +1443,15 @@ export default function SimulationResultTables({
           </div>
         )}>
           <LazyResultCharts
-            cohorts={comparisonCohorts}
             comparisonMode={comparisonMode}
             onComparisonModeChange={setComparisonMode}
-            comparisonOptions={comparisonOptions}
-            comparisonSummary={comparisonSummary}
             numericFields={numericFields}
+            descriptorsBySmiles={descriptorStatus.bySmiles}
+            selectedMolecules={selectedMolecules}
+            moleculeSelectionId={moleculeSelectionId}
+            searchSource={searchSource}
+            searchType={searchType}
+            macrocycleLabel={macrocycleLabel}
             histogramFieldId={histogramFieldId}
             onHistogramFieldChange={setHistogramFieldId}
             scatterXFieldId={scatterXFieldId}
@@ -1647,6 +1489,7 @@ export default function SimulationResultTables({
           moleculeSelectionId={moleculeSelectionId}
           visibleColumns={visibleColumns} sort={sort} onToggleSort={handleToggleSort}
           orderedIndices={filteredIndices} descriptorsBySmiles={descriptorStatus.bySmiles}
+          descriptorRetryKey={descriptorStatus.retryGeneration}
           renderedCount={localRenderedCount} totalCount={filteredIndices.length}
           onRevealMore={revealMoreLocalRows} active={active} scrollResetKey={activeScrollResetKey}
           emptyFilteredMessage={emptyFilteredMessage} onClearFilters={handleClearAllFilters}
@@ -1709,13 +1552,11 @@ export default function SimulationResultTables({
             provenanceExtras={provenanceExtras}
             comparisonMode={comparisonMode}
             onComparisonModeChange={setComparisonMode}
-            comparisonOptions={comparisonOptions}
-            comparisonSummary={comparisonSummary}
-            histogram={reportHistogram}
-            histogramField={reportHistogramField}
-            scatter={reportScatter}
-            scatterXField={reportScatterXField}
-            scatterYField={reportScatterYField}
+            numericFields={numericFields}
+            pinnedBaseline={activeBaseline}
+            histogramFieldId={histogramFieldId}
+            scatterXFieldId={scatterXFieldId}
+            scatterYFieldId={scatterYFieldId}
             onExportFilteredCsv={tableFamily !== TABLE_FAMILIES.CATALOG ? effectiveExportCsv : null}
             exportingCsv={effectiveExportingCsv}
             descriptorStatus={descriptorStatus}

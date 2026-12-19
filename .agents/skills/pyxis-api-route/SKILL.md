@@ -113,6 +113,40 @@ compute 1800s, app 1860s, nginx exact generation locations 1920s
 browser artifacts and cache identities too. Changing source does not update
 live nginx or already-built frontend assets.
 
+## Workspace & search history routes
+
+- `/api/workspace` (`server/routes/workspace.js`, `server/utils/workspace.js`,
+  `server/utils/workspaceStore.js`, `server/utils/workspaceDemoStore.js`) uses
+  `ensureMongoConnected → authenticateToken → requireActiveUser` (demo uses
+  `demoAuth`). Status contract: `400` validation, `404` missing/foreign owner,
+  `409` per-owner cap (200 projects / 500 sets) or non-empty project delete,
+  `503` storage failure — never `401` for authorization or storage errors.
+- **Summary vs detail endpoints:** `GET /api/workspace/projects?summary=1`
+  (`true` also accepted; other/duplicate values keep full) omits `links`.
+  `GET /api/workspace/sets?summary=1` (with optional `projectId`) omits `rows`,
+  `query`, and `rowChecks`, returning `rowCount`, `hasQuery`, and up to 20
+  flattened non-empty display codes in `rowLabels`. Full list and
+  `GET /projects/:id` / `GET /sets/:id` contracts stay unchanged.
+- **Cross-process Atlas transactions & additive indexes:** `server/index.js`
+  must pass `{ getClient: () => client }` to `MongoWorkspaceStore`. On replica
+  sets / sharded clusters (detected via SDAM topology first, app-DB `hello`
+  fallback — no admin-DB privilege), mutating owner writes (`createProject`,
+  `deleteProject`, `createSet`, `updateSet`) serialize via snapshot transactions
+  that bump one per-owner document in `workspace_guards` (same app DB as
+  `workspace_projects`). Standalone `mongod` warns and keeps single-document
+  compensation; transaction errors never silently downgrade. Additive
+  non-destructive compound indexes on `workspace_projects`, `workspace_sets`,
+  and `compound_searches` include the tie-break id (`projectId`/`setId`/`searchId`)
+  and leave older prefix indexes intact. Because production and full staging
+  share Atlas, ship updated `server/index.js` and the store files to **both**
+  environments (leaving one on the old non-transactional store breaks cross-process
+  cap/link serialization until both update; `deleteProject` keeps a post-commit
+  `restoreProject` safety net during rolling deploys).
+- **`/api/validate-token`:** normal mode returns `200 { valid: true, user }` or
+  `200 { valid: false, error }`; demo mode uses `demoAuth` (`401` on bad token).
+  Keep client session-validation callers treating `200 valid:false` and `401` as
+  invalid sessions while preserving sessions on transient `5xx`/`429`/timeout.
+
 ## Client callers
 
 Protected `fetch` to `/api/*` must send `Authorization: Bearer` (see

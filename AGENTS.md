@@ -163,20 +163,31 @@ when a path or trap moves.
   included; Stripe charges immediately.
   Home starts loading alongside the authenticated dashboard only on Home entry.
   Keep Material Tailwind out of History and dashboard UI dependencies out of
-  the shared startup bundle. Ctrl/Command+K opens the lazy Spotlight command
+  the shared startup bundle. Keep lightweight restore/handoff helpers in
+  `client/src/utils/searchHistory.js` and `client/src/utils/sessionQueues.js`
+  so shell/auth cleanup never eagerly imports React history UI or chemistry code.
+  Ctrl/Command+K opens the lazy Spotlight command
   palette (`client/src/widgets/layout/command-palette.jsx`,
   `client/src/utils/commandPalette.js`, `client/src/utils/commandPaletteStorage.js`)
   outside editable fields, IME composition, and other dialogs; it provides ranked
   fuzzy/alias/typo search over permission-gated pages, safe non-destructive/non-purchasing
   context actions, and on-demand owner-scoped private saved sets, projects, and
-  compound searches (refill-only Home restore or exact History focus, never
-  autorun or credit charge). Persistent recents store allow-listed static page
-  paths only (no private data) and clear on sign-out, account switch, or 401;
-  in-memory private results drop immediately on account switch or logout. Stock,
+  compound searches via `?summary=1` lists and per-source isolated fetches
+  (`createPrivateWorkLoader` — partial failures retain loaded sources, never
+  negative-cache errors, and offer Retry; selecting a runnable summary set fetches
+  `GET /api/workspace/sets/:id` on demand for refill-only Home restore, never
+  autorun or credit charge, and `404` marks sets dirty). Persistent recents store
+  allow-listed static page paths only (no private data) and clear on sign-out,
+  account switch, or 401 (never on docking viewer TTL expiry); in-memory private
+  results drop immediately on account switch or logout. Stock,
   macrocycle and mixed results share memoized rows keyed by original identity
   and index. Progressive rendering limits mounted rows only; select-all and
-  CSV operate on all matching rows. Descriptor calculations yield between
-  batches; unmounting a cell must not cancel an export sharing its work.
+  CSV operate on all matching rows. Descriptor calculations (`client/src/utils/compoundDescriptors.js`)
+  yield between batches, bump `descriptorCacheVersion` on cached successes so
+  warmed TPSA-cell descriptors surface immediately when filters/sorts/charts enable,
+  separate permanent `INVALID_STRUCTURE` from transient `RUNTIME_UNAVAILABLE`
+  (explicit non-looping Retry UI in toolbar/report), and never let cell/hook aborts
+  cancel a concurrent pinned CSV export.
   A scroll queued before Enter must not dismiss the new preview.
   Only legacy catalog pricing uses an IP lookup.
   Owned results omit Formula/MW/SMILES columns but retain exact identifier previews.
@@ -185,36 +196,66 @@ when a path or trap moves.
   numeric/collection filters, in the current sort order) with RDKit attributes;
   unparseable structures leave empty cells, never guesses.
   Home result views (`ResultTables.jsx`, `ResultToolbar.jsx`, `ResultCharts.jsx`,
-  `ResultReportModal.jsx`, `resultTableColumns.js`, `resultAnalytics.js`,
-  `resultReport.js`) add sortable/configurable columns (owned tables strictly
+  `ResultReportModal.jsx`, `resultTableColumns.js`, `resultTableCore.js`,
+  `resultChartData.js`, `resultAnalytics.js` barrel, `resultReport.js`) keep
+  chart/cohort/stats helpers in lazy `resultChartData.js` (table-only views import
+  `resultTableCore.js` only), add sortable/configurable columns (owned tables strictly
   omit Formula/MW/SMILES), local numeric/collection filters across all loaded
   rows (missing values sort last and stay excluded unless opted in), lazy SVG
   charts/cohort comparisons, and standalone script-free annotated reports
   (Print/HTML/Markdown/JSON) carrying provenance from the executed query rather
   than unsent form edits. Main counts, filtered select-all, and the single
   "Download CSV" action follow filtered/sorted indices bound to the exact
-  `(topMolecules, visibleSmartsIndices)` snapshot while preserving original row
-  identities for SMARTS, docking, orders, and saved sets. Report drafts stay
-  in memory only (reset on new search/source/account); pinned comparison
-  baselines in `sessionStorage` are owner-scoped, cleared on sign-out/401/account
-  switch (`client/src/utils/resultViewStorage.js`), and isolated under `/staging/`
-  by `Storage.prototype` namespacing (`getItem`/`setItem`/`removeItem` only).
+  `(topMolecules, visibleSmartsIndices)` snapshot via `resolveDisplayedResultView`
+  (`progressiveRows.js`) + `useIsomorphicLayoutEffect` so `Load more` appends never
+  briefly fall back to unfiltered/unsorted counts or CSV (disabling CSV while
+  syncing/hydrating descriptors) while preserving original row identities for
+  SMARTS, docking, orders, and saved sets. Report drafts stay in memory only
+  (reset on new search/source/account); pinned comparison baselines in
+  `sessionStorage` are owner-scoped, cleared on sign-out/401/account switch via
+  `clearSessionClientStorage()` / `clearTabPrivateStorage()` (never by viewer TTL
+  expiry `clearViewerStorage()`, which clears docking/DiffDock keys only), and
+  isolated under `/staging/` by `Storage.prototype` namespacing
+  (`getItem`/`setItem`/`removeItem` only).
   Successful Home searches are saved to Atlas `compound_searches`
   (`server/utils/compoundSearchStore.js`): one entry per user AND company and
   distinct collection + search type + queries; re-runs update recency, not
-  duplicates. Each owner keeps at most 100 distinct searches (least recently run drop first). History (`/dashboard/controlpanel`) lists them as "Compound searches";
+  duplicates. Each owner keeps at most 100 distinct searches (least recently run drop first),
+  using an additive non-destructive compound index `(ownerUserId, ownerCompanyId, lastRunAt: -1, searchId: -1)`
+  matching list and prune sort order. History (`/dashboard/controlpanel`) lists them as "Compound searches";
   choosing one opens Home with it filled in. Restoring refills the form and never runs a search by itself.
   Include `server/routes/compoundSearches.js` and `server/utils/compoundSearchStore.js`
   in server releases; `server/index.js` imports them at startup.
-  Projects and named saved sets (`/api/workspace`, Atlas `workspace_projects` and
-  `workspace_sets`) are private to one user AND company and stay until deleted.
+  Projects and named saved sets (`/api/workspace`, Atlas `workspace_projects`,
+  `workspace_sets`, and same-DB `workspace_guards`) are private to one user AND
+  company and stay until deleted. `GET /projects?summary=1` (or `true`) omits
+  `links` and `GET /sets?summary=1` (optional `projectId`) returns compact items
+  (`rowCount`, `hasQuery`, up to 20 flattened `rowLabels`; no `rows`, `query`, or
+  `rowChecks`); full list and `GET /:id` detail endpoints remain unchanged. History
+  (`WorkspacePanel`), `SaveSetDialog`, and Spotlight list with `?summary=1` and
+  hydrate full detail via `GET /projects/:id` / `GET /sets/:id` before editing
+  project links (never clobbering omitted links) or expanding/launching sets;
+  `workspaceApi.js` isolates per-request `AbortController`/timeouts so one timeout
+  never aborts sibling requests. `MongoWorkspaceStore` takes `{ getClient: () => client }`
+  from `server/index.js`, detects replica-set/sharded clusters via SDAM topology
+  (app-DB `hello` fallback, no admin-DB privilege), and serializes per-owner
+  writes (`createProject`, `deleteProject`, `createSet`, `updateSet`) in snapshot
+  transactions bumping a per-owner `workspace_guards` document; standalone `mongod`
+  logs a warning and keeps single-document compensation, and transaction errors
+  never silently downgrade. Additive non-destructive compound indexes include the
+  tie-break id (`projectId`/`setId`) on `workspace_projects` and `workspace_sets`
+  without dropping older prefix indexes. Because production and full staging share
+  Atlas, ship updated `server/index.js`, `server/routes/workspace.js`,
+  `server/utils/workspace.js`, `server/utils/workspaceStore.js`,
+  `server/utils/workspaceDemoStore.js`, and `server/utils/compoundSearchStore.js`
+  to **both** production and full staging (omitting `getClient` or leaving one
+  environment on the old non-transactional store breaks cross-process cap/link
+  serialization until both update; `deleteProject` retains a post-commit
+  `restoreProject` guard for rolling deploys).
   A set keeps its search and up to 500 checked row identities, never prices, offers
   or scores. Every row also keeps a check of its code and structure: "Run and reopen"
   selects a row only when that check matches, because index row IDs are reassigned on
-  a rebuild. Anything that does not fit is refused before saving, never cut. Include
-  `server/routes/workspace.js`, `server/utils/workspace.js`,
-  `server/utils/workspaceStore.js` and `server/utils/workspaceDemoStore.js` in server
-  releases (`server/index.js` and `server/routes/stagingDemo.js` import them at startup).
+  a rebuild. Anything that does not fit is refused before saving, never cut.
   Selected pack additions are atomic and open `/dashboard/review-order`, with
   server-quoted structures, quantities and approval CSV. Home retains its visited
   workspace until the authenticated layout unmounts; hidden Home must not paginate
@@ -315,8 +356,30 @@ when a path or trap moves.
 - Client routes: `client/src/routes.jsx`. Dashboard, Notifications and SAR Explorer are `hideFromMenu`
   (owner request); their routes stay for existing links. Use `API_CONFIG.buildApiUrl()` for `/api/*`
   and `API_CONFIG.buildUrl()` for top-level routes.
-- Auth state: `client/src/context/auth.jsx`. Session logout interceptor:
-  `client/src/utils/authInterceptor.js`.
+- Auth state: `client/src/context/auth.jsx` + `client/src/utils/authSession.js`.
+  `accountIdentityOf` keys on `username`/`email` (falling back to `_id`/`id`/`userId`
+  only when absent), `companyId`, and live/demo mode so `/api/validate-token`
+  `_id` metadata enrichment keeps `sessionKey` stable on fresh login instead of
+  remounting `<Dashboard />` or clearing caches; `isUserMatchingToken` compares
+  demo mode as a boolean on both sides (catching torn `demo: true` vs omitted
+  `demo` writes) and checks `companyId` mismatches. `AuthProvider` guards its
+  initial mount sweep with `sessionsMatch` to avoid an unnecessary re-render.
+  Cross-tab logout, account switch, token rotation, and user updates sync via
+  `storage` events filtered with `matchStorageEventKey` (`client/src/utils/storageNamespace.js`,
+  strictly isolated between prod and `/staging/` `pxstg__`). `storage` handlers
+  never mutate shared `localStorage` (avoiding clobbering mid-login torn writes);
+  they clear per-tab state (`clearTabPrivateStorage`) and remount `<Dashboard />`
+  via `<Fragment key={sessionKey}>` in `App.jsx` (and reset `BrandingProvider`).
+  `DashboardNavbar` validates sessions through token-scoped `validateSessionToken`
+  (30 s TTL dedupe; bypassed on `/dashboard/company-admin` and `/dashboard/paid-plans`):
+  `200 { valid: false }` or `401` signs out, while transient `5xx`/`429`/timeout/offline
+  errors preserve the session. Viewer TTL expiry calls `clearViewerStorage()` only
+  (preserving Spotlight recents and pinned baselines); auth resets call
+  `clearSessionClientStorage()` / `clearTabPrivateStorage()`. Session logout
+  interceptor (`client/src/utils/authInterceptor.js`) inspects effective request
+  auth (`Request` + `init.headers` overrides) against live storage and ignores
+  delayed same-origin 401s for superseded tokens or mid-login torn writes while
+  preserving active-session 401 logout semantics.
 - Amsterdam box is **compute-only** (docking, DiffDock, conversion, Tanimoto/Postgres,
   GROMACS, ADMET, glioblastoma). It does not receive the application API or MongoDB.
 - Full staging at `/staging/` uses `PYXIS_STAGING_MODE=true` and

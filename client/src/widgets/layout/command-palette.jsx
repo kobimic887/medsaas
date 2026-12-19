@@ -25,15 +25,18 @@ import {
 } from '@heroicons/react/24/outline';
 import { SIDENAV_DOCK_MIN_WIDTH } from '@/context';
 import { API_CONFIG, getAuthToken } from '@/utils/constants';
-import { listProjects, listSets } from '@/utils/workspaceApi';
+import { getSet, listProjects, listSets } from '@/utils/workspaceApi';
 import { copyToClipboard } from '@/utils/copyToClipboard';
-import { queueSavedSearchRestore, RECORDED_EVENT } from '@/components/SearchHistory';
+import { isRunnableQuery } from '@/utils/savedSets';
+import { queueSavedSearchRestore, RECORDED_EVENT } from '@/utils/searchHistory';
 import {
   WORKSPACE_CHANGED_EVENT,
   buildCommandGroups,
   buildContextActions,
   buildWorkspaceCommandItems,
   canCommitPrivateFetch,
+  createPrivateWorkLoader,
+  formatPrivateFailureMessage,
   getVisiblePageDestinations,
   queueHomeSearchFocus,
   readRecentPagePaths,
@@ -41,7 +44,7 @@ import {
 } from '@/utils/commandPalette';
 
 const PRIVATE_CACHE_TTL_MS = 15_000;
-const SEARCHES_FETCH_TIMEOUT_MS = 10_000;
+const PRIVATE_FETCH_TIMEOUT_MS = 10_000;
 
 const ICON_MAP = {
   home: HomeIcon,
@@ -84,18 +87,25 @@ function PaletteIcon({ name, active }) {
 }
 
 const EMPTY_PRIVATE_DATA = Object.freeze({ projects: [], sets: [], searches: [] });
+const EMPTY_PRIVATE_STATE = Object.freeze({
+  data: EMPTY_PRIVATE_DATA,
+  loadingSources: [],
+  failedSources: [],
+  errors: { projects: null, sets: null, searches: null },
+  isLoading: false,
+});
 
-async function fetchRecentCompoundSearches(signal, token) {
+async function fetchRecentCompoundSearches({ signal, token, timeout = PRIVATE_FETCH_TIMEOUT_MS }) {
   let timedOut = false;
   const localController = new AbortController();
   const onParentAbort = () => localController.abort();
-  if (signal.aborted) localController.abort();
-  else signal.addEventListener('abort', onParentAbort, { once: true });
+  if (signal?.aborted) localController.abort();
+  else if (signal) signal.addEventListener('abort', onParentAbort, { once: true });
 
   const timer = window.setTimeout(() => {
     timedOut = true;
     localController.abort();
-  }, SEARCHES_FETCH_TIMEOUT_MS);
+  }, timeout);
 
   try {
     const response = await fetch(`${API_CONFIG.buildApiUrl('/compound-searches')}?limit=25`, {
@@ -105,15 +115,19 @@ async function fetchRecentCompoundSearches(signal, token) {
         Authorization: `Bearer ${token}`,
       },
     });
-    if (!response.ok) return null;
     const payload = await response.json().catch(() => null);
-    return Array.isArray(payload?.items) ? payload.items : null;
+    if (!response.ok || !Array.isArray(payload?.items)) {
+      throw new Error(payload?.error || `Could not load recent searches (HTTP ${response.status}).`);
+    }
+    return payload.items;
   } catch (error) {
-    if (timedOut || error?.name === 'AbortError') return null;
-    return null;
+    if (timedOut) {
+      throw Object.assign(new Error('Recent searches timed out.'), { status: 0, code: 'TIMEOUT' });
+    }
+    throw error;
   } finally {
     window.clearTimeout(timer);
-    signal.removeEventListener('abort', onParentAbort);
+    signal?.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -140,119 +154,87 @@ export default function CommandPalette({
   });
 
   // In-memory only private saved work; never persisted to localStorage/sessionStorage.
-  const [privateData, setPrivateData] = useState(EMPTY_PRIVATE_DATA);
-  const [privateStatus, setPrivateStatus] = useState('idle'); // 'idle' | 'loading' | 'ready'
+  const [privateState, setPrivateState] = useState(EMPTY_PRIVATE_STATE);
+  const [openingLabel, setOpeningLabel] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const dialogRef = useRef(null);
   const inputRef = useRef(null);
   const optionRefs = useRef(new Map());
   const lastPointerRef = useRef({ x: -1, y: -1 });
-  const fetchControllerRef = useRef(null);
-  const requestSeqRef = useRef(0);
   const currentAccountKeyRef = useRef(accountKey);
-  const cacheMetaRef = useRef({ accountKey: '', fetchedAt: 0, dirty: true });
+  const actionControllerRef = useRef(null);
+  const actionSeqRef = useRef(0);
+  const loaderRef = useRef(null);
+  if (!loaderRef.current) {
+    loaderRef.current = createPrivateWorkLoader({
+      ttlMs: PRIVATE_CACHE_TTL_MS,
+      getCurrentToken: () => getAuthToken(),
+      onChange: (snap) => setPrivateState(snap),
+    });
+  }
 
   const listboxId = useId();
   const titleId = useId();
 
-  // Immediately invalidate and purge in-memory private data whenever account changes or logs out.
+  const cancelPendingAction = useCallback(() => {
+    actionSeqRef.current += 1;
+    actionControllerRef.current?.abort();
+    actionControllerRef.current = null;
+    setOpeningLabel('');
+  }, []);
+
+  // Immediately invalidate and purge in-memory private data whenever account/token changes or logs out.
   useEffect(() => {
     currentAccountKeyRef.current = accountKey;
-    fetchControllerRef.current?.abort();
-    fetchControllerRef.current = null;
-    requestSeqRef.current += 1;
-    cacheMetaRef.current = { accountKey: '', fetchedAt: 0, dirty: true };
-    setPrivateData(EMPTY_PRIVATE_DATA);
-    setPrivateStatus('idle');
+    cancelPendingAction();
+    setActionError('');
+    loaderRef.current.reset(accountKey, getAuthToken() || '');
     setRecentPaths(readRecentPagePaths());
-  }, [accountKey]);
+  }, [accountKey, cancelPendingAction]);
 
   // Mark private cache dirty when user saves/edits workspace items or runs a Home search.
   useEffect(() => {
-    const markDirty = () => {
-      cacheMetaRef.current = { ...cacheMetaRef.current, dirty: true };
-    };
-    window.addEventListener(RECORDED_EVENT, markDirty);
-    window.addEventListener(WORKSPACE_CHANGED_EVENT, markDirty);
+    const markSearchesDirty = () => loaderRef.current.markDirty(['searches']);
+    const markWorkspaceDirty = () => loaderRef.current.markDirty(['projects', 'sets']);
+    window.addEventListener(RECORDED_EVENT, markSearchesDirty);
+    window.addEventListener(WORKSPACE_CHANGED_EVENT, markWorkspaceDirty);
     return () => {
-      window.removeEventListener(RECORDED_EVENT, markDirty);
-      window.removeEventListener(WORKSPACE_CHANGED_EVENT, markDirty);
-      fetchControllerRef.current?.abort();
-      fetchControllerRef.current = null;
+      window.removeEventListener(RECORDED_EVENT, markSearchesDirty);
+      window.removeEventListener(WORKSPACE_CHANGED_EVENT, markWorkspaceDirty);
+      loaderRef.current.abortAll();
+      actionControllerRef.current?.abort();
+      actionControllerRef.current = null;
     };
   }, []);
 
-  const loadPrivateWorkOnDemand = useCallback(async () => {
+  const loadPrivateWorkOnDemand = useCallback(({ retryFailedOnly = false } = {}) => {
     const token = getAuthToken();
     const requestAccountKey = currentAccountKeyRef.current;
-    if (!token || !requestAccountKey) {
-      setPrivateData(EMPTY_PRIVATE_DATA);
-      setPrivateStatus('idle');
-      return;
-    }
-
-    const cache = cacheMetaRef.current;
-    const isFreshSameAccount =
-      !cache.dirty &&
-      cache.accountKey === requestAccountKey &&
-      Date.now() - cache.fetchedAt < PRIVATE_CACHE_TTL_MS;
-    if (isFreshSameAccount) return;
-
-    fetchControllerRef.current?.abort();
-    const controller = new AbortController();
-    fetchControllerRef.current = controller;
-    const requestSeq = ++requestSeqRef.current;
-    setPrivateStatus('loading');
-
-    const [projectsRes, setsRes, searchesRes] = await Promise.allSettled([
-      listProjects(controller),
-      listSets(controller),
-      fetchRecentCompoundSearches(controller.signal, token),
-    ]);
-
-    const stillValid = canCommitPrivateFetch({
-      requestSeq,
-      currentSeq: requestSeqRef.current,
-      requestAccountKey,
-      currentAccountKey: currentAccountKeyRef.current,
-      requestToken: token,
-      currentToken: getAuthToken(),
-      aborted: controller.signal.aborted,
-    });
-    if (!stillValid) return;
-
-    const nextProjects = projectsRes.status === 'fulfilled' && Array.isArray(projectsRes.value)
-      ? projectsRes.value
-      : null;
-    const nextSets = setsRes.status === 'fulfilled' && Array.isArray(setsRes.value)
-      ? setsRes.value
-      : null;
-    const nextSearches = searchesRes.status === 'fulfilled' && Array.isArray(searchesRes.value)
-      ? searchesRes.value
-      : null;
-
-    setPrivateData((previous) => {
-      const sameAccount = cacheMetaRef.current.accountKey === requestAccountKey;
-      const base = sameAccount ? previous : EMPTY_PRIVATE_DATA;
-      return {
-        projects: nextProjects ?? base.projects,
-        sets: nextSets ?? base.sets,
-        searches: nextSearches ?? base.searches,
-      };
-    });
-    cacheMetaRef.current = {
+    loaderRef.current.load({
       accountKey: requestAccountKey,
-      fetchedAt: Date.now(),
-      dirty: false,
-    };
-    setPrivateStatus('ready');
+      token,
+      retryFailedOnly,
+      loaders: {
+        projects: ({ signal, token: reqToken }) =>
+          listProjects({ signal, summary: true, timeout: PRIVATE_FETCH_TIMEOUT_MS, token: reqToken }),
+        sets: ({ signal, token: reqToken }) =>
+          listSets({ signal, summary: true, timeout: PRIVATE_FETCH_TIMEOUT_MS, token: reqToken }),
+        searches: ({ signal, token: reqToken }) =>
+          fetchRecentCompoundSearches({ signal, token: reqToken, timeout: PRIVATE_FETCH_TIMEOUT_MS }),
+      },
+    });
   }, []);
 
   // Reset transient query/focus state and trigger on-demand private fetch when opening.
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      cancelPendingAction();
+      return undefined;
+    }
     setQuery('');
     setActiveIndex(0);
+    setActionError('');
     setRecentPaths(readRecentPagePaths());
     setEnvFlags({
       canToggleSidenav: typeof window !== 'undefined' && window.innerWidth < SIDENAV_DOCK_MIN_WIDTH,
@@ -266,7 +248,7 @@ export default function CommandPalette({
       inputRef.current?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, loadPrivateWorkOnDemand]);
+  }, [open, loadPrivateWorkOnDemand, cancelPendingAction]);
 
   // Close on click/tap outside the modal dialog.
   useEffect(() => {
@@ -293,6 +275,7 @@ export default function CommandPalette({
       }),
     [isDark, pathname, envFlags, openSidenav]
   );
+  const privateData = privateState.data;
   const workspaceItems = useMemo(() => buildWorkspaceCommandItems(privateData), [privateData]);
 
   const groups = useMemo(
@@ -347,12 +330,72 @@ export default function CommandPalette({
 
       if (item.kind === 'saved-set') {
         const { set, runnable } = item.data || {};
-        onClose(false);
-        if (runnable && set?.query) {
+        if (runnable && set?.query && typeof set.query === 'object') {
+          onClose(false);
           // Refill-only restore into Home: never autoruns or charges credits.
           queueSavedSearchRestore(set.query);
           navigate('/dashboard/simulation');
-        } else if (set?.id) {
+          return;
+        }
+        if (runnable && set?.id) {
+          // Summary sets omit `query` — fetch GET /api/workspace/sets/:id on demand
+          // before refilling Home (never autorun, stale-guarded across account/token).
+          cancelPendingAction();
+          const token = getAuthToken();
+          const requestAccountKey = currentAccountKeyRef.current;
+          if (!token || !requestAccountKey) return;
+          const controller = new AbortController();
+          actionControllerRef.current = controller;
+          const requestSeq = actionSeqRef.current;
+          setActionError('');
+          setOpeningLabel(set.name);
+          try {
+            const fullSet = await getSet(set.id, {
+              signal: controller.signal,
+              timeout: PRIVATE_FETCH_TIMEOUT_MS,
+              token,
+            });
+            const stillValid = canCommitPrivateFetch({
+              requestSeq,
+              currentSeq: actionSeqRef.current,
+              requestAccountKey,
+              currentAccountKey: currentAccountKeyRef.current,
+              requestToken: token,
+              currentToken: getAuthToken(),
+              aborted: controller.signal.aborted,
+            });
+            if (!stillValid) return;
+            setOpeningLabel('');
+            actionControllerRef.current = null;
+            onClose(false);
+            if (isRunnableQuery(fullSet?.query)) {
+              queueSavedSearchRestore(fullSet.query);
+              navigate('/dashboard/simulation');
+            } else {
+              navigate(`/dashboard/controlpanel?focus=set&id=${encodeURIComponent(set.id)}`, {
+                state: { paletteFocusNonce: Date.now() },
+              });
+            }
+          } catch (error) {
+            const stillValid = canCommitPrivateFetch({
+              requestSeq,
+              currentSeq: actionSeqRef.current,
+              requestAccountKey,
+              currentAccountKey: currentAccountKeyRef.current,
+              requestToken: token,
+              currentToken: getAuthToken(),
+              aborted: controller.signal.aborted,
+            });
+            if (!stillValid) return;
+            setOpeningLabel('');
+            actionControllerRef.current = null;
+            if (error?.status === 404) loaderRef.current.markDirty(['sets']);
+            setActionError(`Couldn’t load “${set.name}”: ${error?.message || 'Please try again.'}`);
+          }
+          return;
+        }
+        onClose(false);
+        if (set?.id) {
           navigate(`/dashboard/controlpanel?focus=set&id=${encodeURIComponent(set.id)}`, {
             state: { paletteFocusNonce: Date.now() },
           });
@@ -450,7 +493,7 @@ export default function CommandPalette({
         }
       }
     },
-    [navigate, onClose, toggleTheme, onToggleSidenav, onNotify]
+    [navigate, onClose, toggleTheme, onToggleSidenav, onNotify, cancelPendingAction]
   );
 
   const handleDialogKeyDown = (event) => {
@@ -537,6 +580,7 @@ export default function CommandPalette({
   const activeOptionId = activeItem ? optionIdFor(activeItem.id) : undefined;
   const isRefillHighlight =
     activeItem?.kind === 'saved-search' || (activeItem?.kind === 'saved-set' && activeItem.data?.runnable);
+  const partialFailureText = formatPrivateFailureMessage(privateState.failedSources);
 
   let runningIndex = 0;
 
@@ -620,6 +664,31 @@ export default function CommandPalette({
               : `${flatItems.length} ${flatItems.length === 1 ? 'result' : 'results'} available`
             : ''}
         </div>
+
+        {/* Visible partial-failure / on-demand error banner with Retry */}
+        {(partialFailureText || actionError) && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/90 bg-amber-50/90 px-4 py-2 text-xs text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-100"
+          >
+            <span className="min-w-0 flex-1 break-words">
+              {actionError || `${partialFailureText} Other items remain available.`}
+            </span>
+            {partialFailureText && (
+              <button
+                type="button"
+                disabled={privateState.isLoading}
+                onClick={() => {
+                  setActionError('');
+                  loadPrivateWorkOnDemand({ retryFailedOnly: true });
+                }}
+                className="shrink-0 rounded-md border border-amber-400/80 bg-white/80 px-2.5 py-0.5 text-xs font-semibold text-amber-950 transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-50 dark:hover:bg-amber-900"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Grouped results listbox */}
         <div
@@ -789,7 +858,9 @@ export default function CommandPalette({
             </span>
           </div>
           <div className="truncate">
-            {privateStatus === 'loading' ? (
+            {openingLabel ? (
+              <span>Loading “{openingLabel}”…</span>
+            ) : privateState.isLoading ? (
               <span>Loading saved work…</span>
             ) : isRefillHighlight ? (
               <span>Refills Home only — never autoruns</span>

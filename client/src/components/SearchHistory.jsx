@@ -2,51 +2,43 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { API_CONFIG, getAuthToken } from '@/utils/constants';
-import { OWNED_SEARCH_MODES, collectionsForSource } from '@/utils/ownedSearch';
+import { OWNED_SEARCH_MODES } from '@/utils/ownedSearch';
+import {
+  RECORDED_EVENT,
+  SAVED_SEARCH_QUEUED_EVENT,
+  queueSavedSearchRestore,
+  searchSourceLabel,
+  takeQueuedSavedSearch,
+} from '@/utils/searchHistory';
 
-// Home search history. The server keeps one entry per owner and distinct
-// collection + search type + queries (server/utils/compoundSearchStore.js);
-// re-running a search moves it to the top instead of duplicating it.
-export const RECORDED_EVENT = 'pyxis:compound-search-recorded';
-export const SAVED_SEARCH_QUEUED_EVENT = 'pyxis:saved-search-queued';
-
-function authHeaders(extra = {}) {
-  const token = getAuthToken();
-  return { accept: 'application/json', ...extra, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
-}
+// Re-export lightweight restore/event/label helpers for existing callers (e.g. Home).
+export {
+  RECORDED_EVENT,
+  SAVED_SEARCH_QUEUED_EVENT,
+  queueSavedSearchRestore,
+  searchSourceLabel,
+  takeQueuedSavedSearch,
+};
 
 /** Fire-and-forget: a failed save never blocks or fails the search itself. */
 export function recordCompoundSearch(entry) {
+  const token = getAuthToken();
+  if (!token) return;
   fetch(API_CONFIG.buildApiUrl('/compound-searches'), {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: {
+      accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify(entry),
   }).then(async (response) => {
-    if (!response.ok) return;
+    if (!response.ok || getAuthToken() !== token) return;
     const payload = await response.json().catch(() => null);
-    if (payload?.search) window.dispatchEvent(new CustomEvent(RECORDED_EVENT, { detail: payload.search }));
+    if (payload?.search && getAuthToken() === token) {
+      window.dispatchEvent(new CustomEvent(RECORDED_EVENT, { detail: payload.search }));
+    }
   }).catch((error) => console.warn('Search history was not updated:', error.message));
-}
-
-// History or the Command Palette hands a saved search to Home, which may not
-// be mounted yet (first visit), mounted and hidden, or already active.
-let queuedRestore = null;
-export function queueSavedSearchRestore(entry) {
-  queuedRestore = entry;
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SAVED_SEARCH_QUEUED_EVENT));
-}
-export function takeQueuedSavedSearch() {
-  const entry = queuedRestore;
-  queuedRestore = null;
-  return entry;
-}
-
-const SOURCE_LABELS = Object.freeze({ both: 'RPX + VPX', open: 'ChEMBL' });
-const COLLECTION_SHORT = Object.freeze({ stock: 'Stock', smallvirtual: 'Virtual', real: 'RPX', virtual: 'VPX' });
-export function searchSourceLabel(source) {
-  if (SOURCE_LABELS[source]) return SOURCE_LABELS[source];
-  const collections = collectionsForSource(source);
-  return collections.length ? collections.map((value) => COLLECTION_SHORT[value] || value).join(' + ') : source;
 }
 
 function relativeTime(iso) {
@@ -76,18 +68,25 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
 
   const load = useCallback(async (signal) => {
+    const token = getAuthToken();
+    if (!token) return;
     try {
       const params = new URLSearchParams({ limit: String(limit), ...(filter.trim() ? { search: filter.trim() } : {}) });
-      const response = await fetch(`${API_CONFIG.buildApiUrl('/compound-searches')}?${params}`, { headers: authHeaders(), signal });
+      const response = await fetch(`${API_CONFIG.buildApiUrl('/compound-searches')}?${params}`, {
+        headers: { accept: 'application/json', Authorization: `Bearer ${token}` },
+        signal,
+      });
       const payload = await response.json().catch(() => null);
-      if (signal.aborted) return;
+      if (signal.aborted || getAuthToken() !== token) return;
       if (!response.ok || !Array.isArray(payload?.items)) {
         setState((previous) => ({ ...previous, status: 'unavailable' }));
         return;
       }
       setState({ status: 'ready', items: payload.items, total: payload.total ?? payload.items.length });
     } catch (error) {
-      if (!signal.aborted && error.name !== 'AbortError') setState((previous) => ({ ...previous, status: 'unavailable' }));
+      if (!signal.aborted && error.name !== 'AbortError' && getAuthToken() === token) {
+        setState((previous) => ({ ...previous, status: 'unavailable' }));
+      }
     }
   }, [limit, filter]);
 
@@ -104,10 +103,16 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
   }, [refresh]);
 
   const remove = async (searchId) => {
+    const token = getAuthToken();
+    if (!token) return;
     setDeleteError('');
     setDeleting(searchId);
     try {
-      const response = await fetch(API_CONFIG.buildApiUrl(`/compound-searches/${encodeURIComponent(searchId)}`), { method: 'DELETE', headers: authHeaders() });
+      const response = await fetch(API_CONFIG.buildApiUrl(`/compound-searches/${encodeURIComponent(searchId)}`), {
+        method: 'DELETE',
+        headers: { accept: 'application/json', Authorization: `Bearer ${token}` },
+      });
+      if (getAuthToken() !== token) return;
       if (!response.ok && response.status !== 404) throw new Error('Delete failed');
       setState((previous) => ({
         ...previous,
@@ -116,9 +121,9 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
       }));
       refresh();
     } catch {
-      setDeleteError(searchId);
+      if (getAuthToken() === token) setDeleteError(searchId);
     } finally {
-      setDeleting('');
+      if (getAuthToken() === token) setDeleting('');
     }
   };
 

@@ -47,14 +47,12 @@ export function shouldRevealMoreOnScroll({ scrollTop, clientHeight, scrollHeight
   return scrollTop + clientHeight >= scrollHeight - Math.max(0, thresholdPx);
 }
 
-/** Determine whether a newly received result array is an append onto the
- * previous list (pagination) versus a fresh list (new search, reset, source
- * switch or filter/page-size change).
+/** Determine whether `previousRows` is an exact prefix of `nextRows`
+ * (same length or appended pagination), preserving row identities and order.
  */
-export function isAppendedResultList(previousRows, nextRows, identity) {
+export function isPrefixOfResultList(previousRows, nextRows, identity) {
   if (!Array.isArray(previousRows) || !Array.isArray(nextRows)) return false;
-  if (previousRows.length === 0 || nextRows.length <= previousRows.length) return false;
-  // Verify exact prefix match on first, middle, and last prior items.
+  if (previousRows.length === 0 || nextRows.length < previousRows.length) return false;
   const lastIdx = previousRows.length - 1;
   const midIdx = lastIdx >> 1;
   return (
@@ -62,4 +60,85 @@ export function isAppendedResultList(previousRows, nextRows, identity) {
     && identity(previousRows[midIdx], midIdx) === identity(nextRows[midIdx], midIdx)
     && identity(previousRows[lastIdx], lastIdx) === identity(nextRows[lastIdx], lastIdx)
   );
+}
+
+/** Determine whether a newly received result array is an append onto the
+ * previous list (pagination) versus a fresh list (new search, reset, source
+ * switch or filter/page-size change).
+ */
+export function isAppendedResultList(previousRows, nextRows, identity) {
+  if (!Array.isArray(previousRows) || !Array.isArray(nextRows)) return false;
+  if (previousRows.length === 0 || nextRows.length <= previousRows.length) return false;
+  return isPrefixOfResultList(previousRows, nextRows, identity);
+}
+
+/**
+ * Reconcile parent-cached ResultTables filter/sort state with the current
+ * (topMolecules, visibleSmartsIndices) snapshot so Load more (append) or
+ * SMARTS updates never briefly expose unfiltered/unsorted parent counts or CSV.
+ */
+export function resolveDisplayedResultView({
+  resultViewState,
+  topMolecules,
+  visibleSmartsIndices,
+  visibleSmartsIndexSet,
+  searchSource,
+  moleculeSelectionId,
+}) {
+  if (!Array.isArray(topMolecules) || topMolecules.length === 0) {
+    return {
+      indices: [],
+      hasActiveFilter: false,
+      hasActiveSort: false,
+      syncing: false,
+    };
+  }
+  if (
+    resultViewState
+    && resultViewState.rows === topMolecules
+    && resultViewState.baseIndices === visibleSmartsIndices
+  ) {
+    return {
+      indices: resultViewState.indices,
+      hasActiveFilter: Boolean(resultViewState.hasActiveFilter),
+      hasActiveSort: Boolean(resultViewState.hasActiveSort),
+      syncing: Boolean(resultViewState.descriptorsLoading),
+    };
+  }
+  const sameSource = !resultViewState?.searchSource || !searchSource || resultViewState.searchSource === searchSource;
+  const hadActiveTransform = Boolean(
+    resultViewState
+    && sameSource
+    && (resultViewState.hasActiveFilter || resultViewState.hasActiveSort),
+  );
+  if (hadActiveTransform) {
+    const sameRows = resultViewState.rows === topMolecules;
+    const prefixRows = !sameRows && isPrefixOfResultList(resultViewState.rows, topMolecules, moleculeSelectionId);
+    if (sameRows || prefixRows) {
+      const carried = [];
+      const visibleSet = visibleSmartsIndexSet instanceof Set ? visibleSmartsIndexSet : new Set(visibleSmartsIndices);
+      for (let i = 0; i < resultViewState.indices.length; i += 1) {
+        const idx = resultViewState.indices[i];
+        if (visibleSet.has(idx) && topMolecules[idx]) carried.push(idx);
+      }
+      return {
+        indices: carried,
+        hasActiveFilter: Boolean(resultViewState.hasActiveFilter),
+        hasActiveSort: Boolean(resultViewState.hasActiveSort),
+        syncing: true,
+      };
+    }
+    return {
+      indices: [],
+      hasActiveFilter: Boolean(resultViewState.hasActiveFilter),
+      hasActiveSort: Boolean(resultViewState.hasActiveSort),
+      syncing: true,
+    };
+  }
+  return {
+    indices: visibleSmartsIndices,
+    hasActiveFilter: false,
+    hasActiveSort: false,
+    syncing: false,
+  };
 }

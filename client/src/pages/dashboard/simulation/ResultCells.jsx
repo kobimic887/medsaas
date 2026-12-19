@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowDownIcon, ArrowUpIcon, ArrowsUpDownIcon } from '@heroicons/react/24/outline';
 import { loadCompoundDescriptors, peekCompoundDescriptors } from '@/utils/compoundDescriptors';
 import { shopMoney } from '@/utils/compoundShop';
-import { extractRowMinPackPrice, extractRowSnapshotMg, rowCollectionDisplay, rowCollectionKey } from './resultAnalytics';
+import { extractRowMinPackPrice, extractRowSnapshotMg, rowCollectionDisplay, rowCollectionKey } from './resultTableCore';
 
 /**
  * Accessible table header row supporting configurable columns and 3-state sort
@@ -95,43 +95,50 @@ export function ConfigurableTableHead({
   );
 }
 
-function useCellDescriptor(smiles, preloaded) {
+function useCellDescriptor(smiles, preloaded, retryGeneration = 0) {
   const [state, setState] = useState(() => {
     const cached = preloaded || (smiles ? peekCompoundDescriptors(smiles) : null);
-    return cached ? { smiles, status: 'ready', values: cached } : { smiles, status: smiles ? 'loading' : 'error', values: null };
+    return cached
+      ? { smiles, retryGeneration, status: 'ready', values: cached }
+      : { smiles, retryGeneration, status: smiles ? 'loading' : 'error', values: null };
   });
 
   useEffect(() => {
     if (!smiles) {
-      setState({ smiles: '', status: 'error', values: null });
+      setState({ smiles: '', retryGeneration, status: 'error', values: null });
       return undefined;
     }
     const known = preloaded || peekCompoundDescriptors(smiles);
     if (known) {
-      setState({ smiles, status: 'ready', values: known });
+      setState({ smiles, retryGeneration, status: 'ready', values: known });
       return undefined;
     }
+    setState((prev) => (
+      prev.smiles === smiles && prev.retryGeneration === retryGeneration && prev.status === 'loading'
+        ? prev
+        : { smiles, retryGeneration, status: 'loading', values: null }
+    ));
     const controller = new AbortController();
     loadCompoundDescriptors(smiles, undefined, { signal: controller.signal }).then(
       (values) => {
-        if (!controller.signal.aborted) setState({ smiles, status: 'ready', values });
+        if (!controller.signal.aborted) setState({ smiles, retryGeneration, status: 'ready', values });
       },
       () => {
-        if (!controller.signal.aborted) setState({ smiles, status: 'error', values: null });
+        if (!controller.signal.aborted) setState({ smiles, retryGeneration, status: 'error', values: null });
       },
     );
     return () => controller.abort();
-  }, [smiles, preloaded]);
+  }, [smiles, preloaded, retryGeneration]);
 
   if (preloaded) return { status: 'ready', values: preloaded };
-  if (state.smiles === smiles) return state;
+  if (state.smiles === smiles && state.retryGeneration === retryGeneration) return state;
   const cached = smiles ? peekCompoundDescriptors(smiles) : null;
   return cached ? { status: 'ready', values: cached } : { status: smiles ? 'loading' : 'error', values: null };
 }
 
 /** Single locally computed RDKit descriptor readout (leaves unparseable blank/em-dash). */
-export function DescriptorCellValue({ smiles, field, decimals = 2, descriptor }) {
-  const current = useCellDescriptor(smiles, descriptor);
+export function DescriptorCellValue({ smiles, field, decimals = 2, descriptor, retryGeneration = 0 }) {
+  const current = useCellDescriptor(smiles, descriptor, retryGeneration);
   if (current.status === 'loading') {
     return <span className="text-slate-400" title="Calculating locally with RDKit…">…</span>;
   }
@@ -149,7 +156,7 @@ export function DescriptorCellValue({ smiles, field, decimals = 2, descriptor })
 }
 
 /** Renders optional configurable columns for Owned rows (never Formula/MW/SMILES). */
-export function OwnedOptionalCell({ colId, mol, idx, currency, descriptor, smartsSnapshot }) {
+export function OwnedOptionalCell({ colId, mol, idx, currency, descriptor, smartsSnapshot, retryGeneration = 0 }) {
   switch (colId) {
     case 'collection': {
       const key = rowCollectionKey(mol);
@@ -178,15 +185,15 @@ export function OwnedOptionalCell({ colId, mol, idx, currency, descriptor, smart
       );
     }
     case 'clogp':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="clogp" decimals={2} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="clogp" decimals={2} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'hbd':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="hbd" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="hbd" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'hba':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="hba" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="hba" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'rotatableBonds':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="rotatableBonds" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="rotatableBonds" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'heavyAtoms':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="heavyAtoms" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={mol.SMILES_STRING} field="heavyAtoms" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'smarts': {
       const entry = smartsSnapshot?.annotations?.[idx];
       if (!entry) return <td className="px-3 py-2.5 text-xs text-slate-400">—</td>;
@@ -210,23 +217,23 @@ export function OwnedOptionalCell({ colId, mol, idx, currency, descriptor, smart
 }
 
 /** Renders optional configurable columns for ChEMBL Open rows. */
-export function OpenOptionalCell({ colId, mol, descriptor }) {
+export function OpenOptionalCell({ colId, mol, descriptor, retryGeneration = 0 }) {
   const smiles = mol.SMILES_STRING || '';
   switch (colId) {
     case 'mw':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="mw" decimals={2} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="mw" decimals={2} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'formula':
-      return <td className="px-3 py-2.5"><DescriptorCellValue smiles={smiles} field="formula" descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5"><DescriptorCellValue smiles={smiles} field="formula" descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'clogp':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="clogp" decimals={2} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="clogp" decimals={2} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'hbd':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="hbd" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="hbd" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'hba':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="hba" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="hba" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'rotatableBonds':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="rotatableBonds" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="rotatableBonds" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'heavyAtoms':
-      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="heavyAtoms" decimals={0} descriptor={descriptor} /></td>;
+      return <td className="px-3 py-2.5 text-right"><DescriptorCellValue smiles={smiles} field="heavyAtoms" decimals={0} descriptor={descriptor} retryGeneration={retryGeneration} /></td>;
     case 'inchiKey':
       return <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300">{mol.inchiKey || '—'}</td>;
     default:

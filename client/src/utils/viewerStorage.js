@@ -1,6 +1,3 @@
-import { clearResultViewStorage } from './resultViewStorage.js';
-import { clearCommandPaletteStorage } from './commandPaletteStorage.js';
-
 export const VIEWER_STORAGE_KEYS = [
   'molstar_pdb_url',
   'molstar_pdb_name',
@@ -59,8 +56,6 @@ export const clearViewerStorage = () => {
   VIEWER_STORAGE_KEYS.forEach((key) => {
     localStorage.removeItem(key);
   });
-  clearResultViewStorage();
-  clearCommandPaletteStorage();
 };
 
 /** Record that a docking / DiffDock result bundle was just written. */

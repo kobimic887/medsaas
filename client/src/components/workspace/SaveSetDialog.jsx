@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { getAuthToken } from '@/utils/constants';
 import { planSet, setPayload } from '@/utils/savedSets';
 import { createSet, listProjects } from '@/utils/workspaceApi';
 import { DemoStorageNotice, NameAndNote, PRIMARY, ProjectSelect, SECONDARY } from './fields';
@@ -26,11 +27,20 @@ export default function SaveSetDialog({ draft, onClose, onSaved }) {
   }, []);
 
   useEffect(() => {
+    const token = getAuthToken();
+    if (!token) return undefined;
     const controller = new AbortController();
     setProjectState('loading');
-    listProjects(controller)
-      .then((items) => { if (!controller.signal.aborted) { setProjects(items); setProjectState('ready'); } })
-      .catch((failure) => { if (failure.name !== 'AbortError') setProjectState('failed'); });
+    listProjects({ controller, summary: true, token })
+      .then((items) => {
+        if (!controller.signal.aborted && getAuthToken() === token) {
+          setProjects(items);
+          setProjectState('ready');
+        }
+      })
+      .catch((failure) => {
+        if (failure.name !== 'AbortError' && getAuthToken() === token) setProjectState('failed');
+      });
     return () => controller.abort();
   }, [attempt]);
 

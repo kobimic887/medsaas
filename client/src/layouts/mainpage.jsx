@@ -1,9 +1,7 @@
 import { Suspense } from "react";
 import { Routes, Route, useLocation } from "react-router-dom";
-import {
-  MainNavbar,
-  Footer,
-} from "@/widgets/layout";
+import { MainNavbar } from "@/widgets/layout/main-navbar";
+import { Footer } from "@/widgets/layout/footer";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";

@@ -13,7 +13,7 @@
 //   - React Router's basename,
 //   - iframe/static asset URLs that are written as literals in components,
 //   - the localStorage/sessionStorage namespace (see storageNamespace.js).
-const BASE_URL = import.meta.env.BASE_URL || "/";
+const BASE_URL = (typeof import.meta.env !== "undefined" ? import.meta.env.BASE_URL : "/") || "/";
 
 /** "" for the normal build, "/staging" for the isolated staging build. */
 export const APP_BASE_PATH =
@@ -23,7 +23,7 @@ export const APP_BASE_PATH =
 export const IS_STAGING_BUILD = APP_BASE_PATH !== "";
 
 /** "production" normally; "staging" for the staging build. */
-export const APP_MODE = import.meta.env.MODE || "production";
+export const APP_MODE = (typeof import.meta.env !== "undefined" ? import.meta.env.MODE : "production") || "production";
 
 /**
  * Prefix a root-relative path (or bare path) with the build's base path so the
