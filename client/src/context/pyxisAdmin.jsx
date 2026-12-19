@@ -2,9 +2,8 @@ import PropTypes from "prop-types";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { IS_STAGING_BUILD } from "@/utils/appEnv";
+import { accountIdentityOf } from "@/utils/authSession";
 import {
-  buildPyxisAdminAccountKey,
   canCommitPyxisAdminResponse,
   fetchPyxisAdminStatus,
 } from "@/utils/pyxisAdminStatus";
@@ -12,15 +11,8 @@ import {
 const INITIAL_STATE = Object.freeze({
   status: "idle", // 'idle' | 'loading' | 'authorized' | 'denied' | 'error'
   isPyxisAdmin: false,
-  actor: null,
   error: "",
 });
-
-const AUTH_STORAGE_KEYS = new Set(
-  IS_STAGING_BUILD
-    ? ["pxstg__access_token", "pxstg__auth_token", "pxstg__user_info"]
-    : ["access_token", "auth_token", "user_info"]
-);
 
 const PyxisAdminContext = createContext({
   ...INITIAL_STATE,
@@ -42,30 +34,18 @@ export function PyxisAdminProvider({ children }) {
   const [state, setState] = useState(INITIAL_STATE);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
-  const accountKey = useMemo(() => buildPyxisAdminAccountKey(user), [user]);
+  // Keyed on stable identity, not the user object: /api/validate-token enriches
+  // and replaces that object, and re-checking would wipe the open admin screen.
+  // Another tab's sign-out or account switch remounts the dashboard in App.jsx.
+  const accountKey = accountIdentityOf(user);
+  const isDemoUser = Boolean(user?.demo);
   const activeToken = authLoading ? null : getAuthToken();
 
   const requestSeqRef = useRef(0);
   const controllerRef = useRef(null);
   const currentAccountKeyRef = useRef(accountKey);
-  const currentTokenRef = useRef(activeToken);
 
   currentAccountKeyRef.current = accountKey;
-  currentTokenRef.current = activeToken;
-
-  // React to cross-tab logout or account switch immediately.
-  useEffect(() => {
-    const onStorage = (event) => {
-      if (event.key !== null && !AUTH_STORAGE_KEYS.has(event.key)) return;
-      controllerRef.current?.abort();
-      controllerRef.current = null;
-      requestSeqRef.current += 1;
-      setState({ status: "denied", isPyxisAdmin: false, actor: null, error: "" });
-      setRefreshNonce((value) => value + 1);
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
 
   useEffect(() => {
     controllerRef.current?.abort();
@@ -73,20 +53,19 @@ export function PyxisAdminProvider({ children }) {
     const requestSeq = ++requestSeqRef.current;
 
     if (authLoading) {
-      setState({ status: "loading", isPyxisAdmin: false, actor: null, error: "" });
+      setState({ status: "loading", isPyxisAdmin: false, error: "" });
       return undefined;
     }
 
     const token = getAuthToken();
-    currentTokenRef.current = token;
 
-    if (!user || !accountKey || !token || user.demo) {
-      setState({ status: "denied", isPyxisAdmin: false, actor: null, error: "" });
+    if (!accountKey || !token || isDemoUser) {
+      setState({ status: "denied", isPyxisAdmin: false, error: "" });
       return undefined;
     }
 
     // Immediately drop any prior account's grant before starting the check.
-    setState({ status: "loading", isPyxisAdmin: false, actor: null, error: "" });
+    setState({ status: "loading", isPyxisAdmin: false, error: "" });
 
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -113,7 +92,6 @@ export function PyxisAdminProvider({ children }) {
         setState({
           status: result.status,
           isPyxisAdmin: result.isPyxisAdmin === true,
-          actor: result.isPyxisAdmin === true ? result.actor : null,
           error: result.error || "",
         });
       })
@@ -132,8 +110,7 @@ export function PyxisAdminProvider({ children }) {
         setState({
           status: "error",
           isPyxisAdmin: false,
-          actor: null,
-          error: "Unable to verify Pyxis Admin access.",
+                  error: "Unable to verify Pyxis Admin access.",
         });
       })
       .finally(() => {
@@ -149,7 +126,7 @@ export function PyxisAdminProvider({ children }) {
       }
       requestSeqRef.current += 1;
     };
-  }, [authLoading, accountKey, activeToken, user, refreshNonce]);
+  }, [authLoading, accountKey, activeToken, isDemoUser, refreshNonce]);
 
   const refreshStatus = useCallback(() => {
     setRefreshNonce((value) => value + 1);
@@ -159,7 +136,7 @@ export function PyxisAdminProvider({ children }) {
     controllerRef.current?.abort();
     controllerRef.current = null;
     requestSeqRef.current += 1;
-    setState({ status: "denied", isPyxisAdmin: false, actor: null, error: "" });
+    setState({ status: "denied", isPyxisAdmin: false, error: "" });
   }, []);
 
   const value = useMemo(

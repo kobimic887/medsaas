@@ -2,7 +2,8 @@
 // Focused unit, contract, and UI integration checks for Pyxis Admin and the
 // personal-customer signup business-profile framing.
 //
-// Runs directly in Bun or Node with zero external dependencies and no live calls.
+// Feeds the client adapter with the server's own serializers, so a field rename on
+// either side fails here. Runs in Bun or Node with no live calls.
 // Usage:
 //   bun scripts/check-pyxis-admin-ui.mjs
 //   node scripts/check-pyxis-admin-ui.mjs
@@ -12,7 +13,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PYXIS_ADMIN_STATUS_ENDPOINT,
-  buildPyxisAdminAccountKey,
   canCommitPyxisAdminResponse,
   fetchPyxisAdminStatus,
   parsePyxisAdminStatus,
@@ -20,24 +20,30 @@ import {
 import {
   PYXIS_ADMIN_ENDPOINTS,
   PyxisAdminApiError,
-  applyAccountFilters,
   formatAddressLines,
   formatAdminMoney,
   formatPaymentStatus,
   getAccountStatusProtectionReason,
+  getFulfillmentBlockReason,
   getPyxisAdminAccount,
-  getPyxisAdminAccountOrders,
   isAdminAccessRevokedError,
-  isSelfAccount,
-  isStaffAccount,
   listPyxisAdminAccounts,
-  mergeUpdatedAccount,
-  mergeUpdatedOrder,
   normalizeAccount,
   normalizeAdminOrder,
   setPyxisAdminAccountActive,
   setPyxisAdminOrderFulfillment,
 } from '../client/src/utils/pyxisAdminApi.js';
+import { accountIdentityOf } from '../client/src/utils/authSession.js';
+import {
+  buildPaginationMeta,
+  evaluateAccountStatusTarget,
+  parseAccountsListQuery,
+  parseOrdersListQuery,
+  parseStatusUpdateBody,
+  serializeStaffAccount,
+  serializeStaffAuditEntry,
+  serializeStaffOrder,
+} from '../server/utils/pyxisAdmin.js';
 import { getVisiblePageDestinations } from '../client/src/utils/commandPalette.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,20 +87,6 @@ check(
     && parsePyxisAdminStatus(undefined).isPyxisAdmin === false
 );
 
-check(
-  'parsePyxisAdminStatus extracts optional actor identity when authorized',
-  (() => {
-    const parsed = parsePyxisAdminStatus({
-      isPyxisAdmin: true,
-      actor: { id: 'u-ops', username: 'ops_admin', email: 'ops@pyxis.example' },
-    });
-    return parsed.isPyxisAdmin === true
-      && parsed.actor?.id === 'u-ops'
-      && parsed.actor?.username === 'ops_admin'
-      && parsed.actor?.email === 'ops@pyxis.example';
-  })()
-);
-
 {
   let fetchCalled = false;
   const noTokenResult = await fetchPyxisAdminStatus({
@@ -118,7 +110,7 @@ check(
     buildApiUrl: buildStagingApiUrl,
     fetchImpl: async (url, init) => {
       captured.push({ url, init });
-      return makeJsonResponse(200, { isPyxisAdmin: true, actor: { username: 'ops' } });
+      return makeJsonResponse(200, { isPyxisAdmin: true });
     },
   });
   check(
@@ -129,7 +121,6 @@ check(
       && captured[0].init.headers.Authorization === 'Bearer tok-admin'
       && authResult.status === 'authorized'
       && authResult.isPyxisAdmin === true
-      && authResult.actor?.username === 'ops'
   );
 }
 
@@ -165,13 +156,20 @@ check(
   );
 }
 
+check(
+  'access check is keyed on stable identity, so /validate-token enrichment does not reset the open screen',
+  accountIdentityOf({ username: 'ops', companyId: 'c1' })
+    === accountIdentityOf({ _id: 'u1', username: 'ops', email: 'ops@pyxis.test', companyId: 'c1' })
+    && read('client/src/context/pyxisAdmin.jsx').includes('[authLoading, accountKey, activeToken, isDemoUser, refreshNonce]')
+);
+
 {
-  const keyA = buildPyxisAdminAccountKey({ id: 'u1', username: 'alice', email: 'a@x.com', companyId: 'c1' });
-  const keyB = buildPyxisAdminAccountKey({ id: 'u2', username: 'bob', email: 'b@x.com', companyId: 'c2' });
-  const keyDemo = buildPyxisAdminAccountKey({ id: 'u1', username: 'alice', email: 'a@x.com', companyId: 'c1', demo: true });
+  const keyA = accountIdentityOf({ id: 'u1', username: 'alice', email: 'a@x.com', companyId: 'c1' });
+  const keyB = accountIdentityOf({ id: 'u2', username: 'bob', email: 'b@x.com', companyId: 'c2' });
+  const keyDemo = accountIdentityOf({ id: 'u1', username: 'alice', email: 'a@x.com', companyId: 'c1', demo: true });
   check(
     'stale-response guard rejects account switch, logout, token rotation, old seq, demo mismatch, and abort',
-    keyA !== keyB && keyA !== keyDemo && buildPyxisAdminAccountKey(null) === ''
+    keyA !== keyB && keyA !== keyDemo && accountIdentityOf(null) === ''
       && canCommitPyxisAdminResponse({ requestSeq: 3, currentSeq: 3, requestAccountKey: keyA, currentAccountKey: keyA, requestToken: 't1', currentToken: 't1' }) === true
       && canCommitPyxisAdminResponse({ requestSeq: 2, currentSeq: 3, requestAccountKey: keyA, currentAccountKey: keyA, requestToken: 't1', currentToken: 't1' }) === false
       && canCommitPyxisAdminResponse({ requestSeq: 3, currentSeq: 3, requestAccountKey: keyA, currentAccountKey: keyB, requestToken: 't1', currentToken: 't1' }) === false
@@ -181,243 +179,147 @@ check(
   );
 }
 
-// --- 2. Isolated API adapter & domain contracts ------------------------------
-console.log('\n[pyxis-admin-ui] 2. Isolated API adapter & domain contracts');
+// --- 2. Adapter against the real server contract -----------------------------
+console.log('\n[pyxis-admin-ui] 2. Adapter against the real server contract');
 
-check(
-  'PYXIS_ADMIN_ENDPOINTS matches expected REST paths and URL-encodes parameters',
-  PYXIS_ADMIN_ENDPOINTS.accounts({ q: '', page: 1 }) === '/pyxis-admin/accounts?q=&page=1'
-    && PYXIS_ADMIN_ENDPOINTS.accounts({ q: 'alice@lab.org', page: 2, status: 'disabled' }) === '/pyxis-admin/accounts?q=alice%40lab.org&page=2&status=disabled'
-    && PYXIS_ADMIN_ENDPOINTS.accountDetail('acc/1') === '/pyxis-admin/accounts/acc%2F1'
-    && PYXIS_ADMIN_ENDPOINTS.accountOrders('acc/1') === '/pyxis-admin/accounts/acc%2F1/orders'
-    && PYXIS_ADMIN_ENDPOINTS.updateAccount('acc-1') === '/pyxis-admin/accounts/acc-1'
-    && PYXIS_ADMIN_ENDPOINTS.updateOrderFulfillment('pc_abc') === '/pyxis-admin/orders/pc_abc/fulfillment'
-);
+const oid = (hex) => ({ toString: () => hex.repeat(24) });
+const STAFF_ID = 'a'.repeat(24);
+const adminUserIds = new Set([STAFF_ID, 'b'.repeat(24)]);
+const userDoc = (hex, username, extra = {}) => ({
+  _id: oid(hex), username, email: `${username}@acme.test`, companyId: `cust_${hex}`, role: 'member',
+  isolatedTenant: true, active: true, verified: true, simulationTokens: 50, createdAt: '2026-12-19T10:00:00Z', ...extra,
+});
+const serialize = (user, extra = {}) => JSON.parse(JSON.stringify(serializeStaffAccount({
+  user,
+  company: { companyId: user.companyId, name: 'Acme Therapeutics', active: true },
+  memberCount: 1,
+  actorUserId: STAFF_ID,
+  adminUserIds,
+  demoUsername: 'demo',
+  ...extra,
+})));
+const alice = userDoc('c', 'alice', { contactName: 'Alice Lind', phone: '+31 20 555 0100' });
+const ORDER_ID = `pc_${'1'.repeat(64)}`;
+const orderDoc = (extra = {}) => ({
+  _id: ORDER_ID, status: 'paid', currency: 'eur', totalCents: 45000, paidAt: '2026-12-19T11:00:00Z',
+  items: [{ source: 'real', code: 'RPX-101', smiles: 'CCO', amountMg: 5, quantity: 2, unitAmountCents: 22500, lineTotalCents: 45000 }],
+  customer: { name: 'Alice Lind', email: 'ap@acme.test', address: { line1: 'Science Park 1', postal_code: '1098 XG', city: 'Amsterdam', country: 'NL' } },
+  shipping: { name: 'Acme Receiving Dock', address: { line1: 'Lab Lane 4', city: 'Amsterdam', country: 'NL' } },
+  ...extra,
+});
+const serverOrder = (extra) => JSON.parse(JSON.stringify(serializeStaffOrder(orderDoc(extra))));
+const request = (body, calls = [], status = 200) => ({
+  token: 'tok-ops',
+  buildApiUrl: buildStagingApiUrl,
+  fetchImpl: async (url, init) => {
+    calls.push({ url, method: init.method, auth: init.headers.Authorization, body: init.body && JSON.parse(init.body) });
+    return makeJsonResponse(status, body);
+  },
+});
+
+{
+  const parse = (endpoint) => Object.fromEntries(new URL(endpoint, 'http://x').searchParams);
+  const list = parseAccountsListQuery(parse(PYXIS_ADMIN_ENDPOINTS.accounts({ q: ' a@lab.org ', page: 2, status: 'disabled', accountType: 'customer' })));
+  const defaults = parseAccountsListQuery(parse(PYXIS_ADMIN_ENDPOINTS.accounts()));
+  const legacy = parseAccountsListQuery(parse(PYXIS_ADMIN_ENDPOINTS.accounts({ status: 'active', accountType: 'legacy' })));
+  const detail = parse(PYXIS_ADMIN_ENDPOINTS.accountDetail('x/1', { ordersPage: 3 }));
+  check(
+    'list filters and paging are accepted and understood by the server query parser',
+    !list.error && list.q === 'a@lab.org' && list.page === 2 && list.active === 'false' && list.accountType === 'customer'
+      && defaults.active === 'all' && defaults.accountType === 'all'
+      && legacy.active === 'true' && legacy.accountType === 'legacy'
+      && parseOrdersListQuery({ page: detail.ordersPage }).page === 3
+  );
+  const routes = read('server/routes/pyxisAdmin.js');
+  check(
+    'every adapter path has a matching server route and IDs are URL-encoded',
+    PYXIS_ADMIN_ENDPOINTS.accountStatus('x/1') === '/pyxis-admin/accounts/x%2F1/status'
+      && PYXIS_ADMIN_ENDPOINTS.orderFulfillment('o1') === '/pyxis-admin/orders/o1/fulfillment'
+      && ["get('/accounts'", "get('/accounts/:userId'", "patch('/accounts/:userId/status'", "patch('/orders/:orderId/fulfillment'"]
+        .every((route) => routes.includes(route))
+  );
+}
 
 {
   const calls = [];
-  const listRes = await listPyxisAdminAccounts({
-    q: 'acme',
+  const result = await listPyxisAdminAccounts({
     page: 2,
-    status: 'active',
-    token: 'tok-ops',
-    buildApiUrl: buildStagingApiUrl,
-    fetchImpl: async (url, init) => {
-      calls.push({ url, init });
-      return makeJsonResponse(200, {
-        accounts: [
-          {
-            _id: 'acc-1',
-            username: 'alice',
-            email: 'alice@acme.bio',
-            companyName: 'Acme Therapeutics',
-            simulationTokens: 120,
-            role: 'owner',
-            active: true,
-            orderCount: 2,
-          },
-        ],
-        pagination: { page: 2, pageSize: 20, total: 25, totalPages: 2 },
-      });
-    },
+    ...request({
+      accounts: [serialize(alice, { orderSummary: { totalOrders: 2 } })],
+      pagination: buildPaginationMeta({ page: 2, pageSize: 25, total: 26 }),
+    }, calls),
   });
+  const account = result.accounts[0];
   check(
-    'listPyxisAdminAccounts calls scoped paginated endpoint and normalizes accounts + pagination',
-    calls[0].url === '/staging/api/pyxis-admin/accounts?q=acme&page=2&status=active'
-      && calls[0].init.headers.Authorization === 'Bearer tok-ops'
-      && listRes.accounts.length === 1
-      && listRes.accounts[0].id === 'acc-1'
-      && listRes.accounts[0].organization === 'Acme Therapeutics'
-      && listRes.accounts[0].credits === 120
-      && listRes.accounts[0].active === true
-      && listRes.pagination.page === 2
-      && listRes.pagination.total === 25
-      && listRes.pagination.hasPrevPage === true
-      && listRes.pagination.hasNextPage === false
+    'account list shows contact, organization, credits, order count, and pagination',
+    calls[0].url === '/staging/api/pyxis-admin/accounts?page=2' && calls[0].auth === 'Bearer tok-ops'
+      && account.id === 'c'.repeat(24) && account.email === 'alice@acme.test' && account.fullName === 'Alice Lind'
+      && account.phone === '+31 20 555 0100' && account.organization === 'Acme Therapeutics'
+      && account.credits === 50 && account.orderCount === 2 && account.accountType === 'customer'
+      && result.pagination.totalPages === 2 && result.pagination.hasPrevPage && !result.pagination.hasNextPage
   );
 }
 
 {
-  const detail = await getPyxisAdminAccount('acc-1', {
-    token: 'tok-ops',
-    buildApiUrl: buildRootApiUrl,
-    fetchImpl: async () =>
-      makeJsonResponse(200, {
-        account: {
-          id: 'acc-1',
-          username: 'alice',
-          fullName: 'Alice Lind',
-          email: 'alice@acme.bio',
-          phone: '+31 20 555 0100',
-          organization: 'Acme Therapeutics',
-          companyId: 'cmp-1',
-          credits: 120,
-          active: true,
-          role: 'owner',
-        },
-      }),
-  });
+  const audit = serializeStaffAuditEntry({ action: 'x', status: 'success', actorUsername: 'ops', nextActive: false, timestamp: '2026-12-19T12:00:00Z' });
+  const detail = await getPyxisAdminAccount('c'.repeat(24), request({
+    account: serialize(alice),
+    orderSummary: { totalOrders: 21 },
+    orders: [serverOrder()],
+    ordersPagination: buildPaginationMeta({ page: 1, pageSize: 20, total: 21 }),
+    recentStatusAudit: [audit],
+  }));
+  const order = detail.orders[0];
   check(
-    'getPyxisAdminAccount normalizes contact, organization, credits, and legacy role',
-    detail.account.id === 'acc-1'
-      && detail.account.fullName === 'Alice Lind'
-      && detail.account.phone === '+31 20 555 0100'
-      && detail.account.organization === 'Acme Therapeutics'
-      && detail.account.credits === 120
-      && detail.account.role === 'owner'
-  );
-}
-
-{
-  const ordersRes = await getPyxisAdminAccountOrders('acc-1', {
-    token: 'tok-ops',
-    buildApiUrl: buildRootApiUrl,
-    fetchImpl: async () =>
-      makeJsonResponse(200, {
-        orders: [
-          {
-            orderId: 'pc_01',
-            status: 'paid',
-            fulfillmentStatus: 'pending',
-            currency: 'eur',
-            totalCents: 45000,
-            items: [
-              { code: 'RPX-101', source: 'real', amountMg: 5, quantity: 2, unitAmountCents: 22500, lineTotalCents: 45000 },
-            ],
-            customer: {
-              name: 'Alice Lind',
-              email: 'alice@acme.bio',
-              address: { line1: 'Science Park 1', postal_code: '1098 XG', city: 'Amsterdam', country: 'NL' },
-            },
-            shipping: {
-              name: 'Acme Receiving Dock',
-              address: { line1: 'Lab Lane 4', postal_code: '1098 XH', city: 'Amsterdam', country: 'NL' },
-            },
-          },
-        ],
-      }),
-  });
-  const order = ordersRes.orders[0];
-  check(
-    'getPyxisAdminAccountOrders normalizes addresses, quantities, totals, paymentStatus, and fulfillmentStatus separately',
-    ordersRes.orders.length === 1
-      && order.orderId === 'pc_01'
-      && order.paymentStatus === 'paid'
-      && order.fulfillmentStatus === 'pending'
-      && order.items[0].totalMg === 10
-      && order.totalPacks === 2
-      && order.totalMg === 10
+    'account detail carries orders with addresses, quantities, totals, and separate payment/fulfillment',
+    detail.account.orderCount === 21 && detail.ordersPagination.hasNextPage && detail.auditTrail[0].actorUsername === 'ops'
+      && order.paymentStatus === 'paid' && order.fulfillmentStatus === 'pending'
+      && order.items[0].totalMg === 10 && order.totalPacks === 2 && order.totalMg === 10
       && formatAdminMoney(order.totalCents, order.currency).includes('450.00')
-      && formatAddressLines(order.billing).includes('Science Park 1')
+      && formatAddressLines(order.billing).join('|') === 'Alice Lind|Science Park 1|1098 XG Amsterdam|NL|ap@acme.test'
       && formatAddressLines(order.shipping).includes('Acme Receiving Dock')
       && formatPaymentStatus(order.paymentStatus).label === 'Paid'
   );
 }
 
 {
-  const patchCalls = [];
-  const existing = normalizeAccount({
-    id: 'acc-1',
-    username: 'alice',
-    email: 'alice@acme.bio',
-    organization: 'Acme Therapeutics',
-    credits: 120,
-    active: true,
-  });
-  const updated = await setPyxisAdminAccountActive('acc-1', false, {
-    existingAccount: existing,
-    token: 'tok-ops',
-    buildApiUrl: buildRootApiUrl,
-    fetchImpl: async (url, init) => {
-      patchCalls.push({ url, method: init.method, body: JSON.parse(init.body) });
-      // Minimal PATCH response should preserve existing fields via mergeUpdatedAccount.
-      return makeJsonResponse(200, { id: 'acc-1', active: false, auditId: 'aud-99', updatedAt: '2026-12-19T18:00:00Z' });
-    },
-  });
+  const calls = [];
+  const changed = await setPyxisAdminAccountActive('c'.repeat(24), false, request({
+    account: serialize({ ...alice, active: false }), audit: null,
+  }, calls));
+  const completed = await setPyxisAdminOrderFulfillment(ORDER_ID, 'completed', request({
+    order: serverOrder({ fulfillmentStatus: 'completed', fulfillmentUpdatedAt: '2026-12-19T12:00:00Z' }),
+  }, calls));
   check(
-    'setPyxisAdminAccountActive sends exact {active} PATCH payload and preserves profile fields on minimal response',
-    patchCalls.length === 1
-      && patchCalls[0].url === '/api/pyxis-admin/accounts/acc-1'
-      && patchCalls[0].method === 'PATCH'
-      && JSON.stringify(patchCalls[0].body) === JSON.stringify({ active: false })
-      && updated.account.active === false
-      && updated.account.email === 'alice@acme.bio'
-      && updated.account.organization === 'Acme Therapeutics'
-      && updated.account.credits === 120
-      && updated.audit?.id === 'aud-99'
+    'enable/disable sends a body the server accepts, keeps the order count, and reports a missing audit entry',
+    calls[0].method === 'PATCH' && calls[0].url.endsWith('/status') && !parseStatusUpdateBody(calls[0].body).error
+      && changed.account.active === false && !Object.hasOwn(changed.account, 'orderCount') && changed.audit === null
+  );
+  check(
+    'Completed toggles fulfillment only and keeps payment status, items, and totals',
+    calls[1].method === 'PATCH' && JSON.stringify(calls[1].body) === '{"fulfillmentStatus":"completed"}'
+      && completed.fulfillmentStatus === 'completed' && completed.paymentStatus === 'paid'
+      && completed.items.length === 1 && completed.totalCents === 45000 && Boolean(completed.fulfillmentUpdatedAt)
   );
 }
 
 {
-  const fulfillmentCalls = [];
-  const existingOrder = normalizeAdminOrder({
-    orderId: 'pc_01',
-    status: 'paid',
-    fulfillmentStatus: 'pending',
-    currency: 'usd',
-    totalCents: 18000,
-    items: [{ code: 'STK-9', source: 'stock', amountMg: 10, quantity: 1, unitAmountCents: 18000, lineTotalCents: 18000 }],
-    customer: { name: 'Alice', address: { line1: '1 Main St', city: 'Boston', country: 'US' } },
-    shipping: { name: 'Lab B', address: { line1: '2 Lab Rd', city: 'Boston', country: 'US' } },
-  });
-
-  const completed = await setPyxisAdminOrderFulfillment('pc_01', 'completed', {
-    existingOrder,
-    token: 'tok-ops',
-    buildApiUrl: buildRootApiUrl,
-    fetchImpl: async (url, init) => {
-      fulfillmentCalls.push({ url, method: init.method, body: JSON.parse(init.body) });
-      // Minimal PATCH response with only fulfillmentStatus must preserve paymentStatus, items, addresses, and totals.
-      return makeJsonResponse(200, { orderId: 'pc_01', fulfillmentStatus: 'completed', fulfilledAt: '2026-12-19T18:10:00Z' });
-    },
-  });
-
-  const backToPending = await setPyxisAdminOrderFulfillment('pc_01', 'pending', {
-    existingOrder: completed.order,
-    token: 'tok-ops',
-    buildApiUrl: buildRootApiUrl,
-    fetchImpl: async (url, init) => {
-      fulfillmentCalls.push({ url, method: init.method, body: JSON.parse(init.body) });
-      return makeJsonResponse(200, { orderId: 'pc_01', fulfillmentStatus: 'pending' });
-    },
-  });
-
-  let rejectedInvalid = false;
+  let conflict;
+  let malformed;
   try {
-    await setPyxisAdminOrderFulfillment('pc_01', 'refunded', {
-      token: 'tok-ops',
-      buildApiUrl: buildRootApiUrl,
-      fetchImpl: async () => makeJsonResponse(200, {}),
-    });
-  } catch (err) {
-    rejectedInvalid = err instanceof PyxisAdminApiError && err.code === 'INVALID_FULFILLMENT_STATUS';
-  }
-
+    await setPyxisAdminOrderFulfillment(ORDER_ID, 'completed', request({ error: 'Only paid, non-cancelled orders can be updated.' }, [], 409));
+  } catch (error) { conflict = error; }
+  try { await listPyxisAdminAccounts(request({})); } catch (error) { malformed = error; }
   check(
-    'setPyxisAdminOrderFulfillment toggles completed/pending independently while preserving payment status, items, totals, and addresses',
-    fulfillmentCalls.length === 2
-      && fulfillmentCalls[0].url === '/api/pyxis-admin/orders/pc_01/fulfillment'
-      && fulfillmentCalls[0].method === 'PATCH'
-      && JSON.stringify(fulfillmentCalls[0].body) === JSON.stringify({ fulfillmentStatus: 'completed' })
-      && completed.order.fulfillmentStatus === 'completed'
-      && completed.order.paymentStatus === 'paid'
-      && completed.order.totalCents === 18000
-      && completed.order.items.length === 1
-      && completed.order.billing?.line1 === '1 Main St'
-      && completed.order.shipping?.line1 === '2 Lab Rd'
-      && JSON.stringify(fulfillmentCalls[1].body) === JSON.stringify({ fulfillmentStatus: 'pending' })
-      && backToPending.order.fulfillmentStatus === 'pending'
-      && backToPending.order.paymentStatus === 'paid'
-      && rejectedInvalid
-  );
-
-  check(
-    'mergeUpdatedOrder rejects unexpected fulfillment statuses instead of silently flipping state',
-    mergeUpdatedOrder(existingOrder, { fulfillmentStatus: 'shipped' }) === null
+    'server refusals surface their message and malformed responses are errors, never empty lists',
+    conflict instanceof PyxisAdminApiError && conflict.status === 409 && conflict.message.startsWith('Only paid')
+      && malformed?.code === 'INVALID_RESPONSE'
   );
   check(
-    'mergeUpdatedAccount preserves explicit active false',
-    mergeUpdatedAccount(null, { id: 'x1', username: 'u', active: false }).account?.active === false
+    'Completed is offered only for paid, non-cancelled orders, matching the server rule',
+    getFulfillmentBlockReason(normalizeAdminOrder(serverOrder())) === null
+      && getFulfillmentBlockReason(normalizeAdminOrder(serverOrder({ status: 'awaiting_payment' }))) !== null
+      && getFulfillmentBlockReason(normalizeAdminOrder(serverOrder({ fulfillmentStatus: 'cancelled' }))) !== null
   );
 }
 
@@ -425,40 +327,23 @@ check(
 console.log('\n[pyxis-admin-ui] 3. Self, staff, and revocation protection');
 
 {
-  const currentUser = { id: 'u-ops', username: 'ops_admin', email: 'ops@pyxis.bio', role: 'owner' };
-  const selfAcc = normalizeAccount({ id: 'u-ops', username: 'ops_admin', email: 'ops@pyxis.bio', active: true, isPyxisAdmin: true });
-  const staffAcc = normalizeAccount({ id: 'u-staff', username: 'kobi_staff', email: 'kobi@pyxis.bio', active: true, isStaff: true });
-  const staffRoleAcc = normalizeAccount({ id: 'u-staff2', username: 'support', email: 's@pyxis.bio', active: true, role: 'pyxis_admin' });
-  const legacyOwnerCustomer = normalizeAccount({ id: 'u-cust', username: 'alice', email: 'alice@acme.bio', active: true, role: 'owner' });
-  const protectedCustomer = normalizeAccount({ id: 'u-prot', username: 'vip', email: 'vip@acme.bio', active: true, canToggleActive: false });
-
+  const me = { username: 'ops' };
+  const reason = (user) => getAccountStatusProtectionReason(normalizeAccount(serialize(user)), me);
   check(
-    'prevents self and staff/admin status changes while allowing legacy customer owner/member accounts',
-    isSelfAccount(selfAcc, currentUser) === true
-      && getAccountStatusProtectionReason(selfAcc, currentUser) !== null
-      && isStaffAccount(staffAcc) === true
-      && getAccountStatusProtectionReason(staffAcc, currentUser) !== null
-      && isStaffAccount(staffRoleAcc) === true
-      && getAccountStatusProtectionReason(staffRoleAcc, currentUser) !== null
-      && isStaffAccount(legacyOwnerCustomer) === false
-      && isSelfAccount(legacyOwnerCustomer, currentUser) === false
-      && getAccountStatusProtectionReason(legacyOwnerCustomer, currentUser) === null
-      && getAccountStatusProtectionReason(protectedCustomer, currentUser) !== null
+    'own, staff, and demo accounts are locked while customers and company owners can be changed',
+    reason(userDoc('a', 'ops'))?.includes('your own') && reason(userDoc('b', 'ops2'))?.includes('staff')
+      && reason(userDoc('d', 'demo'))?.includes('demo')
+      && reason(alice) === null && reason(userDoc('e', 'boss', { role: 'owner', isolatedTenant: false })) === null
+      && getAccountStatusProtectionReason(normalizeAccount({ userId: 'x', username: 'x' }), me) !== null
   );
-
+  const targets = [userDoc('a', 'ops'), userDoc('b', 'ops2'), userDoc('d', 'demo')]
+    .map((targetUser) => evaluateAccountStatusTarget({ actorUserId: STAFF_ID, targetUser, adminUserIds, demoUsername: 'demo' }));
   check(
-    'applyAccountFilters narrows active/disabled and customer/staff subsets accurately',
-    applyAccountFilters([selfAcc, staffAcc, legacyOwnerCustomer], { typeFilter: 'customer' }).map((a) => a.id).join(',') === 'u-cust'
-      && applyAccountFilters([selfAcc, staffAcc, legacyOwnerCustomer], { typeFilter: 'staff' }).length === 2
-  );
-
-  const staffProtected403 = new PyxisAdminApiError('Cannot disable staff account.', { status: 403, code: 'STAFF_ACCOUNT_PROTECTED' });
-  const revoked403 = new PyxisAdminApiError('Pyxis Admin access required.', { status: 403, code: 'PYXIS_ADMIN_REQUIRED' });
-  check(
-    'isAdminAccessRevokedError distinguishes target-protection 403 from revoked-admin 403',
-    isAdminAccessRevokedError(staffProtected403, { allowTargetProtection: true }) === false
-      && isAdminAccessRevokedError(revoked403, { allowTargetProtection: true }) === true
-      && isAdminAccessRevokedError(revoked403) === true
+    'a protected-target 403 stays on screen; any other 403 closes it',
+    targets.every(({ status, code, error }) => status === 403 && !isAdminAccessRevokedError(new PyxisAdminApiError(error, { status, code })))
+      && isAdminAccessRevokedError(new PyxisAdminApiError('x', { status: 403, code: 'PYXIS_ADMIN_REQUIRED' }))
+      && isAdminAccessRevokedError(new PyxisAdminApiError('Account disabled', { status: 403 }))
+      && !isAdminAccessRevokedError(new PyxisAdminApiError('x', { status: 409 }))
   );
 }
 

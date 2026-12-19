@@ -37,6 +37,14 @@ when a path or trap moves.
   and `server/utils/{customerSignup,pyxisAdmin}.js` with the API. Staff may
   toggle fulfillment on paid, non-cancelled orders without changing payment.
   Run `bun --cwd=server run test:pyxis-admin`.
+  The staff screen is `/dashboard/pyxis-admin` (`client/src/pages/dashboard/pyxis-admin.jsx`,
+  adapter `client/src/utils/pyxisAdminApi.js`), linked only after the server's
+  `/api/pyxis-admin/status` says so. Key its access check on `accountIdentityOf`,
+  never the user object: token validation replaces that object and a re-check
+  wipes the open screen. Run `bun run test:pyxis-admin` (uses the server serializers).
+- Tailwind colors come from Material Tailwind: `rose`, `emerald`, `sky`, `violet`
+  and all `-950` shades do not exist and compile to nothing. Use `red`, `green`,
+  `blue`, `purple` and `-900`.
 - MongoDB Atlas is the production application database. Do not replace it with a local dump.
   Pyxis and FinSrv use separate Atlas projects.
 - OpenFold3 request/result normalization lives in `client/src/utils/openfold.js`;

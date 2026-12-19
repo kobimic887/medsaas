@@ -8,7 +8,6 @@ import {
   ExclamationTriangleIcon,
   LockClosedIcon,
   MagnifyingGlassIcon,
-  ShieldCheckIcon,
   ShieldExclamationIcon,
   UserCircleIcon,
   XMarkIcon,
@@ -19,40 +18,36 @@ import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { collectionLabel } from "@/utils/ownedSearch";
 import { canCommitPyxisAdminResponse } from "@/utils/pyxisAdminStatus";
 import {
-  applyAccountFilters,
   formatAddressLines,
   formatAdminMoney,
   formatPaymentStatus,
   getAccountStatusProtectionReason,
+  getFulfillmentBlockReason,
   getPyxisAdminAccount,
-  getPyxisAdminAccountOrders,
   isAdminAccessRevokedError,
   isSelfAccount,
-  isStaffAccount,
   listPyxisAdminAccounts,
   setPyxisAdminAccountActive,
   setPyxisAdminOrderFulfillment,
 } from "@/utils/pyxisAdminApi";
 
 const SEARCH_DEBOUNCE_MS = 250;
-const DEFAULT_PAGE_SIZE = 20;
 
 const EMPTY_PAGINATION = Object.freeze({
   page: 1,
-  pageSize: DEFAULT_PAGE_SIZE,
+  pageSize: 1,
   total: 0,
-  totalKnown: true,
   totalPages: 1,
   hasNextPage: false,
   hasPrevPage: false,
 });
 
 const PAYMENT_TONE_CLASSES = Object.freeze({
-  emerald: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/50 dark:text-emerald-200",
-  sky: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/30 dark:bg-sky-950/50 dark:text-sky-200",
-  amber: "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200",
-  rose: "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/50 dark:text-rose-200",
-  violet: "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-500/30 dark:bg-violet-950/50 dark:text-violet-200",
+  emerald: "border-green-200 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-900/50 dark:text-green-200",
+  sky: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-900/50 dark:text-blue-200",
+  amber: "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-900/50 dark:text-amber-200",
+  rose: "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-900/50 dark:text-red-200",
+  violet: "border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-500/30 dark:bg-purple-900/50 dark:text-purple-200",
   slate: "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200",
 });
 
@@ -159,8 +154,8 @@ function ConfirmStatusModal({ account, targetActive, saving, error, onConfirm, o
             aria-hidden="true"
             className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${
               disabling
-                ? "bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300"
-                : "bg-teal-100 text-teal-700 dark:bg-teal-950/70 dark:text-teal-300"
+                ? "bg-red-100 text-red-700 dark:bg-red-900/70 dark:text-red-300"
+                : "bg-teal-100 text-teal-700 dark:bg-teal-900/70 dark:text-teal-300"
             }`}
           >
             {disabling ? (
@@ -202,20 +197,20 @@ function ConfirmStatusModal({ account, targetActive, saving, error, onConfirm, o
           )}
           <div className="flex justify-between gap-3">
             <dt className="text-slate-500 dark:text-slate-400">New status</dt>
-            <dd className={`font-semibold ${disabling ? "text-rose-700 dark:text-rose-300" : "text-teal-700 dark:text-teal-300"}`}>
+            <dd className={`font-semibold ${disabling ? "text-red-700 dark:text-red-300" : "text-teal-700 dark:text-teal-300"}`}>
               {disabling ? "Disabled" : "Active"}
             </dd>
           </div>
         </dl>
 
-        <p className="mt-3 rounded-lg border border-amber-200/90 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200">
+        <p className="mt-3 rounded-lg border border-amber-200/90 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-900/40 dark:text-amber-200">
           Audited action: this status change is recorded in the Pyxis Admin audit log with your operator identity and timestamp.
         </p>
 
         {error && (
           <div
             role="alert"
-            className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+            className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-900/50 dark:text-red-200"
           >
             {error}
           </div>
@@ -237,7 +232,7 @@ function ConfirmStatusModal({ account, targetActive, saving, error, onConfirm, o
             onClick={onConfirm}
             className={`rounded-lg px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60 ${
               disabling
-                ? "bg-rose-600 hover:bg-rose-700 focus-visible:outline-rose-500"
+                ? "bg-red-600 hover:bg-red-700 focus-visible:outline-red-500"
                 : "bg-teal-700 hover:bg-teal-800 focus-visible:outline-teal-500"
             }`}
           >
@@ -258,7 +253,9 @@ function ConfirmStatusModal({ account, targetActive, saving, error, onConfirm, o
 function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismissError }) {
   const checkboxId = useId();
   const errorId = useId();
+  const blockedId = useId();
   const isCompleted = order.fulfillmentStatus === "completed";
+  const blockReason = getFulfillmentBlockReason(order);
   const payment = formatPaymentStatus(order.paymentStatus);
   const paymentTone = PAYMENT_TONE_CLASSES[payment.tone] || PAYMENT_TONE_CLASSES.slate;
   const currencyCode = String(order.currency || "usd").toUpperCase();
@@ -284,11 +281,11 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
               data-testid="order-fulfillment-status"
               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                 isCompleted
-                  ? "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-500/30 dark:bg-teal-950/60 dark:text-teal-200"
+                  ? "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-500/30 dark:bg-teal-900/60 dark:text-teal-200"
                   : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
               }`}
             >
-              Fulfillment: {isCompleted ? "Completed" : "Pending"}
+              Fulfillment: <span className="ml-1 capitalize">{order.fulfillmentStatus}</span>
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -297,13 +294,14 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
           </p>
         </div>
 
+        <div className="flex shrink-0 flex-col items-end gap-1">
         <label
           htmlFor={checkboxId}
           className={`inline-flex shrink-0 select-none items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors ${
-            isSaving ? "cursor-wait opacity-70" : "cursor-pointer"
+            isSaving ? "cursor-wait opacity-70" : blockReason ? "cursor-not-allowed opacity-60" : "cursor-pointer"
           } ${
             isCompleted
-              ? "border-teal-500 bg-teal-50 text-teal-900 hover:bg-teal-100 dark:border-teal-400/60 dark:bg-teal-950/70 dark:text-teal-100 dark:hover:bg-teal-950"
+              ? "border-teal-500 bg-teal-50 text-teal-900 hover:bg-teal-100 dark:border-teal-400/60 dark:bg-teal-900/70 dark:text-teal-100 dark:hover:bg-teal-900"
               : "border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
           }`}
         >
@@ -311,28 +309,32 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
             id={checkboxId}
             type="checkbox"
             checked={isCompleted}
-            disabled={isSaving}
-            aria-describedby={error ? errorId : undefined}
+            disabled={isSaving || Boolean(blockReason)}
+            aria-describedby={error ? errorId : blockReason ? blockedId : undefined}
             onChange={(event) => onToggleFulfillment(order, event.target.checked)}
             className="h-4 w-4 rounded border-slate-400 text-teal-600 accent-teal-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
           />
           <span>{isSaving ? "Saving…" : "✓ Completed"}</span>
           <span className="sr-only"> for order {order.orderId}</span>
         </label>
+        {blockReason && (
+          <span id={blockedId} className="text-xs text-slate-500 dark:text-slate-400">{blockReason}</span>
+        )}
+        </div>
       </header>
 
       {error && (
         <div
           id={errorId}
           role="alert"
-          className="flex items-start justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+          className="flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-900/50 dark:text-red-200"
         >
           <span>{error}</span>
           <button
             type="button"
             aria-label={`Dismiss error for order ${order.orderId}`}
             onClick={() => onDismissError(order.orderId)}
-            className="grid h-6 w-6 shrink-0 place-items-center rounded text-current hover:bg-rose-200/60 dark:hover:bg-rose-900/60"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded text-current hover:bg-red-200/60 dark:hover:bg-red-900/60"
           >
             <XMarkIcon className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -355,7 +357,7 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
             {order.items.length > 0 ? (
               order.items.map((item, index) => (
                 <tr
-                  key={`${item.key || index}-${index}`}
+                  key={index}
                   className="border-b border-slate-100 align-top last:border-b-0 dark:border-slate-800/80"
                 >
                   <td className="py-2.5 pr-3">
@@ -364,16 +366,6 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
                       <div className="text-xs text-slate-500 dark:text-slate-400">
                         {collectionLabel(item.source)}
                       </div>
-                    )}
-                    {item.smiles && (
-                      <details className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        <summary className="cursor-pointer select-none hover:text-slate-700 dark:hover:text-slate-200">
-                          SMILES
-                        </summary>
-                        <code className="mt-1 block max-w-xs break-all font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                          {item.smiles}
-                        </code>
-                      </details>
                     )}
                   </td>
                   <td className="px-2 py-2.5 tabular-nums text-slate-700 dark:text-slate-300">
@@ -416,10 +408,9 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
             {order.totalPacks === 1 ? "pack" : "packs"}
             {order.totalMg !== null ? ` · ${formatMg(order.totalMg)} total` : ""}
           </span>
-          {order.fulfilledAt && isCompleted && (
+          {order.fulfillmentUpdatedAt && isCompleted && (
             <span className="block text-teal-700 dark:text-teal-300">
-              Marked completed {formatDateTime(order.fulfilledAt)}
-              {order.fulfilledBy ? ` by ${order.fulfilledBy}` : ""}
+              Marked completed {formatDateTime(order.fulfillmentUpdatedAt)}
             </span>
           )}
           {order.shippingNote && (
@@ -444,7 +435,6 @@ export function PyxisAdmin() {
   const {
     status: adminStatus,
     isPyxisAdmin,
-    actor: statusActor,
     error: statusError,
     accountKey,
     refreshStatus,
@@ -454,7 +444,7 @@ export function PyxisAdmin() {
   const [searchInput, setSearchInput] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all"); // 'all' | 'active' | 'disabled'
-  const [typeFilter, setTypeFilter] = useState("all"); // 'all' | 'customer' | 'staff'
+  const [typeFilter, setTypeFilter] = useState("all"); // 'all' | 'customer' | 'legacy'
   const [page, setPage] = useState(1);
   const [listReloadNonce, setListReloadNonce] = useState(0);
 
@@ -470,8 +460,9 @@ export function PyxisAdmin() {
   const [detailReloadNonce, setDetailReloadNonce] = useState(0);
 
   const [orders, setOrders] = useState([]);
-  const [ordersLoading, setOrdersLoading] = useState(false);
-  const [ordersError, setOrdersError] = useState("");
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersPagination, setOrdersPagination] = useState(EMPTY_PAGINATION);
+  const [auditTrail, setAuditTrail] = useState([]);
   const [ordersFilter, setOrdersFilter] = useState("all"); // 'all' | 'pending' | 'completed'
 
   const [confirmState, setConfirmState] = useState(null); // { account, targetActive } | null
@@ -489,8 +480,6 @@ export function PyxisAdmin() {
   const accountsSeqRef = useRef(0);
   const detailControllerRef = useRef(null);
   const detailSeqRef = useRef(0);
-  const ordersControllerRef = useRef(null);
-  const ordersSeqRef = useRef(0);
   const statusToggleControllerRef = useRef(null);
   const statusToggleSeqRef = useRef(0);
   const fulfillmentControllersRef = useRef(new Map());
@@ -508,10 +497,6 @@ export function PyxisAdmin() {
     detailControllerRef.current?.abort();
     detailControllerRef.current = null;
     detailSeqRef.current += 1;
-
-    ordersControllerRef.current?.abort();
-    ordersControllerRef.current = null;
-    ordersSeqRef.current += 1;
 
     statusToggleControllerRef.current?.abort();
     statusToggleControllerRef.current = null;
@@ -537,8 +522,9 @@ export function PyxisAdmin() {
     setDetailLoading(false);
     setDetailError("");
     setOrders([]);
-    setOrdersLoading(false);
-    setOrdersError("");
+    setOrdersPage(1);
+    setOrdersPagination(EMPTY_PAGINATION);
+    setAuditTrail([]);
     setOrdersFilter("all");
     setConfirmState(null);
     setStatusToggleSaving(false);
@@ -584,7 +570,8 @@ export function PyxisAdmin() {
     listPyxisAdminAccounts({
       q: appliedQuery,
       page,
-      status: statusFilter === "all" ? "" : statusFilter,
+      status: statusFilter,
+      accountType: typeFilter,
       token,
       signal: controller.signal,
       buildApiUrl: API_CONFIG.buildApiUrl,
@@ -636,9 +623,9 @@ export function PyxisAdmin() {
         accountsControllerRef.current = null;
       }
     };
-  }, [adminStatus, isPyxisAdmin, appliedQuery, page, statusFilter, listReloadNonce, markDenied]);
+  }, [adminStatus, isPyxisAdmin, appliedQuery, page, statusFilter, typeFilter, listReloadNonce, markDenied]);
 
-  // Load selected account details and orders independently in parallel.
+  // Load the selected account together with one page of its orders.
   useEffect(() => {
     if (adminStatus !== "authorized" || !isPyxisAdmin || !selectedAccountId) return undefined;
     const token = getAuthToken();
@@ -646,24 +633,18 @@ export function PyxisAdmin() {
     if (!token || !requestAccountKey) return undefined;
 
     detailControllerRef.current?.abort();
-    ordersControllerRef.current?.abort();
     for (const controller of fulfillmentControllersRef.current.values()) {
       controller.abort();
     }
     fulfillmentControllersRef.current.clear();
 
     const detailController = new AbortController();
-    const ordersController = new AbortController();
     detailControllerRef.current = detailController;
-    ordersControllerRef.current = ordersController;
     const detailSeq = ++detailSeqRef.current;
-    const ordersSeq = ++ordersSeqRef.current;
     const targetId = selectedAccountId;
 
     setDetailLoading(true);
     setDetailError("");
-    setOrdersLoading(true);
-    setOrdersError("");
     setOrders([]);
     setOrderErrors({});
     setSavingOrders({});
@@ -671,11 +652,12 @@ export function PyxisAdmin() {
     setStatusToggleError("");
 
     getPyxisAdminAccount(targetId, {
+      ordersPage,
       token,
       signal: detailController.signal,
       buildApiUrl: API_CONFIG.buildApiUrl,
     })
-      .then(({ account }) => {
+      .then(({ account, orders: loadedOrders, ordersPagination: loadedPagination, auditTrail: loadedAudit }) => {
         if (
           selectedAccountIdRef.current !== targetId
           || !canCommitPyxisAdminResponse({
@@ -691,6 +673,9 @@ export function PyxisAdmin() {
           return;
         }
         setSelectedAccount(account);
+        setOrders(loadedOrders);
+        setOrdersPagination(loadedPagination);
+        setAuditTrail(loadedAudit);
         setAccounts((previous) =>
           previous.map((item) => (item.id === account.id ? { ...item, ...account } : item))
         );
@@ -720,63 +705,10 @@ export function PyxisAdmin() {
         setDetailLoading(false);
       });
 
-    getPyxisAdminAccountOrders(targetId, {
-      token,
-      signal: ordersController.signal,
-      buildApiUrl: API_CONFIG.buildApiUrl,
-    })
-      .then(({ orders: loadedOrders }) => {
-        if (
-          selectedAccountIdRef.current !== targetId
-          || !canCommitPyxisAdminResponse({
-            requestSeq: ordersSeq,
-            currentSeq: ordersSeqRef.current,
-            requestAccountKey,
-            currentAccountKey: currentAccountKeyRef.current,
-            requestToken: token,
-            currentToken: getAuthToken(),
-            aborted: ordersController.signal.aborted,
-          })
-        ) {
-          return;
-        }
-        setOrders(loadedOrders);
-        setOrdersLoading(false);
-      })
-      .catch((error) => {
-        if (error?.name === "AbortError") return;
-        if (
-          selectedAccountIdRef.current !== targetId
-          || !canCommitPyxisAdminResponse({
-            requestSeq: ordersSeq,
-            currentSeq: ordersSeqRef.current,
-            requestAccountKey,
-            currentAccountKey: currentAccountKeyRef.current,
-            requestToken: token,
-            currentToken: getAuthToken(),
-            aborted: ordersController.signal.aborted,
-          })
-        ) {
-          return;
-        }
-        if (isAdminAccessRevokedError(error)) {
-          markDenied();
-          return;
-        }
-        setOrdersError(error?.message || "Unable to load orders for this account.");
-        setOrdersLoading(false);
-      });
-
     return () => {
       detailController.abort();
-      ordersController.abort();
     };
-  }, [adminStatus, isPyxisAdmin, selectedAccountId, detailReloadNonce, markDenied]);
-
-  const visibleAccounts = useMemo(
-    () => applyAccountFilters(accounts, { statusFilter, typeFilter }),
-    [accounts, statusFilter, typeFilter]
-  );
+  }, [adminStatus, isPyxisAdmin, selectedAccountId, ordersPage, detailReloadNonce, markDenied]);
 
   const selectedSummary = useMemo(
     () => accounts.find((item) => item.id === selectedAccountId) || null,
@@ -788,19 +720,9 @@ export function PyxisAdmin() {
     : selectedSummary;
 
   const statusProtectionReason = useMemo(
-    () => (activeAccount ? getAccountStatusProtectionReason(activeAccount, authUser, statusActor) : null),
-    [activeAccount, authUser, statusActor]
+    () => (activeAccount ? getAccountStatusProtectionReason(activeAccount, authUser) : null),
+    [activeAccount, authUser]
   );
-
-  const orderCounts = useMemo(() => {
-    let completed = 0;
-    let pending = 0;
-    for (const order of orders) {
-      if (order.fulfillmentStatus === "completed") completed += 1;
-      else pending += 1;
-    }
-    return { total: orders.length, completed, pending };
-  }, [orders]);
 
   const filteredOrders = useMemo(() => {
     if (ordersFilter === "completed") {
@@ -820,6 +742,9 @@ export function PyxisAdmin() {
       setDetailReloadNonce((value) => value + 1);
       return;
     }
+    setOrdersPage(1);
+    setOrdersPagination(EMPTY_PAGINATION);
+    setAuditTrail([]);
     setSelectedAccountId(account.id);
     setSelectedAccount(account);
   };
@@ -845,7 +770,7 @@ export function PyxisAdmin() {
   const handleConfirmAccountStatus = async () => {
     if (!confirmState?.account || statusToggleSaving) return;
     const { account, targetActive } = confirmState;
-    const protection = getAccountStatusProtectionReason(account, authUser, statusActor);
+    const protection = getAccountStatusProtectionReason(account, authUser);
     if (protection) {
       setStatusToggleError(protection);
       return;
@@ -866,7 +791,6 @@ export function PyxisAdmin() {
 
     try {
       const { account: updated, audit } = await setPyxisAdminAccountActive(account.id, targetActive, {
-        existingAccount: account,
         token,
         signal: controller.signal,
         buildApiUrl: API_CONFIG.buildApiUrl,
@@ -890,13 +814,15 @@ export function PyxisAdmin() {
         previous.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
       );
       if (selectedAccountIdRef.current === updated.id) {
-        setSelectedAccount(updated);
+        setSelectedAccount((previous) => ({ ...previous, ...updated }));
+        if (audit) setAuditTrail((previous) => [audit, ...previous]);
       }
       setConfirmState(null);
-      const auditSuffix = audit?.id ? ` (Audit #${audit.id})` : "";
       setActionBanner({
-        tone: "success",
-        text: `Account ${updated.username || displayAccountName(updated)} ${updated.active ? "enabled" : "disabled"}. Audited change recorded${auditSuffix}.`,
+        tone: audit ? "success" : "error",
+        text: `Account ${updated.username} ${updated.active ? "enabled" : "disabled"}. ${
+          audit ? "The change was recorded in the audit log." : "The change was applied, but its audit entry could not be saved."
+        }`,
       });
       window.requestAnimationFrame(() => {
         statusActionButtonRef.current?.focus();
@@ -916,7 +842,7 @@ export function PyxisAdmin() {
       ) {
         return;
       }
-      if (isAdminAccessRevokedError(error, { allowTargetProtection: true })) {
+      if (isAdminAccessRevokedError(error)) {
         markDenied();
         return;
       }
@@ -954,8 +880,7 @@ export function PyxisAdmin() {
     });
 
     try {
-      const { order: updatedOrder } = await setPyxisAdminOrderFulfillment(orderId, nextStatus, {
-        existingOrder: order,
+      const updatedOrder = await setPyxisAdminOrderFulfillment(orderId, nextStatus, {
         token,
         signal: controller.signal,
         buildApiUrl: API_CONFIG.buildApiUrl,
@@ -998,7 +923,7 @@ export function PyxisAdmin() {
       ) {
         return;
       }
-      if (isAdminAccessRevokedError(error, { allowTargetProtection: true })) {
+      if (isAdminAccessRevokedError(error)) {
         markDenied();
         return;
       }
@@ -1088,8 +1013,8 @@ export function PyxisAdmin() {
               aria-hidden="true"
               className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${
                 isError
-                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
-                  : "bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300"
+                  ? "bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200"
+                  : "bg-red-100 text-red-700 dark:bg-red-900/70 dark:text-red-300"
               }`}
             >
               <ShieldExclamationIcon className="h-6 w-6" />
@@ -1147,9 +1072,7 @@ export function PyxisAdmin() {
   const startIndex = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.pageSize + 1;
   const endIndex = pagination.total === 0
     ? 0
-    : pagination.totalKnown
-      ? Math.min(pagination.total, startIndex + Math.max(accounts.length - 1, 0))
-      : startIndex + Math.max(accounts.length - 1, 0);
+    : Math.min(pagination.total, startIndex + Math.max(accounts.length - 1, 0));
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 py-4 text-slate-900 dark:text-slate-100">
@@ -1161,11 +1084,7 @@ export function PyxisAdmin() {
       {/* Header */}
       <header className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 dark:border-teal-500/30 dark:bg-teal-950/60 dark:text-teal-200">
-            <ShieldCheckIcon className="h-3.5 w-3.5" aria-hidden="true" />
-            Platform Operations · Distinct from Company Admin
-          </div>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-slate-50">
+          <h1 className="m-0 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-slate-50">
             Pyxis Admin
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
@@ -1174,10 +1093,10 @@ export function PyxisAdmin() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {(statusActor?.username || authUser?.username) && (
+          {authUser?.username && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
               <UserCircleIcon className="h-4 w-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-              Operator: {statusActor?.username || authUser?.username}
+              Operator: {authUser?.username}
             </span>
           )}
           <button
@@ -1284,12 +1203,15 @@ export function PyxisAdmin() {
                 <select
                   id="pyxis-admin-type-filter"
                   value={typeFilter}
-                  onChange={(event) => setTypeFilter(event.target.value)}
+                  onChange={(event) => {
+                    setTypeFilter(event.target.value);
+                    setPage(1);
+                  }}
                   className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   <option value="all">All accounts</option>
                   <option value="customer">Customers</option>
-                  <option value="staff">Staff &amp; admin</option>
+                  <option value="legacy">Company &amp; staff (legacy)</option>
                 </select>
               </div>
             </div>
@@ -1300,11 +1222,9 @@ export function PyxisAdmin() {
             <span role="status" aria-live="polite">
               {accountsLoading
                 ? "Loading accounts…"
-                : pagination.totalKnown
-                  ? pagination.total === 0
-                    ? "0 accounts found"
-                    : `Showing ${startIndex}–${endIndex} of ${pagination.total.toLocaleString()} accounts`
-                  : `${visibleAccounts.length} accounts on page ${pagination.page}`}
+                : pagination.total === 0
+                  ? "0 accounts found"
+                  : `Showing ${startIndex}–${endIndex} of ${pagination.total.toLocaleString()} accounts`}
             </span>
             {(appliedQuery || statusFilter !== "all" || typeFilter !== "all") && (
               <button
@@ -1320,30 +1240,30 @@ export function PyxisAdmin() {
           {accountsError && (
             <div
               role="alert"
-              className="space-y-2 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+              className="space-y-2 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-900/50 dark:text-red-200"
             >
               <p className="m-0">{accountsError}</p>
               <button
                 type="button"
                 onClick={() => setListReloadNonce((value) => value + 1)}
-                className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-200"
+                className="rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-semibold text-red-800 hover:bg-red-50 dark:border-red-500/40 dark:bg-slate-900 dark:text-red-200"
               >
                 Retry
               </button>
             </div>
           )}
 
-          {!accountsLoading && !accountsError && visibleAccounts.length === 0 && (
+          {!accountsLoading && !accountsError && accounts.length === 0 && (
             <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
               No accounts match the current search or filter.
             </div>
           )}
 
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {visibleAccounts.map((account) => {
+            {accounts.map((account) => {
               const isSelected = account.id === selectedAccountId;
-              const selfFlag = isSelfAccount(account, authUser, statusActor);
-              const staffFlag = isStaffAccount(account);
+              const selfFlag = isSelfAccount(account, authUser);
+              const staffFlag = account.isPyxisAdmin;
               return (
                 <li key={account.id}>
                   <button
@@ -1370,8 +1290,8 @@ export function PyxisAdmin() {
                       <span
                         className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                           account.active
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-200"
-                            : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-200"
+                            ? "border-green-200 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-900/60 dark:text-green-200"
+                            : "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-900/60 dark:text-red-200"
                         }`}
                       >
                         {account.active ? "Active" : "Disabled"}
@@ -1396,18 +1316,18 @@ export function PyxisAdmin() {
                     {(selfFlag || staffFlag || (account.role && account.role !== "member") || account.orderCount !== null) && (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         {selfFlag && (
-                          <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 dark:bg-sky-950/70 dark:text-sky-200">
+                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 dark:bg-blue-900/70 dark:text-blue-200">
                             You
                           </span>
                         )}
                         {staffFlag && (
-                          <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800 dark:bg-violet-950/70 dark:text-violet-200">
-                            {account.isPyxisAdmin ? "Pyxis Admin" : "Staff"}
+                          <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800 dark:bg-purple-900/70 dark:text-purple-200">
+                            Pyxis Admin
                           </span>
                         )}
                         {!staffFlag && account.role && account.role !== "member" && (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            Legacy {account.role}
+                            Company {account.role}
                           </span>
                         )}
                         {account.orderCount !== null && (
@@ -1438,7 +1358,7 @@ export function PyxisAdmin() {
             </button>
             <span className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300">
               Page {pagination.page}
-              {pagination.totalKnown ? ` of ${pagination.totalPages}` : ""}
+              {` of ${pagination.totalPages}`}
             </span>
             <button
               type="button"
@@ -1480,20 +1400,20 @@ export function PyxisAdmin() {
                         data-testid="detail-account-status"
                         className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                           activeAccount.active
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/60 dark:text-emerald-200"
-                            : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-200"
+                            ? "border-green-200 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-900/60 dark:text-green-200"
+                            : "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-900/60 dark:text-red-200"
                         }`}
                       >
                         {activeAccount.active ? "Active" : "Disabled"}
                       </span>
-                      {isSelfAccount(activeAccount, authUser, statusActor) && (
-                        <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-800 dark:bg-sky-950/70 dark:text-sky-200">
+                      {isSelfAccount(activeAccount, authUser) && (
+                        <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800 dark:bg-blue-900/70 dark:text-blue-200">
                           Your account
                         </span>
                       )}
-                      {isStaffAccount(activeAccount) && (
-                        <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-800 dark:bg-violet-950/70 dark:text-violet-200">
-                          {activeAccount.isPyxisAdmin ? "Pyxis Admin" : "Staff"}
+                      {activeAccount.isPyxisAdmin && (
+                        <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-800 dark:bg-purple-900/70 dark:text-purple-200">
+                          Pyxis Admin
                         </span>
                       )}
                     </div>
@@ -1521,13 +1441,13 @@ export function PyxisAdmin() {
                 {detailError && (
                   <div
                     role="alert"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-900/50 dark:text-red-200"
                   >
                     <span>{detailError}</span>
                     <button
                       type="button"
                       onClick={() => setDetailReloadNonce((value) => value + 1)}
-                      className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-800 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-200"
+                      className="rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-semibold text-red-800 dark:border-red-500/40 dark:bg-slate-900 dark:text-red-200"
                     >
                       Retry
                     </button>
@@ -1539,8 +1459,8 @@ export function PyxisAdmin() {
                     role={actionBanner.tone === "error" ? "alert" : "status"}
                     className={`flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm ${
                       actionBanner.tone === "error"
-                        ? "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
-                        : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-200"
+                        ? "border-red-300 bg-red-50 text-red-800 dark:border-red-500/40 dark:bg-red-900/50 dark:text-red-200"
+                        : "border-green-300 bg-green-50 text-green-900 dark:border-green-500/40 dark:bg-green-900/50 dark:text-green-200"
                     }`}
                   >
                     <span>{actionBanner.text}</span>
@@ -1604,9 +1524,9 @@ export function PyxisAdmin() {
                           </dd>
                         </div>
                       )}
-                      {activeAccount.role && (
+                      {activeAccount.accountType === "legacy" && (
                         <div>
-                          <dt className="text-xs text-slate-500 dark:text-slate-400">Legacy role</dt>
+                          <dt className="text-xs text-slate-500 dark:text-slate-400">Company role</dt>
                           <dd className="m-0 capitalize text-slate-800 dark:text-slate-200">
                             {activeAccount.role.replaceAll("_", " ")}
                           </dd>
@@ -1634,18 +1554,14 @@ export function PyxisAdmin() {
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-xs text-slate-500 dark:text-slate-400">Last active</dt>
+                        <dt className="text-xs text-slate-500 dark:text-slate-400">Last updated</dt>
                         <dd className="m-0 text-xs text-slate-700 dark:text-slate-300">
-                          {formatDateTime(activeAccount.lastLoginAt || activeAccount.updatedAt)}
+                          {formatDateTime(activeAccount.updatedAt)}
                         </dd>
                       </div>
                     </dl>
                   </div>
                 </div>
-
-                {activeAccount.contactAddress && (
-                  <AddressBlock title="Profile address" address={activeAccount.contactAddress} />
-                )}
 
                 {/* Audited Enable / Disable control */}
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/50">
@@ -1665,12 +1581,6 @@ export function PyxisAdmin() {
                           : "This login is currently disabled. Re-enable to restore access; confirmation is logged."}
                       </p>
                     )}
-                    {!activeAccount.active && (activeAccount.disabledAt || activeAccount.disabledBy) && (
-                      <p className="mt-1 text-xs text-rose-700 dark:text-rose-300">
-                        Disabled {activeAccount.disabledAt ? formatDateTime(activeAccount.disabledAt) : ""}
-                        {activeAccount.disabledBy ? ` by ${activeAccount.disabledBy}` : ""}
-                      </p>
-                    )}
                   </div>
 
                   <button
@@ -1682,13 +1592,29 @@ export function PyxisAdmin() {
                       statusProtectionReason || detailLoading
                         ? "border border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
                         : activeAccount.active
-                          ? "bg-rose-600 text-white hover:bg-rose-700 focus-visible:outline-rose-500"
+                          ? "bg-red-600 text-white hover:bg-red-700 focus-visible:outline-red-500"
                           : "bg-teal-700 text-white hover:bg-teal-800 focus-visible:outline-teal-500"
                     }`}
                   >
                     {activeAccount.active ? "Disable account" : "Enable account"}
                   </button>
                 </div>
+
+                {auditTrail.length > 0 && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Recent access changes ({auditTrail.length})
+                    </summary>
+                    <ul className="m-0 mt-2 list-none space-y-1 p-0 text-xs text-slate-600 dark:text-slate-300">
+                      {auditTrail.map((entry, index) => (
+                        <li key={`${entry.timestamp}-${index}`}>
+                          {formatDateTime(entry.timestamp)} · {entry.nextActive ? "Enable" : "Disable"}
+                          {entry.status === "success" ? "" : " refused"} · by {entry.actorUsername || "unknown"}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </article>
 
               {/* Orders & Fulfillment card */}
@@ -1699,7 +1625,7 @@ export function PyxisAdmin() {
                 <header className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h2 className="m-0 text-lg font-bold text-slate-900 dark:text-slate-50">
-                      Orders ({orderCounts.total})
+                      Orders ({ordersPagination.total})
                     </h2>
                     <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
                       Use the ✓ Completed checkbox to toggle order fulfillment independently of payment status. Payment actions are not available on this screen.
@@ -1708,9 +1634,9 @@ export function PyxisAdmin() {
 
                   <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-950">
                     {[
-                      { key: "all", label: `All (${orderCounts.total})` },
-                      { key: "pending", label: `Pending (${orderCounts.pending})` },
-                      { key: "completed", label: `Completed (${orderCounts.completed})` },
+                      { key: "all", label: "All" },
+                      { key: "pending", label: "Pending" },
+                      { key: "completed", label: "Completed" },
                     ].map((option) => (
                       <button
                         key={option.key}
@@ -1729,37 +1655,15 @@ export function PyxisAdmin() {
                   </div>
                 </header>
 
-                {ordersLoading && (
-                  <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
-                    Loading orders…
-                  </p>
-                )}
-
-                {ordersError && (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
-                  >
-                    <span>{ordersError}</span>
-                    <button
-                      type="button"
-                      onClick={() => setDetailReloadNonce((value) => value + 1)}
-                      className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-800 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-200"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                )}
-
-                {!ordersLoading && !ordersError && orders.length === 0 && (
+                {!detailLoading && !detailError && orders.length === 0 && (
                   <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
                     No compound orders recorded for this account.
                   </div>
                 )}
 
-                {!ordersLoading && !ordersError && orders.length > 0 && filteredOrders.length === 0 && (
+                {!detailLoading && !detailError && orders.length > 0 && filteredOrders.length === 0 && (
                   <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
-                    No orders match the {ordersFilter} fulfillment filter.
+                    No {ordersFilter} orders on this page.
                   </div>
                 )}
 
@@ -1775,6 +1679,25 @@ export function PyxisAdmin() {
                     />
                   ))}
                 </div>
+
+                {ordersPagination.totalPages > 1 && (
+                  <nav aria-label="Orders pagination" className="flex items-center justify-between gap-2">
+                    {[
+                      { label: "Previous", step: -1, enabled: ordersPagination.hasPrevPage },
+                      { label: "Next", step: 1, enabled: ordersPagination.hasNextPage },
+                    ].map(({ label, step, enabled }) => (
+                      <button
+                        key={label}
+                        type="button"
+                        disabled={detailLoading || !enabled}
+                        onClick={() => setOrdersPage(ordersPagination.page + step)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        {label} orders
+                      </button>
+                    ))}
+                  </nav>
+                )}
               </section>
             </>
           )}

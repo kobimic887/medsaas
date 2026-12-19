@@ -15,20 +15,6 @@ function trimString(value) {
 }
 
 /**
- * Deterministic account identity key for stale-response and account-switch guards.
- * Returns an empty string when no authenticated user is present.
- */
-export function buildPyxisAdminAccountKey(user) {
-  if (!user || typeof user !== 'object') return '';
-  const id = trimString(String(user.id ?? user._id ?? user.userId ?? ''));
-  const username = trimString(user.username).toLowerCase();
-  const email = trimString(user.email).toLowerCase();
-  const companyId = trimString(String(user.companyId ?? ''));
-  if (!id && !username && !email) return '';
-  return `${id}::${username}::${email}::${companyId}::${user.demo ? 'demo' : 'live'}`;
-}
-
-/**
  * Strict stale-response guard for async Pyxis Admin requests.
  * Drops responses from superseded sequences, aborted requests, logged-out
  * sessions, switched accounts, or rotated tokens.
@@ -49,35 +35,15 @@ export function canCommitPyxisAdminResponse({
   return true;
 }
 
-/**
- * Strictly parse the /api/pyxis-admin/status payload.
- * Never auto-authorizes: only an explicit boolean `isPyxisAdmin === true` grants access.
- */
+/** Only an explicit boolean `isPyxisAdmin === true` from the server grants access. */
 export function parsePyxisAdminStatus(payload) {
-  const isPyxisAdmin = Boolean(payload && typeof payload === 'object' && payload.isPyxisAdmin === true);
-  if (!isPyxisAdmin) {
-    return { isPyxisAdmin: false, actor: null };
-  }
-
-  const rawActor = payload.actor || payload.account || payload.user || null;
-  const actor = rawActor && typeof rawActor === 'object'
-    ? {
-        id: trimString(String(rawActor.id ?? rawActor._id ?? rawActor.userId ?? '')),
-        username: trimString(rawActor.username),
-        email: trimString(rawActor.email),
-      }
-    : null;
-
-  return {
-    isPyxisAdmin: true,
-    actor: actor && (actor.id || actor.username || actor.email) ? actor : null,
-  };
+  return { isPyxisAdmin: payload?.isPyxisAdmin === true };
 }
 
 /**
  * Query GET /api/pyxis-admin/status for the active authenticated session.
  * Never sends an unauthenticated request (a same-origin 401 would log the user out).
- * Returns { status: 'authorized' | 'denied' | 'error', isPyxisAdmin, actor, httpStatus, error }.
+ * Returns { status: 'authorized' | 'denied' | 'error', isPyxisAdmin, httpStatus, error }.
  */
 export async function fetchPyxisAdminStatus({
   token,
@@ -88,7 +54,7 @@ export async function fetchPyxisAdminStatus({
 } = {}) {
   const cleanToken = trimString(token);
   if (!cleanToken) {
-    return { status: 'denied', isPyxisAdmin: false, actor: null, httpStatus: 0, error: '' };
+    return { status: 'denied', isPyxisAdmin: false, httpStatus: 0, error: '' };
   }
   if (typeof buildApiUrl !== 'function') {
     throw new Error('buildApiUrl is required to check Pyxis Admin status.');
@@ -124,7 +90,7 @@ export async function fetchPyxisAdminStatus({
       return {
         status: 'denied',
         isPyxisAdmin: false,
-        actor: null,
+       
         httpStatus: response.status,
         error: trimString(payload?.error || payload?.message),
       };
@@ -134,7 +100,7 @@ export async function fetchPyxisAdminStatus({
       return {
         status: 'error',
         isPyxisAdmin: false,
-        actor: null,
+       
         httpStatus: response.status,
         error: trimString(payload?.error || payload?.message) || `Unable to verify Pyxis Admin access (HTTP ${response.status}).`,
       };
@@ -144,7 +110,6 @@ export async function fetchPyxisAdminStatus({
     return {
       status: parsed.isPyxisAdmin ? 'authorized' : 'denied',
       isPyxisAdmin: parsed.isPyxisAdmin,
-      actor: parsed.actor,
       httpStatus: response.status,
       error: '',
     };
@@ -155,7 +120,7 @@ export async function fetchPyxisAdminStatus({
     return {
       status: 'error',
       isPyxisAdmin: false,
-      actor: null,
+     
       httpStatus: 0,
       error: timedOut
         ? 'Pyxis Admin status check timed out. Try again.'
