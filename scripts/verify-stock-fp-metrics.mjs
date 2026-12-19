@@ -29,8 +29,8 @@
  *
  * Dataset resolution: STOCK_SEARCH_DATASET_ID (numeric) wins; otherwise the
  * dataset is discovered by name via GET /v1/datasets using
- * STOCK_SEARCH_DATASET_NAME (default "Stock compounds — 2026-09-01", the
- * importer default).
+ * STOCK_SEARCH_DATASET_NAME (default "Stock compounds — 2026-10-26", the
+ * current stock catalog).
  *
  * Count semantics: the engine's `count` field is page-limited
  * (count = len(results)), so each combo first queries limit=1; if that finds
@@ -49,7 +49,7 @@ import { readFileSync } from 'node:fs';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const DEFAULT_DATASET_NAME = 'Stock compounds — 2026-09-01';
+const DEFAULT_DATASET_NAME = 'Stock compounds — 2026-10-26';
 const DEFAULT_SMILES = 'O=C1NC2C(NCCC2)CC1'; // Anna's query, 2026-09-12
 const DEFAULT_THRESHOLD = 0.3;
 const PAGE_LIMIT = 1000; // engine MAX_LIMIT

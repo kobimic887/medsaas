@@ -37,7 +37,7 @@
 // fromId and no total count; the page tells you when it ends by returning fewer
 // than `limit` rows.
 
-export const DEFAULT_STOCK_DATASET_NAME = 'Stock compounds — 2026-09-01';
+export const DEFAULT_STOCK_DATASET_NAME = 'Stock compounds — 2026-10-26';
 export const STOCK_SIMILARITY_MIN_THRESHOLD = 0.1;
 export const STOCK_SIMILARITY_MAX_THRESHOLD = 1.0;
 export const STOCK_SIMILARITY_MAX_LIMIT = 100;

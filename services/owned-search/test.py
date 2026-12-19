@@ -64,6 +64,17 @@ with tempfile.TemporaryDirectory() as temporary:
     assert lookup.candidates('DUP')==[12,13] and lookup.candidates('dup')==[] and lookup.candidates('04188606 ')==[]
     assert lookup.matches({'datasetName':'Stock'}) and lookup.matches({'datasetName':'Stock','datasetId':4})
     assert not lookup.matches({'datasetName':'Stock','datasetId':5}) and not lookup.matches({'datasetName':'Other'})
+    # A lookup rebuilt for a new stock import is used without a restart, although
+    # the loaded one for the previous dataset never goes stale.
+    import os
+    from types import SimpleNamespace
+    from serve import stock_lookup_for
+    server=SimpleNamespace(stock_ids_dir=str(base),stock_ids_mtime=None,stock_ids=None,stock_ids_state='absent')
+    assert stock_lookup_for(server,{'datasetName':'Stock'}) and stock_lookup_for(server,{'datasetName':'Next'}) is None
+    (base/'stock.ids.json').write_text(json.dumps({**manifest,'datasetName':'Next','fingerprint':{'datasetId':7}}))
+    os.utime(base/'stock.ids.json',ns=(server.stock_ids_mtime+10**9,)*2)
+    assert stock_lookup_for(server,{'datasetName':'Next','datasetId':7}).candidates('DUP')==[12,13]
+    assert stock_lookup_for(server,{'datasetName':'Stock'}) is None and server.stock_ids_state=='ready'
     manifest['sha256']='0'*64;(base/'stock.ids.json').write_text(json.dumps(manifest))
     try:StockIdLookup(base);assert False
     except ValueError:pass

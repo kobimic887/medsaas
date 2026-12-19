@@ -112,6 +112,13 @@ def refresh_stock_ids(server):
     if lookup:server.stock_ids,server.stock_ids_state=lookup,state
     elif server.stock_ids_state!='stale':server.stock_ids_state=state # keep 'stale' visible in /health
 
+def stock_lookup_for(server,body):
+    """The lookup for this request's dataset. Checks the manifest on every call: a
+    lookup rebuilt for a newly imported dataset never goes stale under the old one."""
+    refresh_stock_ids(server)
+    lookup=server.stock_ids
+    return lookup if lookup and lookup.matches(body) else None
+
 def load_stock_ids(directory):
     try:return StockIdLookup(directory),'ready'
     except FileNotFoundError:return None,'absent'
@@ -154,9 +161,8 @@ class Handler(BaseHTTPRequestHandler):
                     body.pop('lookup',None) # candidates come only from this host's lookup
                     if mode=='substructure':body['queryFormat']=substructure_query(query)[1] # same SMILES/SMARTS choice as macrocycles
                     if mode=='id':body['query']=query=normalize_stock_id(query)
-                    if mode=='id' and self.server.stock_ids is None:refresh_stock_ids(self.server)
-                    payload=None;lookup=self.server.stock_ids
-                    if mode=='id' and lookup and lookup.matches(body):
+                    payload=None;lookup=stock_lookup_for(self.server,body) if mode=='id' else None
+                    if lookup:
                         ids=lookup.candidates(query)
                         if ids is not None:
                             payload=run_stock({**body,'lookup':{'ids':ids,'fingerprint':lookup.manifest['fingerprint']}},deadline)

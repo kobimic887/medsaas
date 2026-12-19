@@ -154,7 +154,7 @@ SELECT 'stock'::text AS source, m.id AS source_row_number, m.dataset_id,
        m.metadata
 FROM public.molecules m
 JOIN public.datasets d ON d.id = m.dataset_id
-WHERE d.name = 'Stock compounds — 2026-09-01';
+WHERE d.name = 'Stock compounds — 2026-10-26';
 COMMENT ON VIEW pyxis_catalog.stock IS 'Existing stock inventory selected by exact dataset name. Metadata amount fields stay text to preserve missing/malformed supplier values. No writes, copies, fingerprint recalculation, or stock-search changes.';
 
 CREATE VIEW pyxis_catalog.stock_fingerprints AS
@@ -175,7 +175,7 @@ SELECT m.id AS molecule_id, m.dataset_id,
 FROM public.molecules m
 JOIN public.datasets d ON d.id = m.dataset_id
 JOIN public.fingerprints f ON f.molecule_id = m.id
-WHERE d.name = 'Stock compounds — 2026-09-01';
+WHERE d.name = 'Stock compounds — 2026-10-26';
 COMMENT ON VIEW pyxis_catalog.stock_fingerprints IS 'Six existing stock fingerprint columns as readable hex plus actual byte-storage dimensions. Stock mfp2 and ffp2 are 512 bits; macrocycles use 2048. MACCS storage can include padding, so storage bits do not imply independent keys.';
 
 CREATE VIEW pyxis_catalog.compounds AS
@@ -198,8 +198,8 @@ SELECT i.source, i.collection_name, NULL::bigint AS legacy_dataset_id,
        i.imported_at, i.manifest
 FROM pyxis_catalog.imports i
 UNION ALL
-SELECT CASE WHEN d.name = 'Stock compounds — 2026-09-01' THEN 'stock' ELSE 'legacy' END,
-       CASE WHEN d.name = 'Stock compounds — 2026-09-01' THEN d.name ELSE 'Legacy: ' || d.name END,
+SELECT CASE WHEN d.name = 'Stock compounds — 2026-10-26' THEN 'stock' ELSE 'legacy' END,
+       CASE WHEN d.name = 'Stock compounds — 2026-10-26' THEN d.name ELSE 'Legacy: ' || d.name END,
        d.id::bigint, NULL::text, NULL::date, d.row_count::bigint,
        NULL::bigint, NULL::bigint, 'existing public schema'::text, NULL::timestamptz, NULL::jsonb
 FROM public.datasets d;

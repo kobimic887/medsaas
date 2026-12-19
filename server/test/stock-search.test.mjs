@@ -44,7 +44,7 @@ check(
 );
 check(
   'default dataset name matches the importer',
-  stockSearchConfig({}).datasetName === 'Stock compounds — 2026-09-01'
+  stockSearchConfig({}).datasetName === 'Stock compounds — 2026-10-26'
 );
 check('no id when STOCK_SEARCH_DATASET_ID is unset', stockSearchConfig({}).datasetId === null);
 check(
@@ -84,7 +84,7 @@ console.log('\nstockSearch dataset resolution:\n');
         json: async () => ({
           datasets: [
             { id: 3, name: 'Other set', row_count: 10 },
-            { id: 10, name: 'Stock compounds — 2026-09-01', row_count: 630646 },
+            { id: 10, name: 'Stock compounds — 2026-10-26', row_count: 630646 },
           ],
           count: 2,
         }),
@@ -93,7 +93,7 @@ console.log('\nstockSearch dataset resolution:\n');
   });
   const first = await resolver.resolve();
   const second = await resolver.resolve();
-  check('discovered stock dataset by default name', first.id === 10 && first.name === 'Stock compounds — 2026-09-01');
+  check('discovered stock dataset by default name', first.id === 10 && first.name === 'Stock compounds — 2026-10-26');
   check('row count carried through', first.rowCount === 630646);
   check('cache serves the second resolve (one listing)', listCalls === 1);
   check('cached resolve returns same id', second.id === 10);

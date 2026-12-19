@@ -31,7 +31,7 @@ const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...[tree.p
 const find = (tree, predicate) => { const node = nodes(tree).find(predicate); assert.ok(node, 'Control exists'); return node; };
 const flush = async () => { pending.splice(0).forEach(fn => { fn(); }); await new Promise(r => setTimeout(r, 20)); };
 try {
-  responder = async () => Response.json({ datasets: [{ id: 10, name: 'Stock compounds — 2026-09-01', row_count: 630646 }] });
+  responder = async () => Response.json({ datasets: [{ id: 10, name: 'Stock compounds — 2026-10-26', row_count: 630646 }] });
   render(); await flush();
   let tree = render();
   assert.equal(requests[0].url, '/tanimoto/v1/datasets');
@@ -69,7 +69,7 @@ try {
   if (process.env.STOCK_SEARCH_BASE) {
     const base = process.env.STOCK_SEARCH_BASE;
     const listing = await (await realFetch(`${base}/v1/datasets`)).json();
-    const stock = listing.datasets.find(d => d.name === 'Stock compounds — 2026-09-01');
+    const stock = listing.datasets.find(d => d.name === 'Stock compounds — 2026-10-26');
     assert.ok(stock?.row_count > 0);
     console.log(`Real isolated service: stock dataset ${stock.id}, ${stock.row_count} compounds available to picker contract`);
   }

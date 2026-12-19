@@ -143,7 +143,7 @@ async function main() {
   await mongo.connect();
 
   const stubMode = !LIVE_VERIFY;
-  const stub = stubMode ? await startStub({ datasetName: 'Stock compounds — 2026-09-01' }) : null;
+  const stub = stubMode ? await startStub({ datasetName: 'Stock compounds — 2026-10-26' }) : null;
   const requests = stub ? stub.requests : [];
   const cleanupStub = async () => { if (stub) await new Promise((resolve) => stub.server.close(() => resolve())); };
   const stockBase = LIVE_VERIFY
@@ -343,7 +343,7 @@ async function main() {
     const uri2 = mem2.getUri(`${DB_NAME}_unprov`);
     const mongo2 = new MongoClient(uri2);
     await mongo2.connect();
-    const stub2 = await startStub({ datasetName: 'Stock compounds — 2026-09-01' });
+    const stub2 = await startStub({ datasetName: 'Stock compounds — 2026-10-26' });
     const child2 = spawn(runtimeBin, ['index.js'], {
       cwd: SERVER_DIR,
       env: {

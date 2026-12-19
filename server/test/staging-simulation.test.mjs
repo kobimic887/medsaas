@@ -169,7 +169,7 @@ const fixtureServer = http.createServer((req, res) => {
     // stands in for a format-1 index that must still answer binary Tanimoto
     // only.
     return send(200, { datasets: [
-      { id: 4, name: 'Stock compounds — 2026-09-01', row_count: 630646 },
+      { id: 4, name: 'Stock compounds — 2026-10-26', row_count: 630646 },
       { id: 18, name: 'Macrocycles real stock — 2026-09-23', row_count: 18190, metrics: ['tanimoto', 'count_tanimoto', 'count_dice'] },
       { id: 19, name: 'Macrocycles virtual — 2026-09-23', row_count: 2350440 },
     ] });
