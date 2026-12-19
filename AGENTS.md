@@ -29,6 +29,14 @@ when a path or trap moves.
   Credit packs are one-time purchases. Both plan checkout routes must use
   `server/utils/planCheckout.js`; do not duplicate the catalog or restore recurring billing.
 - Company branding and role checks are server-owned. Do not trust client-only enforcement.
+- `ALLOW_PUBLIC_SIGNUP=true` creates a private, single-member customer company
+  with 50 signup credits, never joining by name. The 4-credit Trial is separate.
+  Account creation requires the normalized identity and isolated tenant indexes.
+  `PYXIS_ADMIN_USER_IDS` grants staff access by active, verified Mongo user ID
+  only, never by username or company role. Ship `server/routes/pyxisAdmin.js`
+  and `server/utils/{customerSignup,pyxisAdmin}.js` with the API. Staff may
+  toggle fulfillment on paid, non-cancelled orders without changing payment.
+  Run `bun --cwd=server run test:pyxis-admin`.
 - MongoDB Atlas is the production application database. Do not replace it with a local dump.
   Pyxis and FinSrv use separate Atlas projects.
 - OpenFold3 request/result normalization lives in `client/src/utils/openfold.js`;

@@ -16,7 +16,7 @@ export function PaidPlansDescription() {
           </p>
           <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">Choose a credit pack</h1>
           <p className="mt-5 text-lg leading-8 text-slate-600 dark:text-slate-300">
-            Start with four trial credits, then purchase one-time packs when your research needs more compute. There is no recurring self-serve subscription.
+            New customers receive 50 credits automatically at signup. Claim 4 additional Trial credits once in Plans &amp; Credits. There is no recurring self-serve subscription.
           </p>
         </header>
 

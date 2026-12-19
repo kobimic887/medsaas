@@ -105,6 +105,18 @@ import {
   buildTenantFilter,
 } from './utils/simulationLogs.js';
 import { ensureUserTenantOnLogin } from './utils/ensureUserTenant.js';
+import {
+  buildIdentityConflictFilter,
+  buildIsolatedCustomerRecords,
+  passwordVersionTag,
+  PASSWORD_MAX_LENGTH,
+  validateEmailInput,
+  validatePasswordInput,
+  validatePublicSignupBody,
+  validateUsernameInput,
+} from './utils/customerSignup.js';
+import { isDemoAccount } from './utils/pyxisAdmin.js';
+import { createPyxisAdminRouter } from './routes/pyxisAdmin.js';
 import { safeUpstreamUrl } from './utils/upstreamRetry.js';
 import scientificServicesRouter from './routes/scientificServices.js';
 import { createStagingDemoRouter } from './routes/stagingDemo.js';
@@ -425,6 +437,9 @@ function createRateLimiter({ windowMs, max, name }) {
 }
 
 const authRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, name: 'auth' });
+const companyAdminWriteRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, name: 'company-admin-write' });
+const pyxisAdminReadRateLimit = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 180, name: 'pyxis-admin-read' });
+const pyxisAdminWriteRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, name: 'pyxis-admin-write' });
 const publicEmailRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5, name: 'public-email' });
 const checkoutRateLimit = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 20, name: 'checkout' });
 // NCBI asks for no more than 3 requests/second without an API key, and each search here
@@ -799,6 +814,18 @@ if (!DEMO_MODE) {
       { getClient: () => client }
     ),
     middleware: [ensureMongoConnected, authenticateToken, requireActiveUser],
+  }));
+  // Separate server-authorized Pyxis staff API (explicit PYXIS_ADMIN_USER_IDS allowlist only).
+  app.use('/api/pyxis-admin', createPyxisAdminRouter({
+    getUsers: () => client.db().collection('users'),
+    getCompanies: () => client.db().collection('companies'),
+    getOrders: () => client.db().collection('compound_orders'),
+    getStaffAuditLogs: () => client.db().collection('pyxis_admin_audit_logs'),
+    middleware: [ensureMongoConnected, authenticateToken, requireActiveUser],
+    readRateLimit: pyxisAdminReadRateLimit,
+    writeRateLimit: pyxisAdminWriteRateLimit,
+    getClientIp: clientAddress,
+    demoMode: DEMO_MODE,
   }));
 }
 
@@ -1212,6 +1239,7 @@ const uri = MONGODB_URI;
 // and must never touch the production Atlas URI.
 const client = DEMO_MODE ? null : new MongoClient(uri);
 let usersCollection;
+let identityIndexesReady = false;
 let companiesCollection;
 let auditLogsCollection;
 let billingEventsCollection;
@@ -1233,22 +1261,57 @@ async function initializeDatabase() {
     auditLogsCollection = client.db().collection('audit_logs');
     billingEventsCollection = client.db().collection('billing_events');
     
-    // Create indexes if they don't exist
+    // Create indexes individually so a legacy collection quirk on one index
+    // cannot skip creation of race-safety or query indexes.
+    const compoundOrdersCollection = client.db().collection('compound_orders');
+    const pyxisAdminAuditLogsCollection = client.db().collection('pyxis_admin_audit_logs');
+    identityIndexesReady = false;
     try {
-      await usersCollection.createIndex({ username: 1 }, { unique: true });
-      await usersCollection.createIndex({ email: 1 }, { unique: true });
-      await usersCollection.createIndex({ companyId: 1 });
-      await companiesCollection.createIndex({ slug: 1 }, { unique: true });
-      await companiesCollection.createIndex({ companyId: 1 }, { unique: true, sparse: true });
-      await auditLogsCollection.createIndex({ companyId: 1, timestamp: -1 });
-      await auditLogsCollection.createIndex({ actorUsername: 1, timestamp: -1 });
-      await billingEventsCollection.createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true });
-      await billingEventsCollection.createIndex({ username: 1, createdAt: -1 });
-      await client.db().collection('compound_orders').createIndex({ username: 1, companyId: 1, createdAt: -1 });
+      await usersCollection.createIndex(
+        { usernameLower: 1 },
+        { unique: true, name: 'users_usernameLower_unique', partialFilterExpression: { usernameLower: { $type: 'string' } } },
+      );
+      await usersCollection.createIndex(
+        { emailLower: 1 },
+        { unique: true, name: 'users_emailLower_unique', partialFilterExpression: { emailLower: { $type: 'string' } } },
+      );
+      await usersCollection.createIndex(
+        { companyId: 1 },
+        { unique: true, name: 'isolated_tenant_single_user', partialFilterExpression: { isolatedTenant: true } },
+      );
+      identityIndexesReady = true;
+    } catch (error) {
+      console.error('Account creation disabled: required identity indexes unavailable', error.code);
+    }
+    const indexTasks = [
+      () => usersCollection.createIndex({ username: 1 }, { unique: true }),
+      () => usersCollection.createIndex({ email: 1 }, { unique: true }),
+      () => usersCollection.createIndex({ companyId: 1 }),
+      () => usersCollection.createIndex({ createdAt: -1 }),
+      () => companiesCollection.createIndex({ slug: 1 }, { unique: true }),
+      () => companiesCollection.createIndex({ companyId: 1 }, { unique: true, sparse: true }),
+      () => auditLogsCollection.createIndex({ companyId: 1, timestamp: -1 }),
+      () => auditLogsCollection.createIndex({ actorUsername: 1, timestamp: -1 }),
+      () => pyxisAdminAuditLogsCollection.createIndex({ targetUserId: 1, timestamp: -1 }),
+      () => pyxisAdminAuditLogsCollection.createIndex({ actorUserId: 1, timestamp: -1 }),
+      () => billingEventsCollection.createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true }),
+      () => billingEventsCollection.createIndex({ username: 1, createdAt: -1 }),
+      () => compoundOrdersCollection.createIndex({ username: 1, companyId: 1, createdAt: -1 }),
+      () => compoundOrdersCollection.createIndex({ userId: 1, createdAt: -1 }),
+      () => compoundOrdersCollection.createIndex({ createdAt: -1 }),
+    ];
+    for (const ensureIndex of indexTasks) {
+      try {
+        await ensureIndex();
+      } catch (indexErr) {
+        console.log('Note: Database index already exists or creation failed:', indexErr.message);
+      }
+    }
+    try {
       if (STAGING_MODE && admetJobsCollectionName()) await ensureAdmetQueueIndexes(client.db());
       console.log('✓ Database indexes created/verified');
     } catch (indexErr) {
-      console.log('Note: Database indexes already exist or creation failed:', indexErr.message);
+      console.log('Note: ADMET index creation failed:', indexErr.message);
     }
     
     return true;
@@ -1315,18 +1378,6 @@ async function ensureMongoConnected(_req, res, next) {
       });
     }
   }
-}
-
-function normalizeCompanyName(value) {
-  if (typeof value !== 'string') return '';
-  return value.trim().replace(/\s+/g, ' ');
-}
-
-function toCompanySlug(name) {
-  return normalizeCompanyName(name)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
 }
 
 function escapeRegExp(value) {
@@ -1692,7 +1743,7 @@ async function requireCompanyAdmin(req, res, next) {
     }
     const dbUser = await usersCollection.findOne(
       { username: req.user.username, companyId: req.user.companyId },
-      { projection: { username: 1, role: 1, active: 1, companyId: 1, companyName: 1 } }
+      { projection: { username: 1, role: 1, active: 1, companyId: 1, companyName: 1, isolatedTenant: 1 } }
     );
     if (!dbUser) {
       return res.status(403).json({ error: 'User not found in company context' });
@@ -1700,11 +1751,22 @@ async function requireCompanyAdmin(req, res, next) {
     if (dbUser.active === false) {
       return res.status(403).json({ error: 'User account is disabled' });
     }
+    const company = await getCompanyRecord(dbUser.companyId);
+    if (!company) {
+      return res.status(403).json({ error: 'Company not found' });
+    }
+    if (company.active === false) {
+      return res.status(403).json({ error: 'Company is disabled' });
+    }
+    // Isolated single-customer tenants never expose company-admin or team controls.
+    if (company.isolatedCustomer === true || dbUser.isolatedTenant === true) {
+      return res.status(403).json({ error: 'Company admin access is not available for individual customer accounts' });
+    }
     if (!['owner', 'admin'].includes(dbUser.role)) {
       return res.status(403).json({ error: 'Admin role required' });
     }
     req.user.role = dbUser.role;
-    req.user.companyName = req.user.companyName || dbUser.companyName || null;
+    req.user.companyName = req.user.companyName || dbUser.companyName || company.name || null;
     next();
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -2199,150 +2261,134 @@ app.get('/checkout-session/:sessionId', ensureMongoConnected, authenticateToken,
  *         description: Public signup is closed (the default). Accounts are invite-only.
  */
 app.post('/api/signup', authRateLimit, ensureMongoConnected, async (req, res) => {
-  // Signup creates a company and its owner, so it is closed by default. Existing
-  // companies invite members through the company-admin-gated members endpoint.
-  //
-  // Kept as a flag rather than deleted so bootstrapping a fresh install is still one
-  // env var, and so the route keeps its tests and its swagger entry. 403, not 401 —
-  // the client logs out on any same-origin 401, and this is authorization, not a
-  // dead session.
+  // Public signup is closed by default (ALLOW_PUBLIC_SIGNUP=true opts in).
+  // When open, every signup creates ONE isolated single-customer tenant and
+  // ONE member login — never joining or claiming an existing organization, and
+  // granting no owner/team/company-admin powers. 403, not 401 — the client logs
+  // out on any same-origin 401, and this is authorization, not a dead session.
   if (!PUBLIC_SIGNUP_ENABLED) {
     await recordAuditEvent(req, 'auth.signup.rejected_closed', {
-      username: typeof req.body?.username === 'string' ? req.body.username.trim() : undefined,
+      username: typeof req.body?.username === 'string' ? req.body.username.trim().slice(0, 64) : undefined,
     }, 'failure');
     return res.status(403).json({
       error: 'Public signup is closed. Ask an administrator for an invitation.',
     });
   }
-  const { password, organization } = req.body;
-  // Trim identity fields: stray whitespace from autofill/mobile keyboards
-  // otherwise gets stored verbatim and makes signin impossible.
-  const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
-  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
-  if (!username || !password || !email || !organization) {
-    return res.status(400).json({ error: 'Username, password, email, and company name are required' });
-  }
 
-  const normalizedCompanyName = normalizeCompanyName(organization);
-  const companySlug = toCompanySlug(normalizedCompanyName);
-  if (!normalizedCompanyName || !companySlug) {
-    return res.status(400).json({ error: 'A valid company name is required' });
-  }
+  try {
+    if (!identityIndexesReady) return res.status(503).json({ error: 'Account creation is temporarily unavailable.' });
+    const validated = validatePublicSignupBody(req.body, PASSWORD_POLICY);
+    if (validated.error) {
+      return res.status(400).json({ error: validated.error });
+    }
 
-  if (!PASSWORD_POLICY.test(password)) {
-    return res.status(400).json({ error: 'Password must be at least 8 characters and include uppercase, lowercase, digit, and special character.' });
-  }
+    const {
+      username,
+      usernameLower,
+      email,
+      emailLower,
+      password,
+      organization,
+      contactName,
+      phone,
+    } = validated;
 
-  const existing = await usersCollection.findOne({
-    $or: [
-      { username },
-      { email: { $regex: `^${escapeRegExp(email)}$`, $options: 'i' } }
-    ]
-  });
-  if (existing) return res.status(409).json({ error: 'User or email already exists' });
-
-  let company = await companiesCollection.findOne({ slug: companySlug });
-  if (!company) {
-    const createdCompany = {
-      name: normalizedCompanyName,
-      slug: companySlug,
-      companyId: null,
-      ligandServiceConfig: {},
-      active: true,
-      usagePolicy: { ...DEFAULT_USAGE_POLICY },
-      monthlyUsage: {
-        monthKey: getCurrentMonthKey(),
-        simulationsRun: 0,
-        updatedAt: new Date()
-      },
-      createdAt: new Date(),
-      updatedAt: new Date()
-    };
-    const companyInsertResult = await companiesCollection.insertOne(createdCompany);
-    company = { ...createdCompany, _id: companyInsertResult.insertedId, companyId: companyInsertResult.insertedId.toString() };
-    await companiesCollection.updateOne(
-      { _id: companyInsertResult.insertedId },
-      { $set: { companyId: company.companyId } }
+    const existing = await usersCollection.findOne(
+      buildIdentityConflictFilter({ username, email }),
+      { projection: { _id: 1 } }
     );
-  } else if (!company.companyId) {
-    const normalizedExistingCompanyId = company._id.toString();
-    await companiesCollection.updateOne(
-      { _id: company._id },
-      {
-        $set: {
-          companyId: normalizedExistingCompanyId,
-          usagePolicy: company.usagePolicy || { ...DEFAULT_USAGE_POLICY },
-          monthlyUsage: normalizeMonthlyUsage(company.monthlyUsage || {}),
-          updatedAt: new Date()
+    if (existing) {
+      return res.status(409).json({ error: 'User or email already exists' });
+    }
+
+    const hash = await bcrypt.hash(password, 10);
+    const now = new Date();
+    const {
+      userObjectId,
+      companyId,
+      companyDoc,
+      userDoc,
+    } = buildIsolatedCustomerRecords({
+      username,
+      usernameLower,
+      email,
+      emailLower,
+      passwordHash: hash,
+      organization,
+      contactName,
+      phone,
+      defaultUsagePolicy: DEFAULT_USAGE_POLICY,
+      monthKey: getCurrentMonthKey(now),
+      now,
+    });
+
+    // Atlas publishes both records atomically. Only standalone Mongo needs compensation.
+    try {
+      const hello = await client.db().command({ hello: 1 });
+      if (hello.setName || hello.msg === 'isdbgrid' || hello.serviceId) {
+        await client.withSession((session) => session.withTransaction(async () => {
+          await usersCollection.insertOne(userDoc, { session });
+          await companiesCollection.insertOne(companyDoc, { session });
+        }));
+      } else {
+        await usersCollection.insertOne(userDoc);
+        try {
+          await companiesCollection.insertOne(companyDoc);
+        } catch (error) {
+          await usersCollection.deleteOne({ _id: userObjectId });
+          throw error;
         }
       }
-    );
-    company = {
-      ...company,
-      companyId: normalizedExistingCompanyId,
-      usagePolicy: normalizeUsagePolicy(company.usagePolicy || {}),
-      monthlyUsage: normalizeMonthlyUsage(company.monthlyUsage || {})
-    };
-  }
+    } catch (insertError) {
+      if (insertError?.code === 11000) {
+        return res.status(409).json({ error: 'User or email already exists' });
+      }
+      throw insertError;
+    }
 
-  const companyId = company.companyId || company._id.toString();
-  const companyUsagePolicy = normalizeUsagePolicy(company.usagePolicy || {});
-  const existingCompanyUsers = await usersCollection.countDocuments({ companyId });
-  const userRole = existingCompanyUsers === 0 ? 'owner' : 'member';
-
-  const hash = await bcrypt.hash(password, 10);
-  const insertDoc = {
-    username,
-    email,
-    password: hash,
-    // Non-prod: email verification is disabled, so accounts are active immediately.
-    verified: true,
-    companyId,
-    companyName: company.name,
-    role: userRole,
-    simulationTokens: companyUsagePolicy.defaultSimulationTokensPerUser,
-    active: true,
-    createdAt: new Date()
-  };
-
-  const insertResult = await usersCollection.insertOne(insertDoc);
-
-  // Email verification is disabled (non-prod): accounts are created already
-  // verified, so the user is signed in immediately — same token/user shape
-  // as /api/signin so the client can log in without a second round trip.
-  const tokenPayload = {
-    username,
-    email,
-    userId: insertResult.insertedId.toString(),
-    companyId,
-    companyName: company.name,
-    role: userRole
-  };
-  const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
-  res.json({
-    message: 'Signup successful.',
-    token,
-    user: {
+    const userId = userObjectId.toHexString();
+    const tokenPayload = {
       username,
       email,
+      userId,
       companyId,
-      companyName: company.name,
-      role: userRole,
-      simulationTokens: insertDoc.simulationTokens,
-      verified: true,
-      mustChangePassword: false
-    },
-    company: { id: companyId, name: company.name },
-    role: userRole
-  });
+      companyName: organization,
+      role: 'member'
+    };
+    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+    res.json({
+      message: 'Signup successful.',
+      token,
+      user: {
+        userId,
+        username,
+        email,
+        companyId,
+        companyName: organization,
+        role: 'member',
+        accountType: 'customer',
+        simulationTokens: userDoc.simulationTokens,
+        verified: true,
+        mustChangePassword: false
+      },
+      company: { id: companyId, name: organization },
+      role: 'member'
+    });
 
-  await recordAuditEvent(req, 'company.user.signup', {
-    targetType: 'user',
-    targetId: username,
-    companyId,
-    companyName: company.name,
-    role: userRole
-  });
+    await recordAuditEvent(req, 'company.user.signup', {
+      actorUsername: username,
+      actorRole: 'member',
+      targetType: 'user',
+      targetId: username,
+      companyId,
+      companyName: organization,
+      role: 'member',
+      isolatedTenant: true
+    });
+  } catch (error) {
+    console.error('[auth] public signup failed:', error.message);
+    res.status(500).json({ error: 'Unable to complete signup. Please try again.' });
+  }
 });
 
 app.get('/api/verify-email', ensureMongoConnected, async (req, res) => {
@@ -2510,32 +2556,57 @@ function resolveCompanyEmailPalette(company) {
 }
 
 app.post('/api/password-reset/request', authRateLimit, ensureMongoConnected, async (req, res) => {
-  const identifier = typeof req.body.email === 'string' && req.body.email.trim()
+  const identifier = typeof req.body?.email === 'string' && req.body.email.trim()
     ? req.body.email.trim()
-    : (typeof req.body.username === 'string' ? req.body.username.trim() : '');
+    : (typeof req.body?.username === 'string' ? req.body.username.trim() : '');
 
-  if (!identifier) {
+  if (!identifier || identifier.length > 254) {
     return res.status(400).json({ error: 'Email or username is required' });
   }
 
+  const identifierLower = identifier.toLowerCase();
+  const idPattern = `^\\s*${escapeRegExp(identifier)}\\s*$`;
   const user = await usersCollection.findOne({
-    $or: [{ email: identifier }, { username: identifier }]
+    $or: [
+      { email: identifierLower },
+      { emailLower: identifierLower },
+      { email: { $regex: idPattern, $options: 'i' } },
+      { username: identifier },
+      { usernameLower: identifierLower },
+      { username: { $regex: idPattern } }
+    ]
   });
 
-  if (user?.email) {
+  const demoUsername = (process.env.DEMO_USERNAME || '').trim();
+  let resetCompany = null;
+  let companyAllowed = true;
+  if (user?.companyId) {
+    try {
+      resetCompany = await getCompanyRecord(user.companyId);
+      companyAllowed = Boolean(resetCompany && resetCompany.active !== false);
+    } catch (companyError) {
+      console.warn('Password reset company lookup failed:', companyError.message);
+      companyAllowed = false;
+    }
+  }
+
+  // Never send a password reset email for disabled accounts, disabled companies,
+  // or the configured demo account, while returning the same generic response to
+  // avoid account enumeration.
+  if (user?.email && user.active !== false && companyAllowed && !isDemoAccount(user, demoUsername)) {
     const resetToken = jwt.sign(
-      { reset: true, email: user.email, username: user.username },
+      {
+        reset: true,
+        userId: user._id.toString(),
+        email: user.email,
+        username: user.username,
+        pwv: passwordVersionTag(user.password),
+      },
       JWT_SECRET,
       { expiresIn: '30m' }
     );
     const resetUrl = `${getPublicAppUrl(req)}/auth/sign-in?resetToken=${encodeURIComponent(resetToken)}`;
 
-    let resetCompany = null;
-    try {
-      resetCompany = await companiesCollection.findOne({ companyId: user.companyId });
-    } catch (companyError) {
-      console.warn('Password reset company lookup failed:', companyError.message);
-    }
     const resetPalette = resolveCompanyEmailPalette(resetCompany);
     const resetHtml = generatePasswordResetEmailHTML(user.username, resetUrl, {
       palette: resetPalette,
@@ -2563,23 +2634,64 @@ app.post('/api/password-reset/request', authRateLimit, ensureMongoConnected, asy
 });
 
 app.post('/api/password-reset/confirm', authRateLimit, ensureMongoConnected, async (req, res) => {
-  const { token, password } = req.body;
-  if (!token || !password) {
+  const { token, password } = req.body || {};
+  if (typeof token !== 'string' || !token || typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'Reset token and new password are required' });
   }
-  if (!PASSWORD_POLICY.test(password)) {
-    return res.status(400).json({ error: 'Password must be at least 8 characters and include uppercase, lowercase, digit, and special character.' });
+  const passwordCheck = validatePasswordInput(password, PASSWORD_POLICY);
+  if (passwordCheck.error) {
+    return res.status(400).json({ error: passwordCheck.error });
   }
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    if (!decoded.reset || !decoded.email) {
+    if (!decoded.reset || typeof decoded.email !== 'string' || !decoded.email) {
       return res.status(400).json({ error: 'Invalid reset token' });
     }
 
+    let lookupFilter;
+    if (decoded.userId !== undefined) {
+      const oid = toObjectIdSafe(String(decoded.userId));
+      if (!oid) return res.status(400).json({ error: 'Invalid reset token' });
+      lookupFilter = { _id: oid, email: decoded.email };
+      if (typeof decoded.username === 'string' && decoded.username) {
+        lookupFilter.username = decoded.username;
+      }
+    } else {
+      lookupFilter = { email: decoded.email };
+      if (typeof decoded.username === 'string' && decoded.username) {
+        lookupFilter.username = decoded.username;
+      }
+    }
+
+    const targetUser = await usersCollection.findOne(lookupFilter);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    const demoUsername = (process.env.DEMO_USERNAME || '').trim();
+    if (isDemoAccount(targetUser, demoUsername)) {
+      return res.status(403).json({ error: 'Password reset is not permitted for the demo account' });
+    }
+    if (targetUser.active === false) {
+      return res.status(403).json({ error: 'User account is disabled' });
+    }
+    if (targetUser.companyId) {
+      const company = await getCompanyRecord(targetUser.companyId);
+      if (!company || company.active === false) {
+        return res.status(403).json({ error: 'Company is disabled' });
+      }
+    }
+    if (typeof decoded.pwv === 'string' && decoded.pwv) {
+      const currentTag = passwordVersionTag(targetUser.password);
+      if (!secretsEqual(decoded.pwv, currentTag)) {
+        return res.status(400).json({ error: 'Invalid or expired reset token' });
+      }
+    }
+
     const hash = await bcrypt.hash(password, 10);
-    const result = await usersCollection.updateOne(
-      { email: decoded.email },
+    await usersCollection.updateOne(
+      { _id: targetUser._id },
       {
         $set: {
           password: hash,
@@ -2590,9 +2702,14 @@ app.post('/api/password-reset/confirm', authRateLimit, ensureMongoConnected, asy
       }
     );
 
-    if (result.matchedCount === 0) {
-      return res.status(404).json({ error: 'User not found' });
-    }
+    await recordAuditEvent(req, 'auth.password.reset_confirm', {
+      actorUsername: targetUser.username,
+      actorRole: targetUser.role || 'member',
+      companyId: targetUser.companyId || null,
+      companyName: targetUser.companyName || null,
+      targetType: 'user',
+      targetId: targetUser.username
+    });
 
     res.json({ message: 'Password reset successful' });
   } catch (_error) {
@@ -2722,11 +2839,14 @@ app.get('/api/demo-session', (_req, res) => {
 });
 
 app.post('/api/signin', authRateLimit, ensureMongoConnected, async (req, res) => {
-  const { password } = req.body;
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
   // Identifier may be a username or an email; trim it and match email
   // case-insensitively so autofill quirks don't lock users out.
-  const identifier = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+  const identifier = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
   if (!identifier || !password) return res.status(400).json({ error: 'Username and password required' });
+  if (identifier.length > 254 || password.length > PASSWORD_MAX_LENGTH) {
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
   // Whitespace-tolerant regexes also match legacy records stored with padding
   // before signup started trimming inputs.
   const idPattern = `^\\s*${escapeRegExp(identifier)}\\s*$`;
@@ -2789,12 +2909,17 @@ app.post('/api/signin', authRateLimit, ensureMongoConnected, async (req, res) =>
 });
 
 app.post('/api/change-password', authRateLimit, ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
-  const { currentPassword, newPassword } = req.body;
-  if (!newPassword) {
+  const demoUsername = (process.env.DEMO_USERNAME || '').trim();
+  if (req.user?.demo === true || isDemoAccount(req.dbUser, demoUsername)) {
+    return res.status(403).json({ error: 'Demo sessions cannot change account passwords' });
+  }
+  const { currentPassword, newPassword } = req.body || {};
+  if (typeof newPassword !== 'string' || !newPassword) {
     return res.status(400).json({ error: 'newPassword is required' });
   }
-  if (!PASSWORD_POLICY.test(newPassword)) {
-    return res.status(400).json({ error: 'Password must be at least 8 characters and include uppercase, lowercase, digit, and special character.' });
+  const passwordCheck = validatePasswordInput(newPassword, PASSWORD_POLICY);
+  if (passwordCheck.error) {
+    return res.status(400).json({ error: passwordCheck.error });
   }
 
   const userQuery = req.user.companyId
@@ -2804,7 +2929,7 @@ app.post('/api/change-password', authRateLimit, ensureMongoConnected, authentica
   if (!user) return res.status(404).json({ error: 'User not found' });
 
   if (user.mustChangePassword !== true) {
-    if (!currentPassword) {
+    if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > PASSWORD_MAX_LENGTH) {
       return res.status(400).json({ error: 'currentPassword is required' });
     }
     const currentPasswordValid = await bcrypt.compare(currentPassword, user.password);
@@ -4128,18 +4253,36 @@ app.get('/api/company/members', ensureMongoConnected, authenticateToken, require
   }
 });
 
-app.post('/api/company/members', ensureMongoConnected, authenticateToken, requireCompanyAdmin, async (req, res) => {
+app.post('/api/company/members', companyAdminWriteRateLimit, ensureMongoConnected, authenticateToken, requireCompanyAdmin, async (req, res) => {
+  if (!identityIndexesReady) return res.status(503).json({ error: 'Account creation is temporarily unavailable.' });
   try {
-    const { username, email, role = 'member', password } = req.body;
-    if (!username || !email) {
-      return res.status(400).json({ error: 'username and email are required' });
+    const { role = 'member', password } = req.body || {};
+    const usernameCheck = validateUsernameInput(req.body?.username);
+    if (usernameCheck.error) {
+      return res.status(400).json({ error: usernameCheck.error });
     }
+    const emailCheck = validateEmailInput(req.body?.email);
+    if (emailCheck.error) {
+      return res.status(400).json({ error: emailCheck.error });
+    }
+    const { username, usernameLower } = usernameCheck;
+    const { email, emailLower } = emailCheck;
 
     if (!['member', 'admin'].includes(role)) {
       return res.status(400).json({ error: 'role must be either member or admin' });
     }
 
-    const existing = await usersCollection.findOne({ $or: [{ username }, { email }] });
+    if (password !== undefined && password !== null && password !== '') {
+      const passwordCheck = validatePasswordInput(password, PASSWORD_POLICY);
+      if (passwordCheck.error) {
+        return res.status(400).json({ error: passwordCheck.error });
+      }
+    }
+
+    const existing = await usersCollection.findOne(
+      buildIdentityConflictFilter({ username, email }),
+      { projection: { _id: 1 } }
+    );
     if (existing) {
       return res.status(409).json({ error: 'User with this username or email already exists' });
     }
@@ -4151,39 +4294,53 @@ app.post('/api/company/members', ensureMongoConnected, authenticateToken, requir
     if (company.active === false) {
       return res.status(403).json({ error: 'Company is disabled' });
     }
+    if (company.isolatedCustomer === true || company.allowMemberInvites === false) {
+      return res.status(403).json({ error: 'Member invitations are not available for individual customer accounts' });
+    }
 
-    const generatedPassword = password || generateTemporaryPassword();
+    const hasCustomPassword = typeof password === 'string' && password.length > 0;
+    const generatedPassword = hasCustomPassword ? password : generateTemporaryPassword();
     const passwordHash = await bcrypt.hash(generatedPassword, 10);
     const usagePolicy = normalizeUsagePolicy(company.usagePolicy || {});
     const createdAt = new Date();
 
     const newMember = {
       username,
+      usernameLower,
       email,
+      emailLower,
       password: passwordHash,
       verified: true,
-      mustChangePassword: !password,
+      mustChangePassword: !hasCustomPassword,
       role,
       active: true,
       companyId: req.user.companyId,
       companyName: company.name,
       simulationTokens: usagePolicy.defaultSimulationTokensPerUser,
-      createdAt
+      createdAt,
+      updatedAt: createdAt
     };
 
-    await usersCollection.insertOne(newMember);
+    try {
+      await usersCollection.insertOne(newMember);
+    } catch (insertError) {
+      if (insertError?.code === 11000) {
+        return res.status(409).json({ error: 'User with this username or email already exists' });
+      }
+      throw insertError;
+    }
 
     await recordAuditEvent(req, 'company.member.create', {
       targetType: 'user',
       targetId: username,
       role,
-      mustChangePassword: !password
+      mustChangePassword: !hasCustomPassword
     });
 
     const inviteEmailQueued = Boolean(process.env.EMAIL_USER && process.env.EMAIL_PASS);
     if (inviteEmailQueued) {
       const signInUrl = `${getPublicAppUrl()}/auth/sign-in`;
-      const passwordLine = password
+      const passwordLine = hasCustomPassword
         ? 'Use the initial password shared by your company admin.'
         : `Temporary password: ${generatedPassword}`;
       const invitePalette = resolveCompanyEmailPalette(company);
@@ -4225,7 +4382,7 @@ app.post('/api/company/members', ensureMongoConnected, authenticateToken, requir
       },
       inviteEmailSent: false,
       inviteEmailQueued,
-      temporaryPassword: !password ? generatedPassword : undefined
+      temporaryPassword: !hasCustomPassword ? generatedPassword : undefined
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -4348,8 +4505,8 @@ app.get('/api/company/audit-logs', ensureMongoConnected, authenticateToken, requ
     const limitRaw = Number(req.query.limit);
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 500) : 100;
     const filter = { companyId: req.user.companyId };
-    if (req.query.action) filter.action = req.query.action;
-    if (req.query.status) filter.status = req.query.status;
+    if (typeof req.query.action === 'string' && req.query.action.trim()) filter.action = req.query.action.trim();
+    if (typeof req.query.status === 'string' && req.query.status.trim()) filter.status = req.query.status.trim();
 
     const logs = await auditLogsCollection.find(filter)
       .sort({ timestamp: -1 })

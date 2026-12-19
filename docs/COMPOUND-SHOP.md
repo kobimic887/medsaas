@@ -61,8 +61,10 @@ creation is idempotent and persists its exact parameters before the API call. An
 uncertain response reuses that request; old uncertain requests require support
 review rather than risking a second charge. Paid state cannot regress to unpaid.
 
-Payment leaves `fulfillmentStatus: pending`. Operators use Stripe Dashboard and
-trusted database access to arrange fulfillment. There is no automated supplier
+Payment leaves `fulfillmentStatus: pending`. Pyxis staff can mark paid, non-cancelled
+orders completed or reopen them as pending in Pyxis Admin. The order records the
+last staff ID and update time; this changes neither payment nor credits.
+Fulfillment is arranged separately. There is no automated supplier
 ordering, stock reservation, dispatch integration, or shipment tracking in this
 slice. Refunds made in Stripe are not yet synchronized into the application order
 status. These are operational limitations, not reasons to charge twice or grant

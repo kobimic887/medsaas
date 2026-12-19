@@ -215,7 +215,7 @@ export function PaidPlans() {
         {/* Additional Info Section */}
         <div className="mt-16 text-center">
           <Typography className="mb-4 text-gray-600 dark:text-slate-400">
-            Start free with the Trial plan, then buy credit packs as you need them. Credits are added automatically after payment.
+            New customers receive 50 credits automatically at signup. The Trial adds 4 more credits when claimed, once per account. Paid packs are added automatically after payment.
           </Typography>
           <Typography className="text-sm text-gray-500 dark:text-slate-400">
             Questions about our plans? <a href="mailto:sales@asinex.com?subject=Plan%20inquiry" className="text-blue-600 hover:underline dark:text-blue-300">Contact our sales team</a>

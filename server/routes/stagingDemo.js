@@ -270,6 +270,15 @@ export function createStagingDemoRouter({ jwtSecret, jwtExpiresIn = "7d" }) {
   });
 
   // ---- Shell stubs (no DB in demo mode) ------------------------------------
+  router.get("/api/pyxis-admin/status", demoAuth, (_req, res) => {
+    res.json({ isPyxisAdmin: false });
+  });
+  router.all("/api/pyxis-admin/*", demoAuth, (_req, res) => {
+    res.status(403).json({
+      error: "Disabled in this staging demo environment. Pyxis staff administration is switched off.",
+      code: "DEMO_MODE_DISABLED",
+    });
+  });
   router.post("/api/validate-token", demoAuth, (_req, res) => {
     res.json({ valid: true, user: { ...DEMO_IDENTITY, simulationTokens: 20, verified: true } });
   });

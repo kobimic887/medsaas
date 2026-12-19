@@ -61,7 +61,7 @@ const checks = [
   ["public pages do not eagerly initialize RDKit", !clientIndex.includes("window.loadRDKit().then")],
   ["marketing home contains no invented usage totals", !mainHome.includes("Labs Onboarded") && !mainHome.includes("Simulations Run") && !mainHome.includes("1M+")],
   ["marketing home omits unverified template claims", ["1B enumerated", "Revenue analytics", "growing network", "Score: 9.2", "ΔG: −8.4"].every((claim) => !mainHome.includes(claim))],
-  ["the first signup account is the company owner", signupServer.includes("const userRole = existingCompanyUsers === 0 ? 'owner' : 'member';")],
+  ["public signup creates isolated member accounts, never company owners", signupServer.includes("buildIsolatedCustomerRecords") && !signupServer.includes("const userRole = existingCompanyUsers === 0 ? 'owner' : 'member';")],
   ["owners are recognized as dashboard admins", authContext.includes('role === "owner" || role === "admin"')],
   ["demo sessions cannot open company-admin chrome", authContext.includes('if (user?.demo) return false;')],
   ["demo JWTs cannot call company-admin APIs", signupServer.includes("Demo sessions cannot manage company settings")],

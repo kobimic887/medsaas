@@ -13,7 +13,8 @@
  * @returns {Promise<string|null>} sole companyId, or null if 0 or 2+ companies
  */
 export async function resolveSoleCompanyId(companiesCollection) {
-  const companies = await companiesCollection.find({}).limit(2).toArray();
+  // Never backfill a legacy user onto an isolated single-customer tenant.
+  const companies = await companiesCollection.find({ isolatedCustomer: { $ne: true } }).limit(2).toArray();
   if (companies.length !== 1) return null;
   const company = companies[0];
   if (typeof company.companyId === 'string' && company.companyId.trim()) {
