@@ -132,11 +132,39 @@ Guards — a refused run writes nothing and leaves the last good snapshot intact
   file verifies the stored CSV before reporting a no-op. A missing or corrupt published revision requires an explicit repair.
 
 `bun run test:stock-availability` covers aggregation, price-family mapping,
-invalid inputs, guards and reruns with fixtures.
+invalid inputs, guards and reruns with fixtures, plus the manual check below.
 
 Snapshot generation alone does not change checkout. Keep generated snapshots
 outside Git on the scientific host. To activate a validated snapshot for stock offers, quotes and new checkouts, follow the [activation and rollback instructions](../services/owned-search/README.md). The newest file measures availability on its
 export date. Physical stock can change between exports.
+
+## Manual in-stock materials check
+
+The publisher also posts `CompChem/Availability/in_stock_materials_<YYYYMMDD>.zip`, a
+vial-level CSV that the weekly job does not read. Compare it by hand with an
+existing snapshot directory (`manifest.json` and `availability.csv`):
+
+```bash
+bun scripts/compare-stock-materials.mjs --input in_stock_materials_20261125.zip \
+  --previous <private data dir>/stock-availability/2026-10-26 \
+  --details-out <private data dir>/changes-20261125.csv   # optional, must not exist
+```
+
+It needs `unzip` for zip input and no network. It validates the file name, zip
+integrity, exact header, every row and the snapshot checksum, then prints totals.
+`--details-out` lists the changed codes in a private file outside the repository.
+Exit 0 means compared, 1 means refused or `needsReview` (over 0.1% rejected vials or
+over 5% missing codes), 2 means a usage or file error. Exit 0 is not approval to activate.
+
+The command is report-only: it cannot write or activate a snapshot. An active
+snapshot removes the offer from any code it lacks, so the supplier must first confirm:
+
+1. Is each file a complete stock export, and how many rows should it have?
+2. What does a missing code mean: depleted, withheld or omitted?
+3. May every listed vial be sold? The file has no exclusivity or reservation column.
+4. What are the vials with a blank `MAIN_BAS`? They are counted and left out.
+
+Building a snapshot from this format is a separate change after those answers.
 
 ## Scheduled refresh (scientific host)
 
