@@ -163,8 +163,16 @@ when a path or trap moves.
   included; Stripe charges immediately.
   Home starts loading alongside the authenticated dashboard only on Home entry.
   Keep Material Tailwind out of History and dashboard UI dependencies out of
-  the shared startup bundle. Ctrl/Command+K opens the page finder outside
-  editable fields. Stock,
+  the shared startup bundle. Ctrl/Command+K opens the lazy Spotlight command
+  palette (`client/src/widgets/layout/command-palette.jsx`,
+  `client/src/utils/commandPalette.js`, `client/src/utils/commandPaletteStorage.js`)
+  outside editable fields, IME composition, and other dialogs; it provides ranked
+  fuzzy/alias/typo search over permission-gated pages, safe non-destructive/non-purchasing
+  context actions, and on-demand owner-scoped private saved sets, projects, and
+  compound searches (refill-only Home restore or exact History focus, never
+  autorun or credit charge). Persistent recents store allow-listed static page
+  paths only (no private data) and clear on sign-out, account switch, or 401;
+  in-memory private results drop immediately on account switch or logout. Stock,
   macrocycle and mixed results share memoized rows keyed by original identity
   and index. Progressive rendering limits mounted rows only; select-all and
   CSV operate on all matching rows. Descriptor calculations yield between

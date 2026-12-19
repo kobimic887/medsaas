@@ -7,7 +7,8 @@ import { OWNED_SEARCH_MODES, collectionsForSource } from '@/utils/ownedSearch';
 // Home search history. The server keeps one entry per owner and distinct
 // collection + search type + queries (server/utils/compoundSearchStore.js);
 // re-running a search moves it to the top instead of duplicating it.
-const RECORDED_EVENT = 'pyxis:compound-search-recorded';
+export const RECORDED_EVENT = 'pyxis:compound-search-recorded';
+export const SAVED_SEARCH_QUEUED_EVENT = 'pyxis:saved-search-queued';
 
 function authHeaders(extra = {}) {
   const token = getAuthToken();
@@ -27,10 +28,13 @@ export function recordCompoundSearch(entry) {
   }).catch((error) => console.warn('Search history was not updated:', error.message));
 }
 
-// History hands a saved search to Home, which may not be mounted yet (first
-// visit) or may be mounted but hidden. Home takes it once when it becomes active.
+// History or the Command Palette hands a saved search to Home, which may not
+// be mounted yet (first visit), mounted and hidden, or already active.
 let queuedRestore = null;
-export function queueSavedSearchRestore(entry) { queuedRestore = entry; }
+export function queueSavedSearchRestore(entry) {
+  queuedRestore = entry;
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SAVED_SEARCH_QUEUED_EVENT));
+}
 export function takeQueuedSavedSearch() {
   const entry = queuedRestore;
   queuedRestore = null;

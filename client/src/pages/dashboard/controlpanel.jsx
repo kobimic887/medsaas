@@ -1,5 +1,5 @@
 import React from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   EllipsisVerticalIcon,
   ArrowDownTrayIcon,
@@ -194,6 +194,38 @@ function AdmetRow({ label, value }) {
 
 export function ControlPanel() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const focusKind = searchParams.get("focus") || "";
+  const focusId = searchParams.get("id") || "";
+  const focusNonce = location.state?.paletteFocusNonce || "";
+  const workspaceFocusTarget = React.useMemo(
+    () => ((focusKind === "project" || focusKind === "set") && focusId
+      ? { kind: focusKind, id: focusId, nonce: focusNonce }
+      : null),
+    [focusKind, focusId, focusNonce]
+  );
+
+  React.useEffect(() => {
+    const targetBySection = {
+      workspace: { section: "workspace", focus: "workspace-heading" },
+      searches: { section: "compound-search-history", focus: "compound-search-history-heading" },
+      linker: { section: "linker-history", focus: "linker-history-heading" },
+      simulations: { section: "past-simulations", focus: "past-simulations-heading" },
+    };
+    const target = targetBySection[focusKind];
+    if (!target) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const section = document.getElementById(target.section);
+      const heading = document.getElementById(target.focus);
+      section?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (heading) {
+        if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+        heading.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusKind, focusNonce]);
   const [userSimulationLogs, setUserSimulationLogs] = React.useState([]);
   const [filter, setFilter] = React.useState("");
   const [visibleCount, setVisibleCount] = React.useState(HISTORY_BATCH);
@@ -386,6 +418,7 @@ export function ControlPanel() {
     <div className="mt-12">
       <React.Suspense fallback={<p role="status" className="mb-8 text-sm text-slate-600 dark:text-slate-300">Loading projects and saved sets…</p>}>
         <WorkspacePanel
+          focusTarget={workspaceFocusTarget}
           onRestore={(query) => {
             queueSavedSearchRestore(query);
             navigate("/dashboard/simulation");
@@ -405,12 +438,12 @@ export function ControlPanel() {
       />
       <LinkFragmentHistory />
 
-        <div className="space-y-8">
+        <div id="past-simulations" className="scroll-mt-24 space-y-8">
           {/* User Simulation Logs Table */}
           <div className="relative flex flex-col bg-clip-border rounded-xl text-gray-700 border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/20">
             <div className="relative bg-clip-border rounded-xl bg-transparent text-gray-700 shadow-none m-0 flex flex-wrap items-center justify-between gap-2 p-[1rem] sm:p-6">
               <div>
-                <h6 className="block antialiased tracking-normal font-sans text-base font-semibold leading-relaxed text-blue-gray-900 mb-1 dark:text-slate-50">
+                <h6 id="past-simulations-heading" tabIndex={-1} className="block antialiased tracking-normal font-sans text-base font-semibold leading-relaxed text-blue-gray-900 mb-1 focus:outline-none dark:text-slate-50">
                   Past simulations
                 </h6>
                 <p className="antialiased font-sans text-sm leading-normal flex items-center gap-1 font-normal text-blue-gray-600 dark:text-slate-400">
@@ -447,6 +480,7 @@ export function ControlPanel() {
               <label className="mx-4 mb-3 flex flex-col gap-1 text-sm font-medium text-blue-gray-800 dark:text-slate-100">
                 Filter recent simulations
                 <input
+                  id="history-sim-filter"
                   type="search"
                   placeholder="Simulation ID, PDB ID, status or SMILES"
                   className="w-full rounded-lg border border-slate-300 bg-transparent px-2 py-2 text-sm dark:border-slate-600"

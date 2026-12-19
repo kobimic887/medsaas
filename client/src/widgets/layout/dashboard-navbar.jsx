@@ -12,31 +12,26 @@ import {
 import {
   useMaterialTailwindController,
   setOpenSidenav,
+  SIDENAV_DOCK_MIN_WIDTH,
 } from "@/context";
 import { useThemeMode } from "@/context/theme";
 import { useAuth } from "@/context/auth";
-import { useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { withAppBase, IS_STAGING_BUILD } from "@/utils/appEnv";
 import { readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
+import {
+  isMacLikePlatform,
+  recordRecentPagePath,
+  shouldHandleCommandPaletteShortcut,
+} from "@/utils/commandPaletteStorage";
 import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
+
+const loadCommandPalette = () => import("@/widgets/layout/command-palette");
+const LazyCommandPalette = lazy(loadCommandPalette);
 
 const NAVBAR_VALIDATE_TIMEOUT_MS = 15_000;
 const CART_FETCH_TIMEOUT_MS = 15_000;
-
-const PAGE_DESTINATIONS = [
-  { label: "Home", path: "/dashboard/simulation" },
-  { label: "History", path: "/dashboard/controlpanel" },
-  { label: "Scaffolding Hop", path: "/dashboard/link-fragments" },
-  { label: "Simulation Results", path: "/dashboard/molstar3d" },
-  { label: "Molecule Viewer", path: "/dashboard/moleculeviewer" },
-  { label: "Generate Molecules", path: "/dashboard/generate-molecules" },
-  { label: "Protein Folding", path: "/dashboard/protein-folding" },
-  { label: "Deep Similarity", path: "/dashboard/deep-similarity" },
-  { label: "Literature", path: "/dashboard/literature" },
-  { label: "Compound orders", path: "/dashboard/compound-orders" },
-  { label: "Plans & Credits", path: "/dashboard/paid-plans" },
-];
 
 const getStoredNavbarUser = () => {
   try {
@@ -56,6 +51,7 @@ export function DashboardNavbar() {
   const { openSidenav } = controller;
   const { isDark, toggleTheme } = useThemeMode();
   const { logout: clearAuthSession } = useAuth();
+  const { user: authUser, isAdmin } = useAuth();
   const { pathname } = useLocation();
   const routeSegments = pathname.split("/").filter(Boolean);
   const page = routeSegments.length === 0 || (routeSegments.length === 1 && routeSegments[0] === "dashboard")
@@ -84,8 +80,12 @@ export function DashboardNavbar() {
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
-  const [finderOpen, setFinderOpen] = useState(false);
-  const [pageQuery, setPageQuery] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteLoaded, setPaletteLoaded] = useState(false);
+  const shortcutLabel = isMacLikePlatform() ? "⌘K" : "Ctrl K";
+  const accountKey = authUser
+    ? `${authUser.id || authUser._id || authUser.username || ""}::${authUser.companyId || ""}::${authUser.demo ? "demo" : "live"}`
+    : "";
 
   // User info state
   const [user, setUser] = useState(getStoredNavbarUser);
@@ -100,70 +100,49 @@ export function DashboardNavbar() {
   const cartTimeoutRef = useRef(null);
   const navigate = useNavigate();
 
-  const matchingPages = PAGE_DESTINATIONS.filter(({ label }) =>
-    label.toLowerCase().includes(pageQuery.trim().toLowerCase()),
-  );
-
-  const finderRef = useRef(null);
-  const finderToggle = useRef(null);
+  const paletteToggleRef = useRef(null);
   const previousFocus = useRef(null);
 
-  const closeFinder = (restore = false) => {
-    setFinderOpen(false);
-    setPageQuery("");
-    if (restore) previousFocus.current?.focus({ preventScroll: true });
-    previousFocus.current = null;
-  };
-
-  useEffect(() => {
-    const shortcut = (event) => {
-      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey) return;
-      if (event.key === "Escape" && finderOpen) {
-        event.preventDefault();
-        closeFinder(true);
-        return;
-      }
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
-      // Preserve native editing commands and shortcuts in other dialogs.
-      if (!finderOpen && event.target.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog')) return;
-      event.preventDefault();
-      if (finderOpen) closeFinder(true);
-      else {
-        previousFocus.current = document.activeElement;
-        setFinderOpen(true);
-      }
-    };
-    document.addEventListener("keydown", shortcut);
-    return () => document.removeEventListener("keydown", shortcut);
-  }, [finderOpen]);
-
-  useEffect(() => {
-    if (!finderOpen) return;
-    const panel = finderRef.current;
-    panel.querySelector("input").focus({ preventScroll: true });
-    const outside = (event) => {
-      if (!panel.contains(event.target) && !finderToggle.current?.contains(event.target)) closeFinder();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-    };
-  }, [finderOpen]);
-
-  const onFinderKey = (event) => {
-    if (event.nativeEvent.isComposing) return;
-    const controls = [...finderRef.current.querySelectorAll("input, button")];
-    if (event.key === "Enter" && event.target === controls[0]) {
-      event.preventDefault();
-      controls[1]?.click();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const offset = event.key === "ArrowDown" ? 1 : -1;
-      controls[(controls.indexOf(event.target) + offset + controls.length) % controls.length].focus();
+  const openPalette = useCallback((returnFocusTo = null) => {
+    previousFocus.current = returnFocusTo || document.activeElement;
+    // Close the mobile navigation drawer so it never competes with the modal backdrop.
+    if (openSidenav && typeof window !== "undefined" && window.innerWidth < SIDENAV_DOCK_MIN_WIDTH) {
+      setOpenSidenav(dispatch, false);
     }
-  };
+    setPaletteLoaded(true);
+    setPaletteOpen(true);
+  }, [dispatch, openSidenav]);
+
+  const closePalette = useCallback((restore = false) => {
+    setPaletteOpen(false);
+    const target = previousFocus.current;
+    previousFocus.current = null;
+    if (restore && target && typeof target.focus === "function" && target.isConnected !== false) {
+      window.requestAnimationFrame(() => {
+        target.focus({ preventScroll: true });
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      const paletteElement = document.getElementById("command-palette-dialog");
+      const hasOtherModal = Boolean(
+        document.querySelector('[aria-modal="true"]:not(#command-palette-dialog), dialog[open]')
+      );
+      const intent = shouldHandleCommandPaletteShortcut(event, {
+        isOpen: paletteOpen,
+        hasOtherModal,
+        paletteElement,
+      });
+      if (!intent) return;
+      event.preventDefault();
+      if (intent === "close") closePalette(true);
+      else openPalette(document.activeElement);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [paletteOpen, openPalette, closePalette]);
 
   // durationMs 0 keeps the message until dismissed or replaced — used for the
   // checkout price-review notice, which must survive longer than a glance.
@@ -211,7 +190,14 @@ export function DashboardNavbar() {
   }, []);
 
   useEffect(() => {
-    closeFinder();
+    if (!accountKey) setPaletteOpen(false);
+  }, [accountKey]);
+
+  useEffect(() => {
+    closePalette(false);
+    if (pathname !== "/dashboard/company-admin" || isAdmin()) {
+      recordRecentPagePath(pathname);
+    }
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), NAVBAR_VALIDATE_TIMEOUT_MS);
     validateTokenAndLoadUser(controller.signal);
@@ -219,7 +205,7 @@ export function DashboardNavbar() {
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [pathname]);
+  }, [pathname, closePalette]);
 
   const validateTokenAndLoadUser = async (signal) => {
     const token = getAuthToken();
@@ -462,30 +448,30 @@ Please contact the customer at ${userEmail} to process this order.
 
         {/* Right Side - Actions and User Menu */}
         <div id="navbar-right" className="flex shrink-0 items-center gap-2">
-          {/* Page finder */}
+          {/* Command palette trigger: compact icon on mobile, visible pill with shortcut hint on desktop */}
           <button
-            id="mobile-search-toggle"
-            ref={finderToggle}
-            title="Find a page (Ctrl or ⌘ + K)"
+            id="command-palette-trigger"
+            ref={paletteToggleRef}
+            title={`Quick search & commands (${shortcutLabel})`}
             aria-keyshortcuts="Control+k Meta+k"
+            aria-haspopup="dialog"
             type="button"
-            className={iconButtonBase}
-            aria-label={finderOpen ? "Close page finder" : "Open page finder"}
-            aria-expanded={finderOpen}
-            aria-controls={finderOpen ? "page-finder-panel" : undefined}
+            className="relative inline-grid h-10 w-10 select-none place-items-center rounded-lg font-sans text-xs font-medium text-blue-gray-500 transition-all hover:bg-blue-gray-500/10 active:bg-blue-gray-500/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:text-slate-300 dark:hover:bg-slate-800/80 sm:inline-flex sm:h-9 sm:w-auto sm:items-center sm:gap-2 sm:rounded-lg sm:border sm:border-slate-200/90 sm:bg-slate-50/90 sm:px-2.5 sm:text-left sm:text-sm sm:font-normal sm:text-slate-500 sm:hover:border-slate-300 sm:hover:bg-slate-100/90 sm:hover:text-slate-700 dark:sm:border-slate-700/80 dark:sm:bg-slate-900/80 dark:sm:text-slate-300 dark:sm:hover:border-slate-600 dark:sm:hover:bg-slate-800/90 dark:sm:hover:text-slate-100"
+            aria-label={paletteOpen ? "Close command palette" : "Open command palette"}
+            aria-expanded={paletteOpen}
+            aria-controls={paletteOpen ? "command-palette-dialog" : undefined}
+            onMouseEnter={loadCommandPalette}
+            onFocus={loadCommandPalette}
             onClick={() => {
-              if (finderOpen) closeFinder();
-              else {
-                previousFocus.current = finderToggle.current;
-                setFinderOpen(true);
-              }
+              if (paletteOpen) closePalette(true);
+              else openPalette(paletteToggleRef.current);
             }}
           >
-            {finderOpen ? (
-              <XMarkIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
-            ) : (
-              <MagnifyingGlassIcon className="h-5 w-5 text-blue-gray-500 dark:text-slate-300" />
-            )}
+            <MagnifyingGlassIcon className="h-5 w-5 shrink-0 text-blue-gray-500 dark:text-slate-300 sm:h-4 sm:w-4 sm:text-slate-400 dark:sm:text-slate-400" aria-hidden="true" />
+            <span className="hidden sm:inline lg:min-w-[7.5rem]">Search…</span>
+            <kbd className="hidden rounded border border-slate-200 bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-slate-500 shadow-sm sm:inline-block dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
+              {shortcutLabel}
+            </kbd>
           </button>
 
           {/* Simulation Tokens Display */}
@@ -708,40 +694,21 @@ Please contact the customer at ${userEmail} to process this order.
           </NavbarDropdown>
         </div>
       </div>
-      {finderOpen && (
-        <section id="page-finder-panel" ref={finderRef} aria-label="Page finder" className="absolute right-3 top-full z-50 mt-1 w-[min(24rem,calc(100vw-1.5rem))] rounded-xl border border-blue-gray-100 bg-white p-3 shadow-lg dark:border-slate-800 dark:bg-slate-900">
-          <label htmlFor="dashboard-page-finder" className="sr-only">Find a dashboard page</label>
-          <div className="flex items-center gap-2 rounded-lg border border-blue-gray-200 bg-white px-3 dark:border-slate-700 dark:bg-slate-900">
-            <MagnifyingGlassIcon className="h-5 w-5 shrink-0 text-blue-gray-400" aria-hidden="true" />
-            <input
-              id="dashboard-page-finder"
-              onKeyDown={onFinderKey}
-              type="search"
-              value={pageQuery}
-              onChange={(event) => setPageQuery(event.target.value)}
-              placeholder="Find a dashboard page"
-              className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-blue-gray-900 outline-none placeholder:text-blue-gray-400 dark:text-slate-100"
-            />
-          </div>
-          <nav className="mt-2 grid max-h-[min(14rem,40dvh)] gap-1 overflow-y-auto" aria-label="Matching dashboard pages">
-            {matchingPages.length > 0 ? matchingPages.map((destination) => (
-              <button
-                key={destination.path}
-                onKeyDown={onFinderKey}
-                type="button"
-                className="rounded-md px-3 py-2 text-left text-sm text-blue-gray-800 hover:bg-blue-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-slate-200 dark:hover:bg-slate-800"
-                onClick={() => {
-                  navigate(destination.path);
-                  closeFinder();
-                }}
-              >
-                {destination.label}
-              </button>
-            )) : (
-              <p className="px-3 py-2 text-sm text-blue-gray-500 dark:text-slate-400">No matching pages.</p>
-            )}
-          </nav>
-        </section>
+      {paletteLoaded && (
+        <Suspense fallback={null}>
+          <LazyCommandPalette
+            open={paletteOpen}
+            onClose={closePalette}
+            accountKey={accountKey}
+            pathname={pathname}
+            isAdmin={isAdmin()}
+            isDark={isDark}
+            toggleTheme={toggleTheme}
+            openSidenav={openSidenav}
+            onToggleSidenav={() => setOpenSidenav(dispatch, !openSidenav)}
+            onNotify={showActionMessage}
+          />
+        </Suspense>
       )}
     </nav>
   );

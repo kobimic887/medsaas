@@ -1,4 +1,19 @@
 import { simulationHistoryRows } from '../client/src/utils/simulationHistory.js';
+import {
+  PAGE_DESTINATIONS,
+  RECENT_PAGES_STORAGE_KEY,
+  buildCommandGroups,
+  buildContextActions,
+  buildWorkspaceCommandItems,
+  canCommitPrivateFetch,
+  clearCommandPaletteStorage,
+  getVisiblePageDestinations,
+  readRecentPagePaths,
+  recordRecentPagePath,
+  scoreCommandItem,
+  shouldHandleCommandPaletteShortcut,
+} from '../client/src/utils/commandPalette.js';
+import { installStorageNamespace } from '../client/src/utils/storageNamespace.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -6,6 +21,8 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relativePath) => readFileSync(path.join(root, relativePath), 'utf8');
 const navbar = read('client/src/widgets/layout/dashboard-navbar.jsx');
+const commandPalette = read('client/src/widgets/layout/command-palette.jsx');
+const viewerStorage = read('client/src/utils/viewerStorage.js');
 const dashboard = read('client/src/layouts/dashboard.jsx');
 const dashboardhome = read('client/src/pages/dashboard/dashboardhome.jsx');
 const controlpanel = read('client/src/pages/dashboard/controlpanel.jsx');
@@ -30,7 +47,7 @@ const checks = [
   ['History loads logs independently of the activity feed', controlpanel.includes("buildApiUrl('/simulation-logs')") && !controlpanel.includes("'/activity'") && !controlpanel.includes('activityData')],
   ['History timeout leaves loading and allows retry', /setLogsError\("Request timed out"\);\s*setLogsLoading\(false\);\s*}, CONTROL_PANEL_FETCH_TIMEOUT_MS/.test(controlpanel) && controlpanel.includes('Retry')],
   ['Home opens Simulation and prior activity is labeled History', /name: "home",\s*path: "\/simulation"/.test(routes) && /name: "history",\s*path: "\/controlpanel"/.test(routes) && navbar.includes('simulation: "Home"') && navbar.includes('controlpanel: "History"')],
-  ['Scaffolding Hop retains the linker route and mobile destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && navbar.includes('"link-fragments": "Scaffolding Hop"') && navbar.includes('{ label: "Scaffolding Hop", path: "/dashboard/link-fragments" }')],
+  ['Scaffolding Hop retains the linker route and command palette destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && navbar.includes('"link-fragments": "Scaffolding Hop"') && PAGE_DESTINATIONS.some((d) => d.label === 'Scaffolding Hop' && d.path === '/dashboard/link-fragments')],
   ['home page does not show compute-admin URLs', !controlpanel.includes('Compute services') && !controlpanel.includes('fetchComputeEndpoints')],
   ['notifications activity fetch has a hard timeout', notifications.includes('NOTIFICATIONS_FETCH_TIMEOUT_MS') && notifications.includes('controller.abort()')],
   ['cart enquiry and review-page checkout have a hard timeout', navbar.includes('CART_FETCH_TIMEOUT_MS') && navbar.includes('Enquiry timed out') && read('client/src/pages/dashboard/review-order.jsx').includes('window.setTimeout(() => controller.abort(), 15000)') && read('client/src/pages/dashboard/review-order.jsx').includes('The request timed out')],
@@ -41,8 +58,27 @@ const checks = [
   ['gromacs and glioblastoma requests abort on route exit', gromacs.includes('requestControllerRef.current?.abort()') && glioblastoma.includes('requestControllerRef.current?.abort()')],
   ['literature ghost chips stay readable in dark mode', literature.includes('variant="ghost"') && literature.includes('cb-activity-chip')],
   ['navbar initializes from the stored account', navbar.includes('useState(getStoredNavbarUser)')],
-  ['page finder keyboard activation avoids editing and restores focus', navbar.includes('aria-keyshortcuts="Control+k Meta+k"') && navbar.includes("event.target.closest?.('input, textarea, select, [contenteditable]") && navbar.includes('previousFocus.current?.focus') && navbar.includes('onKeyDown={onFinderKey}')],
-  ['mobile page finder has real destinations', navbar.includes('PAGE_DESTINATIONS') && navbar.includes('Find a dashboard page')],
+  ['command palette trigger, lazy modal, ARIA roles, focus trap and restore stay wired',
+    navbar.includes('aria-keyshortcuts="Control+k Meta+k"')
+    && navbar.includes('lazy(loadCommandPalette)')
+    && navbar.includes('shouldHandleCommandPaletteShortcut')
+    && navbar.includes('previousFocus.current')
+    && navbar.includes('setOpenSidenav(dispatch, false)')
+    && commandPalette.includes('createPortal(')
+    && commandPalette.includes('role="dialog"')
+    && commandPalette.includes('aria-modal="true"')
+    && commandPalette.includes('role="combobox"')
+    && commandPalette.includes('role="listbox"')
+    && commandPalette.includes('role="option"')
+    && commandPalette.includes('scrollIntoView')
+    && commandPalette.includes("event.key === 'Tab'")
+    && commandPalette.includes('event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229')],
+  ['command palette uses refill-only restore (never autorun/charge) and clears recents on auth reset',
+    commandPalette.includes('queueSavedSearchRestore')
+    && !commandPalette.includes('queueSetReopen')
+    && commandPalette.includes('canCommitPrivateFetch')
+    && commandPalette.includes('Authorization: `Bearer ${token}`')
+    && viewerStorage.includes('clearCommandPaletteStorage()')],
   ['cart actions use non-blocking status UI', navbar.includes('showActionMessage') && !navbar.includes('alert(')],
   ['cart actions cannot be double-submitted', navbar.includes('disabled={cartAction !== null}')],
   ['cart actions abort on shell exit', navbar.includes('cartRequestControllerRef.current?.abort()') && navbar.includes('signal: controller.signal')],
@@ -99,6 +135,189 @@ const dockWidth = Number(read('client/src/context/index.jsx').match(/SIDENAV_DOC
 const tailwind2xl = Number(read('client/tailwind.config.cjs').match(/screens: \{ "2xl": "(\d+)px" \}/)?.[1]);
 checks.push(['sidebar dock width equals the Tailwind 2xl screen', dockWidth > 0 && dockWidth === tailwind2xl]);
 checks.push(['sidenav closes on navigation using the shared dock width', read('client/src/widgets/layout/sidenav.jsx').includes('window.innerWidth < SIDENAV_DOCK_MIN_WIDTH')]);
+
+// --- Spotlight Command Palette executable regressions -----------------------
+const memberPages = getVisiblePageDestinations({ isAdmin: false });
+const adminPages = getVisiblePageDestinations({ isAdmin: true });
+const requiredPagePaths = [
+  '/dashboard/simulation', '/dashboard/controlpanel', '/dashboard/link-fragments',
+  '/dashboard/molstar3d', '/dashboard/moleculeviewer', '/dashboard/generate-molecules',
+  '/dashboard/protein-folding', '/dashboard/deep-similarity', '/dashboard/literature',
+  '/dashboard/compound-orders', '/dashboard/paid-plans',
+];
+const forbiddenPagePaths = [
+  '/dashboard/dashboardHome', '/dashboard/notifications', '/dashboard/sar-explorer',
+  '/dashboard/gromacs-md', '/dashboard/glioblastoma-predict', '/dashboard/review-order',
+];
+checks.push(['command palette preserves all 11 visible destinations and hides menu-hidden routes',
+  requiredPagePaths.every((p) => memberPages.some((d) => d.path === p))
+  && forbiddenPagePaths.every((p) => !adminPages.some((d) => d.path === p))]);
+checks.push(['command palette gates Admin Panel strictly by isAdmin',
+  !memberPages.some((d) => d.path === '/dashboard/company-admin')
+  && adminPages.some((d) => d.path === '/dashboard/company-admin')]);
+
+const desktopHomeActions = buildContextActions({
+  isDark: true, pathname: '/dashboard/simulation', canToggleSidenav: false, canFilterHistorySimulations: false, canCopyLink: true,
+});
+const mobileHistoryActions = buildContextActions({
+  isDark: false, pathname: '/dashboard/controlpanel', canToggleSidenav: true, openSidenav: false, canFilterHistorySimulations: true, canCopyLink: false,
+});
+checks.push(['command palette hides unavailable actions and excludes destructive/purchasing actions',
+  !desktopHomeActions.some((a) => a.actionId === 'toggle-sidenav' || a.actionId === 'filter-history-simulations')
+  && desktopHomeActions.some((a) => a.actionId === 'toggle-theme' && a.label.includes('Light'))
+  && mobileHistoryActions.some((a) => a.actionId === 'toggle-sidenav')
+  && mobileHistoryActions.some((a) => a.actionId === 'filter-history-simulations')
+  && !mobileHistoryActions.some((a) => a.actionId === 'copy-link')
+  && [...desktopHomeActions, ...mobileHistoryActions].every((a) => !/delete|sign out|logout|checkout|buy|purchase|cart|review order/i.test(`${a.label} ${a.actionId}`))]);
+
+const privateItems = buildWorkspaceCommandItems({
+  projects: [
+    { id: 'proj-egfr', name: 'EGFR Degraders', note: 'Kinase PROTAC series', links: [{ label: 'Summary', url: '/dashboard/simulation' }], updatedAt: '2026-12-18T10:00:00Z' },
+  ],
+  sets: [
+    {
+      id: 'set-lead',
+      name: 'Macrocycle Lead Series',
+      note: 'Top hits for follow-up',
+      projectId: 'proj-egfr',
+      rows: [{ id: '1', collection: 'real' }, { id: '2', collection: 'real' }],
+      query: { source: 'real', mode: 'similarity', queries: ['C1CCCCCC1'], settings: { threshold: 0.7 }, rowLabels: [['RPX-101', 'RPX-102']] },
+      updatedAt: '2026-12-19T09:00:00Z',
+    },
+    {
+      id: 'set-legacy',
+      name: 'Legacy Archive Set',
+      note: 'Non-runnable legacy snapshot',
+      projectId: null,
+      rows: [],
+      query: { source: 'asinex', mode: 'similarity', queries: ['CCO'] },
+      updatedAt: '2026-12-10T09:00:00Z',
+    },
+  ],
+  searches: [
+    { searchId: 'srch-1', source: 'stock', mode: 'substructure', queries: ['c1ccccc1N'], settings: {}, lastRunAt: '2026-12-19T12:00:00Z' },
+  ],
+});
+checks.push(['command palette marks runnable sets as Load in Home and non-runnable sets as History focus',
+  privateItems.setItems.find((s) => s.id === 'set:set-lead')?.data.runnable === true
+  && privateItems.setItems.find((s) => s.id === 'set:set-lead')?.hint === 'Load in Home'
+  && privateItems.setItems.find((s) => s.id === 'set:set-legacy')?.data.runnable === false
+  && privateItems.setItems.find((s) => s.id === 'set:set-legacy')?.hint === 'View in History']);
+
+const topMatch = (query, opts = {}) => {
+  const groups = buildCommandGroups({
+    query,
+    pages: opts.pages || memberPages,
+    actions: opts.actions || desktopHomeActions,
+    workspaceItems: opts.workspaceItems || privateItems,
+    recentPaths: opts.recentPaths || ['/dashboard/protein-folding', '/dashboard/controlpanel'],
+    currentPath: opts.currentPath || '/dashboard/simulation',
+  });
+  return groups[0]?.items[0] || null;
+};
+
+checks.push(['command palette ranks exact, alias, acronym, typo and multi-token queries accurately',
+  topMatch('home')?.path === '/dashboard/simulation'
+  && topMatch('molmim')?.path === '/dashboard/generate-molecules'
+  && topMatch('openfold')?.path === '/dashboard/protein-folding'
+  && topMatch('rdkit')?.path === '/dashboard/moleculeviewer'
+  && topMatch('pf')?.path === '/dashboard/protein-folding'
+  && topMatch('sh')?.path === '/dashboard/link-fragments'
+  && topMatch('histroy')?.path === '/dashboard/controlpanel'
+  && topMatch('fodling')?.path === '/dashboard/protein-folding'
+  && topMatch('scafolding')?.path === '/dashboard/link-fragments'
+  && topMatch('light theme')?.actionId === 'toggle-theme'
+  && topMatch('egfr degraders')?.id === 'project:proj-egfr'
+  && topMatch('macrocycle lead')?.id === 'set:set-lead'
+  && topMatch('RPX-101')?.id === 'set:set-lead'
+  && topMatch('c1ccccc1N')?.id === 'search:srch-1'
+  && topMatch('zzzzqqqq999') === null]);
+
+// Empty state: Recent (excluding current), Quick Actions, Saved Work, Pages, with unique IDs.
+const emptyGroups = buildCommandGroups({
+  query: '',
+  pages: memberPages,
+  actions: desktopHomeActions,
+  workspaceItems: privateItems,
+  recentPaths: ['/dashboard/simulation', '/dashboard/protein-folding', '/dashboard/company-admin', '/dashboard/controlpanel'],
+  currentPath: '/dashboard/simulation',
+});
+const emptyFlatIds = emptyGroups.flatMap((g) => g.items.map((item) => item.id));
+checks.push(['command palette empty state shows filtered Recent, Quick Actions, Saved Work and unique Pages',
+  emptyGroups[0]?.id === 'recent'
+  && emptyGroups[0].items.map((i) => i.path).join(',') === '/dashboard/protein-folding,/dashboard/controlpanel'
+  && emptyGroups.some((g) => g.id === 'actions')
+  && emptyGroups.some((g) => g.id === 'saved')
+  && emptyGroups.some((g) => g.id === 'pages')
+  && new Set(emptyFlatIds).size === emptyFlatIds.length]);
+
+// Privacy-safe persistent recents + staging Storage.prototype isolation.
+class PaletteStorage {
+  #map = new Map();
+  getItem(k) { return this.#map.has(k) ? this.#map.get(k) : null; }
+  setItem(k, v) { this.#map.set(k, String(v)); }
+  removeItem(k) { this.#map.delete(k); }
+}
+const memStore = new PaletteStorage();
+recordRecentPagePath('/dashboard/protein-folding', memStore);
+recordRecentPagePath('/dashboard/controlpanel?focus=project&id=secret-proj', memStore);
+recordRecentPagePath('/dashboard/nonexistent-private-route', memStore);
+memStore.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify([
+  '/dashboard/protein-folding',
+  '/dashboard/controlpanel?id=private',
+  'EGFR Degraders',
+  'C1CCCCCC1',
+  '/dashboard/link-fragments',
+]));
+const sanitizedRecents = readRecentPagePaths(memStore);
+checks.push(['persistent recents reject private data, query strings and unknown paths',
+  JSON.stringify(sanitizedRecents) === JSON.stringify(['/dashboard/protein-folding', '/dashboard/link-fragments'])]);
+clearCommandPaletteStorage(memStore);
+checks.push(['clearCommandPaletteStorage removes persisted recents', readRecentPagePaths(memStore).length === 0]);
+
+// Verify staging Storage.prototype namespacing isolates recents from root.
+const rootStorage = Object.freeze(new PaletteStorage());
+rootStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify(['/dashboard/literature']));
+installStorageNamespace(PaletteStorage);
+checks.push(['staging storage namespace isolates command palette recents from root',
+  readRecentPagePaths(rootStorage).length === 0
+  && recordRecentPagePath('/dashboard/protein-folding', rootStorage)[0] === '/dashboard/protein-folding'
+  && readRecentPagePaths(rootStorage)[0] === '/dashboard/protein-folding']);
+
+// Stale-result guard on account switch, logout, token rotation, or abort.
+checks.push(['stale private fetch guard rejects account switch, logout, token mismatch, old seq and abort',
+  canCommitPrivateFetch({ requestSeq: 2, currentSeq: 2, requestAccountKey: 'u1::c1::live', currentAccountKey: 'u1::c1::live', requestToken: 't1', currentToken: 't1' }) === true
+  && canCommitPrivateFetch({ requestSeq: 1, currentSeq: 2, requestAccountKey: 'u1::c1::live', currentAccountKey: 'u1::c1::live', requestToken: 't1', currentToken: 't1' }) === false
+  && canCommitPrivateFetch({ requestSeq: 2, currentSeq: 2, requestAccountKey: 'u1::c1::live', currentAccountKey: 'u2::c2::live', requestToken: 't1', currentToken: 't1' }) === false
+  && canCommitPrivateFetch({ requestSeq: 2, currentSeq: 2, requestAccountKey: 'u1::c1::live', currentAccountKey: '', requestToken: 't1', currentToken: null }) === false
+  && canCommitPrivateFetch({ requestSeq: 2, currentSeq: 2, requestAccountKey: 'u1::c1::live', currentAccountKey: 'u1::c1::live', requestToken: 't1', currentToken: 't2' }) === false
+  && canCommitPrivateFetch({ requestSeq: 2, currentSeq: 2, requestAccountKey: 'u1::c1::live', currentAccountKey: 'u1::c1::live', requestToken: 't1', currentToken: 't1', aborted: true }) === false]);
+
+// Keyboard, IME, editable-target, and dialog safeguards.
+const fakeTarget = (matchedSelector = null, isContentEditable = false) => ({
+  isContentEditable,
+  closest: (sel) => (matchedSelector && sel.includes(matchedSelector) ? { selector: matchedSelector } : null),
+});
+checks.push(['shortcut safeguard enforces editable, dialog, IME and modifier rules',
+  shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, target: fakeTarget() }) === 'open'
+  && shouldHandleCommandPaletteShortcut({ key: 'K', ctrlKey: true, target: fakeTarget() }) === 'open'
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, target: fakeTarget() }, { isOpen: true }) === 'close'
+  && shouldHandleCommandPaletteShortcut({ key: 'Escape', target: fakeTarget() }, { isOpen: true }) === 'close'
+  && shouldHandleCommandPaletteShortcut({ key: 'Escape', target: fakeTarget() }, { isOpen: false }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, isComposing: true, target: fakeTarget() }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, keyCode: 229, target: fakeTarget() }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, shiftKey: true, target: fakeTarget() }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, altKey: true, target: fakeTarget() }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, repeat: true, target: fakeTarget() }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, defaultPrevented: true, target: fakeTarget() }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, target: fakeTarget('input') }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, target: fakeTarget('textarea') }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, target: fakeTarget(null, true) }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, target: fakeTarget('dialog') }) === null
+  && shouldHandleCommandPaletteShortcut({ key: 'k', metaKey: true, target: fakeTarget() }, { hasOtherModal: true }) === null]);
+checks.push(['exact match outranks typo match for identical item',
+  scoreCommandItem(memberPages.find((p) => p.path === '/dashboard/controlpanel'), 'history')
+  > scoreCommandItem(memberPages.find((p) => p.path === '/dashboard/controlpanel'), 'histroy')]);
 
 const failures = checks.filter(([, passed]) => !passed).map(([label]) => label);
 if (failures.length) {

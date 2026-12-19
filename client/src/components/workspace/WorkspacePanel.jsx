@@ -118,14 +118,16 @@ const matchesText = (set, text) => !text || [set.name, set.note, ...(Array.isArr
   .some((value) => String(value).toLowerCase().includes(text));
 
 /** Projects and named saved sets in History. */
-export default function WorkspacePanel({ onRestore, onReopen }) {
+export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null }) {
   const [state, setState] = useState({ status: 'loading', projects: [], sets: [], error: '' });
   const [projectFilter, setProjectFilter] = useState('all');
   const [text, setText] = useState('');
   // One open form or delete prompt at a time: { kind, action, id }.
   const [open, setOpen] = useState(null);
   const [notice, setNotice] = useState('');
+  const [highlightedId, setHighlightedId] = useState('');
   const controllerRef = useRef(null);
+  const highlightTimerRef = useRef(null);
 
   const load = useCallback(async () => {
     controllerRef.current?.abort();
@@ -145,10 +147,44 @@ export default function WorkspacePanel({ onRestore, onReopen }) {
   }, []);
   useEffect(() => {
     load();
-    return () => { controllerRef.current?.abort(); controllerRef.current = null; };
+    return () => {
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+      window.clearTimeout(highlightTimerRef.current);
+    };
   }, [load]);
 
   const { projects, sets, status } = state;
+
+  // Focus and highlight an exact project or saved set requested via Command Palette.
+  useEffect(() => {
+    if (status !== 'ready' || !focusTarget?.id) return undefined;
+    const { kind, id } = focusTarget;
+    let domId = '';
+    let highlightKey = '';
+    if (kind === 'project' && projects.some((project) => project.id === id)) {
+      setProjectFilter(id);
+      setText('');
+      domId = `project-item-${id}`;
+      highlightKey = `project:${id}`;
+    } else if (kind === 'set' && sets.some((set) => set.id === id)) {
+      setProjectFilter('all');
+      setText('');
+      domId = `set-item-${id}`;
+      highlightKey = `set:${id}`;
+    }
+    if (!domId) return undefined;
+    setHighlightedId(highlightKey);
+    window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => setHighlightedId(''), 4000);
+    const frame = window.requestAnimationFrame(() => {
+      const element = document.getElementById(domId);
+      element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      element?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [status, focusTarget, projects, sets]);
+
   const isOpen = (kind, action, id) => open?.kind === kind && open.action === action && open.id === id;
   const close = (focusId) => { setOpen(null); focusSoon(focusId); };
   const store = (key, saved, message, focusId) => {
@@ -191,7 +227,16 @@ export default function WorkspacePanel({ onRestore, onReopen }) {
             {!projects.length && !isOpen('project', 'new') && <p className={MUTED}>No projects yet. Use a project to group saved sets, notes and links.</p>}
             <ul className="divide-y divide-slate-200 dark:divide-slate-700">
               {projects.map((project) => (
-                <li key={project.id} className="py-3">
+                <li
+                  key={project.id}
+                  id={`project-item-${project.id}`}
+                  tabIndex={-1}
+                  className={`rounded-lg py-3 transition-colors focus:outline-none ${
+                    highlightedId === `project:${project.id}`
+                      ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
+                      : ''
+                  }`}
+                >
                   {isOpen('project', 'edit', project.id) ? (
                     <ProjectForm project={project} onCancel={() => close(`project-edit-${project.id}`)} onSubmit={async (body) => store('projects', await saveProject(project.id, body), `Updated project “${body.name}”.`, `project-edit-${project.id}`)} />
                   ) : (
@@ -237,7 +282,16 @@ export default function WorkspacePanel({ onRestore, onReopen }) {
                 const labels = savedRowLabels(set);
                 const project = projects.find(({ id }) => id === set.projectId);
                 return (
-                  <li key={set.id} className="py-3">
+                  <li
+                    key={set.id}
+                    id={`set-item-${set.id}`}
+                    tabIndex={-1}
+                    className={`rounded-lg py-3 transition-colors focus:outline-none ${
+                      highlightedId === `set:${set.id}`
+                        ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
+                        : ''
+                    }`}
+                  >
                     {isOpen('set', 'edit', set.id) ? (
                       <SetForm set={set} projects={projects} onCancel={() => close(`set-edit-${set.id}`)} onSubmit={async (body) => store('sets', await updateSet(set.id, body), `Updated “${body.name}”.`, `set-edit-${set.id}`)} />
                     ) : (

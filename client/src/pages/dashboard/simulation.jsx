@@ -24,7 +24,8 @@ import {
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/auth';
-import { SearchHistory, recordCompoundSearch, takeQueuedSavedSearch } from '@/components/SearchHistory';
+import { SAVED_SEARCH_QUEUED_EVENT, SearchHistory, recordCompoundSearch, takeQueuedSavedSearch } from '@/components/SearchHistory';
+import { HOME_FOCUS_EVENT, takeQueuedHomeSearchFocus } from '@/utils/commandPaletteStorage';
 import { ReopenReport } from '@/components/workspace/ReopenReport';
 import { REOPEN_PAGE_SIZE, buildSetDraft, nextReopenStep, takeQueuedSetReopen } from '@/utils/savedSets';
 import { selectVisibleSmartsRows, smartsVisibleIndices } from '@/utils/multiSmarts';
@@ -1400,11 +1401,42 @@ export function Simulation({ active = true }) {
     showMessage('Saved search loaded. Press Search to run it again.');
   };
 
+  const restoreSavedSearchRef = useRef(restoreSavedSearch);
+  restoreSavedSearchRef.current = restoreSavedSearch;
+
   // A search chosen in the History tab is applied when Home becomes visible.
   useEffect(() => {
     if (!active) return;
     const queued = takeQueuedSavedSearch();
     if (queued) restoreSavedSearch(queued);
+  }, [active]);
+
+  // Apply a saved search queued via the Command Palette while Home is already active.
+  useEffect(() => {
+    if (!active) return undefined;
+    const applyQueued = () => {
+      const queued = takeQueuedSavedSearch();
+      if (queued) restoreSavedSearchRef.current(queued);
+    };
+    window.addEventListener(SAVED_SEARCH_QUEUED_EVENT, applyQueued);
+    return () => window.removeEventListener(SAVED_SEARCH_QUEUED_EVENT, applyQueued);
+  }, [active]);
+
+  // Focus the Home compound query input when requested by the Command Palette.
+  useEffect(() => {
+    if (!active) return undefined;
+    const focusQuery = () => {
+      if (!takeQueuedHomeSearchFocus()) return;
+      window.requestAnimationFrame(() => {
+        const input = document.querySelector('#molecule-search textarea');
+        if (!input) return;
+        input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        input.focus();
+      });
+    };
+    focusQuery();
+    window.addEventListener(HOME_FOCUS_EVENT, focusQuery);
+    return () => window.removeEventListener(HOME_FOCUS_EVENT, focusQuery);
   }, [active]);
 
   // "Run and reopen" for a named set: fill the form as above, then let the

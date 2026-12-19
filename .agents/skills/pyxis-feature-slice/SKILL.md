@@ -29,6 +29,12 @@ treats overrides on individual Storage instances as string writes.
 For startup changes run `test:staging-build` for the shared JavaScript budget.
 Check the shared and Home budgets. Keep the dashboard shell independent of
 Material Tailwind. Smoke-test menu keyboard focus, Escape and cart quantity.
+For the Cmd/Ctrl+K Spotlight command palette run `bun run test:shell-ux` and
+`bun run test:staging-build`: keep the palette lazy-loaded, static-route-only in
+persistent recents (cleared on logout/account switch/401), on-demand and
+account-scoped for private saved sets/projects/searches (refill-only restore or
+History focus, never autorun or charge), free of destructive/purchasing actions,
+and guarded against editable fields, IME composition, and other dialogs.
 For Home check normal Enter adds a line, Ctrl/Command+Enter runs only enabled
 searches, and saved-search list/delete failures can be retried.
 For projects or saved sets run `test:workspace-ui` and `bun --cwd=server run test:workspace`;
