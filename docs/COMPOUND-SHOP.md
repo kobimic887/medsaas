@@ -17,8 +17,8 @@
    receive a leading apostrophe; raw chemical-file consumers must remove that guard.
 4. Continue to Stripe, enter billing and delivery information, and pay by card.
    **The card is charged immediately, in EUR for EU visitors and USD otherwise. Shipping is included in listed prices.**
-5. Return to **Compound orders** for payment status, structure drawings and a CSV
-   of the saved line items.
+5. Return to **Compound orders** for payment status, structure drawings, the billing
+   and shipping addresses recorded at payment, and a CSV of the saved line items.
    Only verified payment clears the purchased basket entries. A failed or canceled
    checkout preserves the cart. Open compounds/ChEMBL is discovery-only.
 

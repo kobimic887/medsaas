@@ -3,12 +3,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { MongoClient } from 'mongodb';
 import jwt from 'jsonwebtoken';
 import Stripe from 'stripe';
 import { compoundOrderId } from '../utils/compoundShopOrders.js';
+import { mintCompoundOffer } from '../utils/compoundShopOffers.js';
+import { createCompoundShopRouter } from '../routes/compoundShop.js';
 import { withCompoundShopOffers } from '../utils/compoundShopSearch.js';
 
 const secret = 'compound_shop_fixture_secret_32_chars';
@@ -18,7 +21,7 @@ const base = `http://127.0.0.1:${port}`;
 const user = { username: 'shop-buyer', userId: 'buyer-id', companyId: 'shop-company', role: 'member' };
 const peer = { ...user, username: 'shop-peer', userId: 'peer-id' };
 const dbName = 'compound_shop_integration';
-let child; let mongo; let memory; let fixture; let serverLog = '';
+let child; let mongo; let memory; let fixture; let checkoutServer; let serverLog = '';
 let checks = 0;
 function check(condition, label) { assert.ok(condition, label); checks++; console.log(`  ✓ ${label}`); }
 async function request(route, body, claims = user) {
@@ -98,11 +101,73 @@ try {
   check((await db.collection('users').findOne({ username: user.username })).simulationTokens === 17, 'compound purchases never grant simulation credits');
   const history = await request('/api/compound-shop/orders');
   check(history.body.orders[0].status === 'paid' && !history.body.orders[0].items[0].offerToken, 'own order history reports payment without exposing signed offers');
+
+  // Submit through the real checkout route and Mongo with only Stripe's API
+  // stubbed, pay through the application's signed webhook, then read back over HTTP.
+  let stripeParams;
+  const stripeStub = { checkout: { sessions: { async create(params) {
+    stripeParams = params;
+    return { id: 'cs_test_roundtripfixture1234', url: 'https://checkout.stripe.com/c/pay/roundtrip' };
+  } } } };
+  const checkoutApp = express();
+  checkoutApp.use(express.json(), (req, _res, next) => { req.user = user; next(); },
+    createCompoundShopRouter({ stripe: stripeStub, getOrders: () => db.collection('compound_orders'), secret, getAppUrl: () => base }));
+  checkoutServer = checkoutApp.listen(0, '127.0.0.1');
+  await new Promise(resolve => checkoutServer.once('listening', resolve));
+  const submit = async (route, body) => {
+    const res = await fetch(`http://127.0.0.1:${checkoutServer.address().port}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  const token = (source, rowId, code, smiles, availableMg) => mintCompoundOffer({ source, rowId, code, smiles, availableMg, leadTime: '28 days' }, { secret }).token;
+  const stockToken = token('stock', 501, 'LAS501', 'CCO', 40);
+  const lines = [
+    { offerToken: stockToken, amountMg: 1, quantity: 3 },
+    { offerToken: stockToken, amountMg: 5, quantity: 1 },
+    { offerToken: token('real', 502, 'RPX502', 'C1CCCCC1', 20), amountMg: 2, quantity: 2 },
+    { offerToken: token('virtual', 503, 'VPX503', 'c1ccccc1O', undefined), amountMg: 5, quantity: 1 },
+  ];
+  const cartQuote = (await submit('/quote', { items: lines })).body;
+  const checkoutBody = { items: lines, expectedTotalCents: cartQuote.totalCents, priceBookVersion: cartQuote.priceBookVersion, idempotencyKey: '22345678-1234-4123-8123-123456789012' };
+  const before = await db.collection('compound_orders').countDocuments();
+  const withLine = (patch) => ({ ...checkoutBody, items: [{ ...lines[0], ...patch }, ...lines.slice(1)] });
+  for (const [label, body] of [
+    ['an empty compound list', { ...checkoutBody, items: [] }], ['a missing compound list', { ...checkoutBody, items: undefined }],
+    ['a missing compound identity', withLine({ offerToken: undefined })], ['a missing amount', withLine({ amountMg: undefined })],
+    ['an amount outside the price list', withLine({ amountMg: 7.5 })], ['a missing quantity', withLine({ quantity: undefined })],
+    ['a zero quantity', withLine({ quantity: 0 })], ['a fractional quantity', withLine({ quantity: 1.5 })],
+    ['more than is in stock', withLine({ quantity: 10, amountMg: 5 })],
+  ]) check((await submit('/checkout', body)).status === 400, `checkout rejects ${label}`);
+  check(!stripeParams && await db.collection('compound_orders').countDocuments() === before, 'rejected orders reach neither Stripe nor Mongo');
+  const placed = await submit('/checkout', checkoutBody);
+  check(placed.status === 200 && stripeParams.billing_address_collection === 'required' && stripeParams.shipping_address_collection.allowed_countries.includes('NL'), 'submitted order requires both addresses in Stripe');
+  const billing = { line1: 'Finance Dept', line2: 'Floor 2', city: 'Berlin', state: 'BE', postal_code: '10115', country: 'DE' };
+  const delivery = { line1: '1 Lab Road', line2: 'Dock B', city: 'Leiden', state: 'ZH', postal_code: '2333AA', country: 'NL' };
+  const paidSession = { id: placed.body.sessionId, mode: 'payment', status: 'complete', payment_status: 'paid', amount_total: cartQuote.totalCents, currency: 'usd',
+    client_reference_id: placed.body.orderId, metadata: stripeParams.metadata,
+    customer_details: { name: 'Accounts Payable', email: 'ap@example.test', phone: '+4930', address: billing },
+    collected_information: { shipping_details: { name: 'Lab Reception', address: delivery } },
+    payment_method_details: { card: { last4: '4242', exp_year: 2030 } } };
+  check((await webhook(paidSession)).status === 200, 'payment event recorded by the application');
+  const fetched = (await request(`/api/compound-shop/orders/${placed.body.orderId}`)).body.order;
+  assert.deepEqual(fetched.customer, { name: 'Accounts Payable', email: 'ap@example.test', phone: '+4930', address: billing });
+  assert.deepEqual(fetched.shipping, { name: 'Lab Reception', address: delivery });
+  check(true, 'retrieved order keeps the complete billing and shipping addresses apart');
+  assert.deepEqual(fetched.items.map(({ source, rowId, code, smiles, amountMg, quantity }) => [source, rowId, code, smiles, amountMg, quantity]), [
+    ['stock', '501', 'LAS501', 'CCO', 1, 3], ['stock', '501', 'LAS501', 'CCO', 5, 1],
+    ['real', '502', 'RPX502', 'C1CCCCC1', 2, 2], ['virtual', '503', 'VPX503', 'c1ccccc1O', 5, 1],
+  ]);
+  check(fetched.status === 'paid' && fetched.totalCents === cartQuote.totalCents, 'retrieved order keeps every compound, pack amount and quantity');
+  const listed = (await request('/api/compound-shop/orders')).body.orders.find((entry) => entry.orderId === placed.body.orderId);
+  assert.deepEqual(listed, fetched);
+  check((await request(`/api/compound-shop/orders/${placed.body.orderId}`, undefined, peer)).status === 404, 'addresses stay private to the buyer');
+  const document = JSON.stringify(await db.collection('compound_orders').findOne({ _id: placed.body.orderId }));
+  check(!document.includes('4242') && !document.includes('payment_method_details'), 'payment-card details are never stored');
   console.log(`Compound shop integration: ${checks} checks passed`);
 } catch (error) {
   console.error(serverLog.slice(-2500)); throw error;
 } finally {
   if (child) { child.kill('SIGTERM'); await new Promise(resolve => { if (child.exitCode !== null) resolve(); else child.once('exit', resolve); }); }
   await mongo?.close(); await memory?.stop();
+  if (checkoutServer) await new Promise(resolve => checkoutServer.close(resolve));
   if (fixture) await new Promise(resolve => fixture.close(resolve));
 }

@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { API_CONFIG, getAuthToken } from '@/utils/constants';
-import { cartAfterConfirmedOrder, readShopCart, writeShopCart, shopMoney } from '@/utils/compoundShop';
+import { cartAfterConfirmedOrder, orderContactLines, readShopCart, writeShopCart, shopMoney } from '@/utils/compoundShop';
 import CompoundStructure from '@/components/CompoundStructure';
 import { downloadCompoundCsv } from '@/utils/compoundExport';
 import { collectionLabel } from '@/utils/ownedSearch';
 
 const STATUS_LABELS = { awaiting_payment: 'Awaiting payment', pending: 'Awaiting payment', checkout_pending: 'Awaiting payment', paid: 'Paid', payment_authorized: 'Payment authorized', canceled: 'Canceled', expired: 'Checkout expired', payment_failed: 'Payment failed', refunded: 'Refunded' };
+
+function OrderContact({ title, contact }) {
+  const lines = orderContactLines(contact);
+  return <section className="min-w-0"><h3 className="font-semibold">{title}</h3>{lines.length
+    ? <address className="break-words not-italic">{lines.map((line, index) => <span key={index} className="block">{line}</span>)}</address>
+    : <p className="text-slate-600 dark:text-slate-300">Not recorded</p>}</section>;
+}
+
 export default function CompoundOrders() {
   const { search } = useLocation();
   const [orders, setOrders] = useState([]);
@@ -76,6 +84,7 @@ export default function CompoundOrders() {
       <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-200 dark:border-slate-700"><th className="py-2">Structure</th><th className="py-2">Compound</th><th>Pack</th><th>Quantity</th><th className="text-right">Total {order.currency === 'eur' ? 'EUR' : 'USD'}</th></tr></thead><tbody>
         {(order.items || []).map((item, index) => <tr key={index} className="border-b border-slate-100 dark:border-slate-800"><td className="py-3 pr-3"><CompoundStructure smiles={item.smiles} code={item.code} /></td><td className="py-3">{item.code}<p className="text-xs">{item.source ? collectionLabel(item.source) : item.catalogSource}</p></td><td>{item.amountMg} mg</td><td>{item.quantity}</td><td className="text-right">{shopMoney(item.lineTotalCents ?? item.totalCents ?? item.unitAmountCents * item.quantity, order.currency)}</td></tr>)}
       </tbody></table></div>
+      {order.status === 'paid' && <div className="grid gap-4 text-sm sm:grid-cols-2"><OrderContact title="Billing address" contact={order.customer} /><OrderContact title="Shipping address" contact={order.shipping} /></div>}
       <div className="flex flex-wrap justify-between gap-3"><p>Fulfillment: {String(order.fulfillmentStatus || 'pending').replaceAll('_', ' ')}</p><strong>{shopMoney(order.totalCents, order.currency)} {order.currency === 'eur' ? 'EUR' : 'USD'}</strong></div>
       <p className="text-sm text-slate-600 dark:text-slate-300">{order.shippingNote}</p>
       <button type="button" className="rounded-lg border border-teal-600 px-4 py-2 text-sm" onClick={() => downloadCompoundCsv(order, 'pyxis-compound-order.csv')}>Download order CSV</button>

@@ -63,6 +63,11 @@ check('paid order clears only exact locally recorded purchased lines', cartAfter
 check('redirect params and unpaid orders never clear basket', cartAfterConfirmedOrder(items, { ...paidOrder, status: 'pending' }, items).length === 1 && cartAfterConfirmedOrder(items, paidOrder).length === 1);
 check('re-added identical pack survives delayed payment return', cartAfterConfirmedOrder(addShopPack(addShopPack([], offer(), 1), offer(), 1), paidOrder, items).length === 1);
 check('newer offer or changed quantity survives delayed payment return', cartAfterConfirmedOrder([{ ...items[0], offerToken: 'new-token' }], paidOrder, items).length === 1 && cartAfterConfirmedOrder([{ ...items[0], quantity: 3 }], paidOrder, items).length === 1);
+const contact = { name: 'Lab', email: 'lab@example.test', phone: '+31', address: { line1: '1 Road', line2: null, city: 'Leiden', state: null, postal_code: '2333AA', country: 'NL' } };
+check('order contacts print recorded fields only', JSON.stringify(shop.orderContactLines(contact)) === JSON.stringify(['Lab', '1 Road', '2333AA Leiden', 'NL', 'lab@example.test', '+31']));
+check('missing order contacts print nothing', [null, undefined, { name: null, address: null }].every((value) => shop.orderContactLines(value).length === 0));
+const ordersPage = read('client/src/pages/dashboard/compound-orders.jsx');
+check('saved orders map billing to customer and delivery to shipping', ordersPage.includes('title="Billing address" contact={order.customer}') && ordersPage.includes('title="Shipping address" contact={order.shipping}'));
 const { requestCompoundCheckout } = await import('../client/src/utils/compoundCheckout.js');
 const { compoundOrderCsv, compoundCsvCell } = await import('../client/src/utils/compoundExport.js');
 const reviewPage = read('client/src/pages/dashboard/review-order.jsx');

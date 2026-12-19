@@ -32,6 +32,13 @@ let detectedCurrency;
 export const shopCurrency = () => (detectedCurrency ??= detectShopCurrency());
 /** Charged unit amount of an offer pack or cart line in the shop currency. */
 export const shopUnitCents = (packOrItem, currency = shopCurrency()) => packUnitCents(packOrItem, currency);
+// Printable lines of a contact recorded from Stripe (order.customer is billing,
+// order.shipping is delivery). Empty until payment is verified.
+export function orderContactLines(contact) {
+  const address = contact?.address || {};
+  const locality = [address.postal_code, address.city].filter(Boolean).join(' ');
+  return [contact?.name, address.line1, address.line2, locality, address.state, address.country, contact?.email, contact?.phone].filter(Boolean);
+}
 export const compoundKey = (item) => `${item.catalogSource}:${item.rowId}`;
 export const cartLineKey = (item) => `${compoundKey(item)}:${item.amountMg}`;
 export const isOwnedCartItem = (item) => item?.source === 'pyxis' && typeof item.offerToken === 'string' && item.offerToken.length > 0;
