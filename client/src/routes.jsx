@@ -10,7 +10,8 @@ import {
   ArrowPathIcon,
   BuildingOfficeIcon,
   CreditCardIcon,
-  BookOpenIcon
+  BookOpenIcon,
+  ShieldCheckIcon
 } from "@heroicons/react/24/solid";
 import { lazy } from "react";
 
@@ -28,6 +29,7 @@ const DashboardHome = lazy(() => import("@/pages/dashboard/dashboardhome"));
 const Notifications = lazy(() => import("@/pages/dashboard/notifications"));
 const ControlPanel = lazy(() => import("@/pages/dashboard/controlpanel"));
 const CompanyAdmin = lazy(() => import("@/pages/dashboard/company-admin"));
+const PyxisAdmin = lazy(() => import("@/pages/dashboard/pyxis-admin"));
 const LinkFragments = lazy(() => import("@/pages/dashboard/link-fragments"));
 const ReviewOrder = lazy(() => import("@/pages/dashboard/review-order"));
 const CompoundOrders = lazy(() => import("@/pages/dashboard/compound-orders"));
@@ -155,6 +157,13 @@ export const routes = [
         path: "/company-admin",
         element: <CompanyAdmin />,
         adminOnly: true,
+      },
+      {
+        icon: <ShieldCheckIcon {...icon} />,
+        name: "Pyxis Admin",
+        path: "/pyxis-admin",
+        element: <PyxisAdmin />,
+        pyxisAdminOnly: true,
       },
       {
         icon: <InformationCircleIcon {...icon} />,

@@ -4,10 +4,12 @@ import { Link, NavLink } from "react-router-dom";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { useMaterialTailwindController, setOpenSidenav, SIDENAV_DOCK_MIN_WIDTH } from "@/context";
 import { useAuth } from "@/context/auth";
+import { usePyxisAdmin } from "@/context/pyxisAdmin";
 
 export function Sidenav({ brandImg, brandName, routes }) {
   const [controller, dispatch] = useMaterialTailwindController();
   const { isAdmin } = useAuth();
+  const { isPyxisAdmin } = usePyxisAdmin();
   const [brandImageFailed, setBrandImageFailed] = useState(false);
   const { sidenavType, openSidenav } = controller;
   const sidenavTypes = {
@@ -79,7 +81,12 @@ export function Sidenav({ brandImg, brandName, routes }) {
         {/* Sidebar Navigation Menu */}
         <nav id="sidebar-menu" aria-label="Dashboard navigation" className="min-h-0 flex-1 overflow-y-auto m-4 pr-1">
           {routes.map(({ layout, title, pages }, key) => {
-            const visiblePages = pages.filter((page) => !page.hideFromMenu && (!page.adminOnly || isAdmin()));
+            const visiblePages = pages.filter(
+              (page) =>
+                !page.hideFromMenu &&
+                (!page.adminOnly || isAdmin()) &&
+                (!page.pyxisAdminOnly || isPyxisAdmin)
+            );
             if (!visiblePages.length && !title) return null;
             return (
               <ul key={key} className="m-0 mb-4 flex list-none flex-col gap-1 p-0">

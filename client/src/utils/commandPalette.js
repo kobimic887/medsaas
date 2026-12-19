@@ -176,11 +176,25 @@ export const PAGE_DESTINATIONS = Object.freeze([
     adminOnly: true,
     aliases: ['company admin', 'company-admin', 'members', 'team', 'users', 'branding', 'audit', 'roles'],
   },
+  {
+    id: 'page:/dashboard/pyxis-admin',
+    kind: 'page',
+    group: 'pages',
+    label: 'Pyxis Admin',
+    subtitle: 'Customer accounts, credits, audited access & order fulfillment',
+    path: '/dashboard/pyxis-admin',
+    icon: 'shield',
+    hint: 'Open',
+    pyxisAdminOnly: true,
+    aliases: ['pyxis admin', 'pyxis-admin', 'accounts', 'customers', 'fulfillment', 'orders', 'staff', 'platform'],
+  },
 ]);
 
 /** Filter page destinations by current user permissions. */
-export function getVisiblePageDestinations({ isAdmin = false } = {}) {
-  return PAGE_DESTINATIONS.filter((page) => !page.adminOnly || Boolean(isAdmin));
+export function getVisiblePageDestinations({ isAdmin = false, isPyxisAdmin = false } = {}) {
+  return PAGE_DESTINATIONS.filter(
+    (page) => (!page.adminOnly || Boolean(isAdmin)) && (!page.pyxisAdminOnly || Boolean(isPyxisAdmin))
+  );
 }
 
 /**

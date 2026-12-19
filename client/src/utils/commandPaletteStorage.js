@@ -26,6 +26,7 @@ export const KNOWN_PAGE_PATHS = new Set([
   '/dashboard/compound-orders',
   '/dashboard/paid-plans',
   '/dashboard/company-admin',
+  '/dashboard/pyxis-admin',
 ]);
 
 export function normalizeDashboardPath(pathname) {

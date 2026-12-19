@@ -16,6 +16,7 @@ import {
 } from "@/context";
 import { useThemeMode } from "@/context/theme";
 import { useAuth } from "@/context/auth";
+import { usePyxisAdmin } from "@/context/pyxisAdmin";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { isRoleSensitivePath, validateSessionToken } from "@/utils/authSession";
@@ -59,6 +60,7 @@ export function DashboardNavbar() {
   const { isDark, toggleTheme } = useThemeMode();
   const { logout: clearAuthSession } = useAuth();
   const { user: authUser, sessionKey, syncUser, isAdmin } = useAuth();
+  const { isPyxisAdmin } = usePyxisAdmin();
   const { pathname } = useLocation();
   const routeSegments = pathname.split("/").filter(Boolean);
   const page = routeSegments.length === 0 || (routeSegments.length === 1 && routeSegments[0] === "dashboard")
@@ -70,6 +72,7 @@ export function DashboardNavbar() {
     "link-fragments": "Scaffolding Hop",
     companyadmin: "Company Admin",
     "company-admin": "Company Admin",
+    "pyxis-admin": "Pyxis Admin",
     simulation: "Home",
     moleculeviewer: "Molecule Viewer",
     molstar3d: "Molstar 3D",
@@ -235,7 +238,8 @@ export function DashboardNavbar() {
 
   useEffect(() => {
     closePalette(false);
-    if (pathname !== "/dashboard/company-admin" || authHandlersRef.current.isAdmin()) {
+    if ((pathname !== "/dashboard/company-admin" || authHandlersRef.current.isAdmin())
+      && (pathname !== "/dashboard/pyxis-admin" || isPyxisAdmin)) {
       recordRecentPagePath(pathname);
     }
     const controller = new AbortController();
@@ -706,6 +710,7 @@ Please contact the customer at ${userEmail} to process this order.
             accountKey={accountKey}
             pathname={pathname}
             isAdmin={isAdmin()}
+            isPyxisAdmin={isPyxisAdmin}
             isDark={isDark}
             toggleTheme={toggleTheme}
             openSidenav={openSidenav}

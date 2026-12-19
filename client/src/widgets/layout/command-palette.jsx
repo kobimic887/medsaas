@@ -18,6 +18,7 @@ import {
   LinkIcon,
   MagnifyingGlassIcon,
   MoonIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   Square2StackIcon,
   SunIcon,
@@ -59,6 +60,7 @@ const ICON_MAP = {
   receipt: ClipboardDocumentListIcon,
   credit: CreditCardIcon,
   building: BuildingOfficeIcon,
+  shield: ShieldCheckIcon,
   search: MagnifyingGlassIcon,
   sun: SunIcon,
   moon: MoonIcon,
@@ -137,6 +139,7 @@ export default function CommandPalette({
   accountKey,
   pathname,
   isAdmin,
+  isPyxisAdmin = false,
   isDark,
   toggleTheme,
   openSidenav,
@@ -262,7 +265,7 @@ export default function CommandPalette({
     return () => document.removeEventListener('pointerdown', handleOutsidePointerDown);
   }, [open, onClose]);
 
-  const pages = useMemo(() => getVisiblePageDestinations({ isAdmin }), [isAdmin]);
+  const pages = useMemo(() => getVisiblePageDestinations({ isAdmin, isPyxisAdmin }), [isAdmin, isPyxisAdmin]);
   const actions = useMemo(
     () =>
       buildContextActions({

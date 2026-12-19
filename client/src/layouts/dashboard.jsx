@@ -6,6 +6,7 @@ import { DashboardNavbar } from "@/widgets/layout/dashboard-navbar";
 import { Footer } from "@/widgets/layout/footer";
 import routes from "@/routes";
 import { useMaterialTailwindController, MaterialTailwindControllerProvider } from "@/context";
+import { PyxisAdminProvider } from "@/context/pyxisAdmin";
 import { useBranding } from "@/hooks/useBranding";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";
@@ -59,7 +60,9 @@ function DashboardRouteBoundary({ children }) {
 export function Dashboard() {
   return (
     <MaterialTailwindControllerProvider>
-      <DashboardShell />
+      <PyxisAdminProvider>
+        <DashboardShell />
+      </PyxisAdminProvider>
     </MaterialTailwindControllerProvider>
   );
 }

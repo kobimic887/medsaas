@@ -24,7 +24,7 @@ export function SignUp() {
   const [loading, setLoading] = useState(false);
   const requestControllerRef = useRef(null);
   const requestTimeoutRef = useRef(null);
-  const { brandName, platformName } = useBranding(organization);
+  const { platformName } = useBranding();
   const { login } = useAuth();
   const navigate = useNavigate();
 
@@ -39,9 +39,9 @@ export function SignUp() {
 
     setError("");
     setSuccess(false);
-    const companyName = organization.trim();
-    if (!companyName) {
-      setError("Company name is required");
+    const organizationName = organization.trim();
+    if (!organizationName) {
+      setError("Organization is required");
       return;
     }
 
@@ -64,7 +64,7 @@ export function SignUp() {
           username: username.trim(),
           password,
           email: email.trim(),
-          organization: companyName,
+          organization: organizationName,
         }),
         signal: controller.signal,
       });
@@ -96,12 +96,8 @@ export function SignUp() {
     }
   };
 
-  const title = organization.trim()
-    ? `Set up ${brandName}`
-    : `Create your company on ${platformName}`;
-  const subtitle = organization.trim()
-    ? `Register your company on ${brandName}.`
-    : "Your company name is used for branding and admin.";
+  const title = `Create your ${platformName} account`;
+  const subtitle = "One personal customer login per signup. Your organization is saved on your business profile for orders and support.";
 
   return (
     <AuthShell title={title} subtitle={subtitle}>
@@ -154,17 +150,21 @@ export function SignUp() {
         </div>
 
         <div className="cb-auth-field">
-          <label className="cb-auth-label" htmlFor="signup-company">Company name</label>
+          <label className="cb-auth-label" htmlFor="signup-company">Organization</label>
           <input
             id="signup-company"
             className="cb-auth-input"
             type="text"
             autoComplete="organization"
-            placeholder="Your company"
+            placeholder="Your company or institution"
             value={organization}
             onChange={(event) => setOrganization(event.target.value)}
             required
+            aria-describedby="signup-organization-help"
           />
+          <p id="signup-organization-help" className="mt-1 text-xs text-gray-500">
+            Used for your business profile on orders and invoices. Each signup creates one personal login.
+          </p>
         </div>
 
         {error && <div className="cb-auth-error" role="alert">{error}</div>}
@@ -174,7 +174,7 @@ export function SignUp() {
             role="status"
             style={{ color: "#15803d", borderColor: "#bbf7d0", background: "#f0fdf4" }}
           >
-            {brandName} account created. You can now sign in.
+            {platformName} account created. You can now sign in.
           </div>
         )}
 
