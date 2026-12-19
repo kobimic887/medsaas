@@ -166,6 +166,49 @@ snapshot removes the offer from any code it lacks, so the supplier must first co
 
 Building a snapshot from this format is a separate change after those answers.
 
+## Manual order-versus-stock reconciliation
+
+`scripts/reconcile-stock-orders.mjs` is a report-only, offline check of recorded
+web-shop orders against one existing, validated availability snapshot. It reads
+an exported `compound_orders` JSON file and a dated snapshot directory; it does
+not use MongoDB, the network, Stripe, or any live service, and it never changes
+orders, stock or snapshots.
+
+```bash
+bun scripts/reconcile-stock-orders.mjs \
+  --orders <private dir>/compound_orders_2026-12-19.json \
+  --snapshot <private data dir>/stock-availability/2026-10-26 \
+  [--report-out <private new file>.json]
+```
+
+The orders file may be a JSON array, `{"orders": [...]}`, one order object, or
+JSON Lines (MongoDB export), using the stored order schema (`_id`, `status`,
+`fulfillmentStatus`, `items[]`). Only orders with `status: "paid"` and
+`fulfillmentStatus: "pending"` are included. Only `source: "stock"` lines
+contribute: `amountMg × quantity` is summed per normalized `MAIN_BAS` code across
+orders and compared with the snapshot's `CURRENT_TOT_NETTO_MG`.
+
+The report distinguishes covered, insufficient and missing codes, skipped
+sources/statuses, invalid orders, identical duplicate exports and conflicting
+duplicates. A code absent from the snapshot is reported as **missing**, never as
+zero. stdout is aggregate JSON only: no stock codes, order IDs, customer,
+address or payment data. `--report-out` writes per-code rows and redacted
+order references to a new file outside the repository with mode 0600; it never
+overwrites an existing file.
+
+Exit codes: `0` reconciled, every stock code covered · `1` report produced but
+needs review (an empty export, missing/insufficient codes, invalid or conflicting
+orders, or a paid order without a fulfillment status) · `2` refused (usage,
+unreadable or invalid orders/snapshot, unsafe report path).
+
+Limitations: availability is a dated snapshot, not live inventory; nothing is
+reserved or decremented, and physical stock may differ. Refunds made in Stripe
+are not synchronized to application order status (see
+[compound shop](COMPOUND-SHOP.md)), so a refunded order can still appear paid and
+pending. Export completeness and fulfillment accuracy are not proved.
+
+Focused synthetic tests: `bun scripts/check-stock-order-reconciliation.mjs`.
+
 ## Scheduled refresh (scientific host)
 
 The publisher posts full dumps in the same CompChem directory the shop was
