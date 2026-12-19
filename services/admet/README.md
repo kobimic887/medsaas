@@ -126,3 +126,23 @@ build alone does not prove the model will run on a GPU.
 | [callback.py](admet_worker/callback.py) | Result delivery to the application API |
 | [worker.py](admet_worker/worker.py) | Poll loop and heartbeat thread |
 | [__main__.py](admet_worker/__main__.py) | Configuration, logging, and CLI |
+
+## Production worker
+
+Use the separate [production Compose file](../../deploy/box/compose.admet-production.yml)
+and profile `admet-production` on the workstation. Set `ADMET_PROD_MONGODB_URI`
+for a dedicated identity with only find and update on the application database's
+`admet_jobs`, `ADMET_PROD_CALLBACK_URL` to the production HTTPS origin, and
+`ADMET_PROD_CALLBACK_SECRET` to a fresh production-only value in a protected
+environment file. The application reads its matching `ADMET_CALLBACK_SECRET`
+from a production-only drop-in. Keep the shared file and staging worker unchanged.
+
+Before activation verify grants, database and queue indexes, inspect existing
+eligible work, and confirm the intended trial. A single run can claim an old job.
+Keep the service CPU-only. Verify callback delivery and History retrieval before
+enabling automatic restart. To roll back, stop just the production worker,
+remove its app drop-in, reload systemd and restart only production. Verify
+saved results remain readable and new requests report unavailable. Preserve jobs.
+
+History polls with `?readOnly=1` at ten-second intervals for up to five minutes.
+Reads never enqueue or revive jobs. Only queued and running states auto-refresh.

@@ -260,6 +260,10 @@ test('sorting places missing/unparseable values last in both asc and desc and br
   // Descending: row 2 (41.13), row 4 (37.3), tie 0 then 1 (20.23), row 3 (missing) STILL LAST.
   assert.deepEqual(descTpsa.indices, [2, 4, 0, 1, 3]);
 
+  const codeRows = [{ isStockRow: true, stockCode: 'BAS 10' }, { macrocycleCode: 'VPX 55' }, { isStockRow: true, stockCode: 'BAS 10' }];
+  assert.deepEqual(filterAndSortIndices(codeRows, [2, 1, 0], { codeFilter: 'bas10' }).indices, [2, 0]);
+  assert.deepEqual(filterAndSortIndices(codeRows, [1, 0], { codeFilter: 'vpx 5' }).indices, [1]);
+  assert.equal(filterAndSortIndices(codeRows, [1], { codeFilter: '   ' }).hasActiveFilter, false);
   // Natural string collation: BAS 2 sorts before BAS 10.
   const ascCode = filterAndSortIndices(sampleMolecules, [0, 1], {
     sort: { field: 'code', direction: 'asc' },

@@ -12,6 +12,7 @@ function route(prefix) {
   return source.slice(start, source.indexOf('\n});', start) + 4);
 }
 const guards = source.slice(source.indexOf('function secretsEqual('), source.indexOf('function getPublicAppUrl('));
+let progress = "queued";
 let handler, manual, callbackAuth, simulation, queued = 0;
 const noop = () => {};
 const dependencies = {
@@ -23,8 +24,8 @@ const dependencies = {
   crypto, admetJobsCollectionName,
   ensureMongoConnected: noop, authenticateToken: noop, requireActiveUser: noop,
   buildTenantFilter: () => ({ companyId: 'owned-company' }),
-  client: { db: () => ({ collection: () => ({ async findOne(query) { assert.equal(query.companyId, 'owned-company'); return simulation; } }) }) },
-  createAdmetTask: async () => { queued++; return { taskId: 'fixture', estimatedProcessingTime: 1 }; },
+  client: { db: () => ({ collection: (name) => ({ async findOne(query) { if (name === "admet_jobs") return { status: progress, error: "private" }; assert.equal(query.companyId, 'owned-company'); return simulation; } }) }) },
+  createAdmetTask: async () => { queued++; return { status: progress, taskId: 'fixture', estimatedProcessingTime: 1 }; },
 };
 new Function(...Object.keys(dependencies), [
   guards,
@@ -48,11 +49,12 @@ try {
   delete process.env.ADMET_JOBS_COLLECTION;
   delete process.env.ADMET_CALLBACK_SECRET;
   assert.equal((await invoke(callbackAuth)).code, 503);
-  assert.equal((await invoke(manual)).code, 503);
   simulation = null;
+  assert.equal((await invoke(manual)).code, 404);
   assert.equal((await invoke()).code, 404, 'ownership precedes availability');
   simulation = { simulationKey: 'owned', smiles: 'CCO' };
-  assert.equal((await invoke(handler, null, { readOnly: '1' })).body.hasAdmet, false);
+  assert.equal((await invoke(manual)).code, 503);
+  assert.equal((await invoke(handler, null, { readOnly: '1' })).code, 503);
   assert.equal(queued, 0);
   const unavailable = await invoke();
   assert.equal(unavailable.code, 503);
@@ -67,7 +69,12 @@ try {
   process.env.ADMET_CALLBACK_SECRET = 'fixture-secret-not-a-credential';
   assert.equal((await invoke()).code, 200);
   assert.equal(queued, 1, 'configured pipeline keeps its existing queue path');
-  await invoke(handler, null, { readOnly: '1' });
+  for (progress of ['queued', 'running', 'error', 'done']) {
+    const result = await invoke(handler, null, { readOnly: '1' });
+    assert.equal(result.body.processing.status, progress === 'done' ? 'error' : progress);
+    assert(!JSON.stringify(result.body).includes('private'));
+  }
+  progress = 'queued';
   assert.equal(queued, 1, 'refresh never queues another prediction');
   process.env.PYXIS_STAGING_MODE = 'true';
   assert.equal((await invoke()).code, 503);

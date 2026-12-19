@@ -1,0 +1,17 @@
+# Independent from staging. Run only after checking eligible production jobs.
+services:
+  admet-production:
+    profiles: ["admet-production"]
+    build: ../../services/admet
+    dns: ["1.1.1.1"]
+    environment:
+      ADMET_JOBS_COLLECTION: admet_jobs
+      MONGODB_URI: "${ADMET_PROD_MONGODB_URI:?Dedicated production queue identity required}"
+      ADMET_CALLBACK_URL: "${ADMET_PROD_CALLBACK_URL:?Production app origin required}"
+      ADMET_CALLBACK_SECRET: "${ADMET_PROD_CALLBACK_SECRET:?Dedicated production callback secret required}"
+      ADMET_ENGINE: admet-ai
+      NVIDIA_VISIBLE_DEVICES: "void"
+      OMP_NUM_THREADS: "4"
+    cpus: 4
+    mem_limit: 16g
+    restart: "no"

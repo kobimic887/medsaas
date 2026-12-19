@@ -245,7 +245,12 @@ export function ControlPanel() {
 
   // ADMET popup state
   const [showAdmetPopup, setShowAdmetPopup] = React.useState(false);
-  const [admetData, setAdmetData] = React.useState(null);
+  const [admetResponse, setAdmetData] = React.useState(null);
+  const [compoundIndex, setCompoundIndex] = React.useState(0);
+  const compounds = admetResponse?.admet?.compounds;
+  const admetData = Array.isArray(compounds) && compounds[compoundIndex]
+    ? { ...admetResponse, admet: compounds[compoundIndex], smiles: compounds[compoundIndex].smiles }
+    : admetResponse;
   const [admetLoading, setAdmetLoading] = React.useState(false);
   const [currentSimulationId, setCurrentSimulationId] = React.useState('');
 
@@ -336,7 +341,10 @@ export function ControlPanel() {
     }
   };
 
-  const { query, matches, visibleLogs } = simulationHistoryRows(userSimulationLogs, filter, visibleCount);
+  const { query, matches, visibleLogs } = React.useMemo(
+    () => simulationHistoryRows(userSimulationLogs, filter, visibleCount),
+    [userSimulationLogs, filter, visibleCount],
+  );
 
   const exportSimulationLogs = () => {
     if (!matches.length) return;
@@ -368,7 +376,8 @@ export function ControlPanel() {
   };
 
   // Function to fetch ADMET data from API
-  const fetchAdmetData = async (simulationId, readOnly = false) => {
+  const fetchAdmetData = async (simulationId, readOnly = false, remaining = 30) => {
+    window.clearTimeout(admetRefreshTimerRef.current);
     const token = getAuthToken();
     if (!token) return;
     admetControllerRef.current?.abort();
@@ -382,7 +391,11 @@ export function ControlPanel() {
       }
     }, CONTROL_PANEL_FETCH_TIMEOUT_MS);
     try {
-      setAdmetLoading(true);
+      if (!readOnly) {
+        setAdmetData(null);
+        setCompoundIndex(0);
+      }
+      if (remaining === 30) setAdmetLoading(true);
       setShowAdmetPopup(true);
       setCurrentSimulationId(simulationId);
       const response = await fetch(API_CONFIG.buildApiUrl(`/simulation/${encodeURIComponent(simulationId)}/admet${readOnly ? "?readOnly=1" : ""}`), {
@@ -401,11 +414,15 @@ export function ControlPanel() {
       setAdmetData(data);
       setShowAdmetPopup(true);
       
-      // Reload simulation logs after 2 seconds
-      window.clearTimeout(admetRefreshTimerRef.current);
-      admetRefreshTimerRef.current = window.setTimeout(() => {
-        if (getAuthToken() === token) fetchUserSimulationLogs();
-      }, 2000);
+      if (data.admet) {
+        // Update just this History row instead of downloading the last 500 runs again.
+        setUserSimulationLogs((logs) => logs.map((log) => (log.simulationKey || log.id) === simulationId
+          ? { ...log, admet: data.admet } : log));
+      } else if (remaining > 0 && ['queued', 'running'].includes(data.processing?.status)) {
+        admetRefreshTimerRef.current = window.setTimeout(() => {
+          if (getAuthToken() === token) fetchAdmetData(simulationId, true, remaining - 1);
+        }, 10000);
+      }
     } catch (err) {
       if (controller.signal.aborted || err?.name === 'AbortError' || getAuthToken() !== token) return;
       console.error('Error fetching ADMET data:', err);
@@ -719,6 +736,7 @@ export function ControlPanel() {
                   ADMET Properties
                 </h5>
                 <CloseButton onClick={() => {
+                  window.clearTimeout(admetRefreshTimerRef.current);
                   admetControllerRef.current?.abort();
                   admetControllerRef.current = null;
                   setAdmetLoading(false);
@@ -730,6 +748,17 @@ export function ControlPanel() {
                 <p className={TEXT_SMALL_MONO}>
                   Simulation ID: {currentSimulationId}
                 </p>
+                {Array.isArray(compounds) && compounds.length > 1 && (
+                  <label className="my-2 block text-sm">
+                    Compound
+                    <select className="ml-2 max-w-full rounded border bg-white p-2 dark:bg-slate-800"
+                      value={compoundIndex} onChange={(event) => setCompoundIndex(Number(event.target.value))}>
+                      {compounds.map((entry, index) => (
+                        <option key={index} value={index}>{index + 1} of {compounds.length} · {entry.smiles}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {admetData?.simulationKey && (
                   <p className={TEXT_SMALL_MONO}>
                     Simulation Key: {admetData.simulationKey}
@@ -737,7 +766,7 @@ export function ControlPanel() {
                 )}
                 {admetData?.smiles && (
                   <p className={TEXT_SMALL_MONO}>
-                    SMILES: {admetData.smiles}
+                    SMILES: {Array.isArray(admetData.smiles) ? admetData.smiles.join(', ') : admetData.smiles}
                   </p>
                 )}
               </div>

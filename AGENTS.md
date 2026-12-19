@@ -31,6 +31,9 @@ when a path or trap moves.
   Preserve recorded destinations and show the order-time row ID to staff because
   different compounds can share a display code.
 - History checks saved ADMET results with `?readOnly=1` after ownership checks.
+  Poll only queued/running jobs. Manual jobs use the owned simulation's stored
+  inputs. Production uses `deploy/box/compose.admet-production.yml` with its
+  own restricted queue identity and secret (see `services/admet/README.md`).
   Never enqueue work on refresh. Ship `server/utils/dockingArtifacts.js` with
   the server and demo router. Ligand identifiers are case-sensitive and viewer
   results must keep the submitted receptor even when the form changes.
@@ -302,6 +305,9 @@ when a path or trap moves.
   RPX/VPX data and derived search artifacts stay on the scientific data host;
   the staging app reaches its loopback index through the private SSH tunnel.
   Do not leave dataset or dataset-backup copies on the application host.
+- Home's compound code filter ignores letter case and whitespace in display codes
+  only. Apply it to all loaded SMARTS matches before sorting, CSV and selection.
+  Keep code-only sorts independent of descriptor hydration. Run `bun run test:result-views`.
 - Home ID/exact/substructure/batch search: `services/owned-search/README.md`.
   Staging and production both use one combined similarity + graph service
   (`services/owned-search/combined.mjs`, scientific host :8276, tunnel 18276;

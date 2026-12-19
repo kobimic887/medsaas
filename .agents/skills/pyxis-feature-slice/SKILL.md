@@ -211,3 +211,7 @@ payment/order ownership and cart persistence. Legacy catalog checkout remains
 `503 CATALOG_RETIRED`; never restore supplier repricing. Credit-plan checkout and
 webhook grants remain independent (`test:catalog-pricing`). Shipping is included
 and payment captured immediately. See the linked search/checkout contract.
+
+- Home's compound code filter ignores letter case and whitespace in display codes
+  only. Apply it to all loaded SMARTS matches before sorting, CSV and selection.
+  Keep code-only sorts independent of descriptor hydration. Run `bun run test:result-views`.

@@ -49,6 +49,8 @@ export function ResultToolbar({
   onClearNumericFilter,
   availableCollections,
   collectionFilter,
+  codeFilter = '',
+  onCodeFilterChange,
   onToggleCollection,
   onClearAllFilters,
   filteredCount,
@@ -74,7 +76,7 @@ export function ResultToolbar({
   const filterPresets = quickFilterPresets(tableFamily, { searchType });
 
   const sortableColumns = allColumns.filter((col) => col.sortable && col.sortField && !(col.id === 'similarity' && searchType !== 'similarity'));
-  const activeFilterCount = activeNumericFilters.length + (collectionFilter.size > 0 ? 1 : 0);
+  const activeFilterCount = activeNumericFilters.length + (codeFilter.trim() ? 1 : 0) + (collectionFilter.size > 0 ? 1 : 0);
   const hasAnyTransform = activeFilterCount > 0 || Boolean(sort?.field);
   const totalExcludedMissing = Object.values(excludedMissingByField || {}).reduce((sum, n) => sum + n, 0);
 
@@ -116,6 +118,10 @@ export function ResultToolbar({
 
         {/* Sort, Filter, Columns, Compare, Export, Report */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <input type="search" aria-label="Filter loaded results by compound code"
+            placeholder="Find code in results" maxLength={100} value={codeFilter}
+            onChange={(event) => onCodeFilterChange(event.target.value)}
+            className="w-44 max-w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" />
           {/* Quick Sort */}
           <div className="inline-flex items-center gap-1">
             <label htmlFor={`${uid}-sort`} className="sr-only">Sort results by</label>

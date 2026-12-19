@@ -2005,6 +2005,17 @@ function requireAdmetQueue(res) {
   return false;
 }
 
+// Public progress never includes raw worker errors or molecular inputs.
+function admetProgress(job) {
+  switch (job?.status) {
+    case 'queued': return { status: 'queued', message: 'Waiting for the ADMET worker.' };
+    case 'running': return { status: 'running', message: 'Calculating ADMET properties.' };
+    case 'error': return { status: 'error', message: 'ADMET prediction failed. No result was saved.' };
+    case 'done': return { status: 'error', message: 'Processing finished but no saved result was found.' };
+    default: return { status: 'missing', message: 'No ADMET job was found.' };
+  }
+}
+
 function getPublicAppUrl() {
   if (PUBLIC_APP_URL) return PUBLIC_APP_URL;
   if (process.env.NODE_ENV !== 'production') {
@@ -6635,15 +6646,22 @@ app.get('/api/simulation/:simulationKey/admet', ensureMongoConnected, authentica
 
     // Refreshing an open History dialog must never submit a second task.
     if (!simulation.admet && req.query?.readOnly === '1') {
-      return res.json({ simulationKey, admet: null, hasAdmet: false });
+      if (!requireAdmetQueue(res)) return;
+      const job = await client.db().collection(admetJobsCollectionName()).findOne(
+        { simulationKey }, { projection: { status: 1, _id: 0 } }
+      );
+      // The callback may have saved a result between these two reads.
+      if (job?.status === 'done') {
+        const saved = await simulationLogs.findOne({ simulationKey, ...tenantFilter }, { projection: { admet: 1 } });
+        if (saved?.admet) return res.json({ simulationKey, admet: saved.admet, hasAdmet: true });
+      }
+      return res.json({ simulationKey, admet: null, hasAdmet: false, processing: admetProgress(job) });
     }
 
     // If ADMET data is not present, enqueue a prediction.
     if (!simulation.admet) {
       if (!requireAdmetQueue(res)) return;
       try {
-        console.log(`No ADMET data found for simulation ${simulationKey}, creating RabbitMQ task...`);
-        
         const taskResult = await createAdmetTask(client.db(), {
           simulationKey: simulation.simulationKey,
           smiles: simulation.smiles || [],
@@ -6651,9 +6669,7 @@ app.get('/api/simulation/:simulationKey/admet', ensureMongoConnected, authentica
           userId: req.user.username || 'system',
           priority: 'normal'
         });
-        
-        console.log('ADMET task created successfully:', taskResult);
-        
+
         return res.json({
           simulationKey: simulation.simulationKey,
           pdbid: simulation.pdbid,
@@ -6662,8 +6678,7 @@ app.get('/api/simulation/:simulationKey/admet', ensureMongoConnected, authentica
           hasAdmet: false,
           lastUpdated: simulation.lastUpdated,
           processing: {
-            status: 'queued',
-            message: 'ADMET prediction task has been queued for processing',
+            ...admetProgress(taskResult),
             taskId: taskResult.taskId,
             estimatedTime: taskResult.estimatedProcessingTime
           }
@@ -6682,8 +6697,7 @@ app.get('/api/simulation/:simulationKey/admet', ensureMongoConnected, authentica
           lastUpdated: simulation.lastUpdated,
           processing: {
             status: 'error',
-            message: 'Failed to queue ADMET prediction task',
-            error: rabbitmqError.message
+            message: 'Failed to queue ADMET prediction task'
           }
         });
       }
@@ -6867,30 +6881,31 @@ app.get('/api/rabbitmq/queue-status', ensureMongoConnected, authenticateToken, r
  */
 app.post('/api/admet/create-task', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   try {
-    const { simulationKey, smiles, pdbid, priority = 'normal' } = req.body;
+    const { simulationKey, smiles, priority = 'normal' } = req.body;
     
     if (!simulationKey || !smiles) {
       return res.status(400).json({
-        error: 'simulationKey and smiles are required',
-        received: { simulationKey, smiles, pdbid, priority }
+        error: 'simulationKey and smiles are required'
       });
     }
     
+    if (typeof simulationKey !== 'string') return res.status(400).json({ error: 'Invalid simulation key' });
+    const owned = await client.db().collection('simulation_logs').findOne(
+      { simulationKey, ...buildTenantFilter(req.user) },
+      { projection: { smiles: 1, pdbid: 1, admet: 1 } }
+    );
+    if (!owned) return res.status(404).json({ error: 'Simulation not found' });
+    if (owned.admet) return res.json({ status: 'done', message: 'ADMET results already saved.' });
     if (!requireAdmetQueue(res)) return;
     const taskResult = await createAdmetTask(client.db(), {
       simulationKey,
-      smiles,
-      pdbid,
+      smiles: owned.smiles,
+      pdbid: owned.pdbid,
       userId: req.user.username,
+      companyId: req.user.companyId,
       priority
     });
-    
-    res.json({
-      message: 'ADMET task created successfully',
-      ...taskResult,
-      timestamp: new Date().toISOString()
-    });
-    
+    res.json({ ...admetProgress(taskResult), taskId: taskResult.taskId, simulationKey, timestamp: new Date().toISOString() });
   } catch (error) {
     console.error('Error creating manual ADMET task:', error);
     res.status(500).json({

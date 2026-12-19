@@ -949,6 +949,7 @@ export default function SimulationResultTables({
   const [viewMode, setViewMode] = useState('table');
   const [sort, setSort] = useState(null);
   const [numericFilters, setNumericFilters] = useState({});
+  const [codeFilter, setCodeFilter] = useState('');
   const [collectionFilter, setCollectionFilter] = useState(() => new Set());
   const [columnLayout, setColumnLayout] = useState(() => readColumnLayout(tableFamily, { searchType }));
   const [comparisonMode, setComparisonMode] = useState('none');
@@ -976,6 +977,7 @@ export default function SimulationResultTables({
   useEffect(() => {
     setSort(null);
     setNumericFilters({});
+    setCodeFilter('');
     setCollectionFilter(new Set());
   }, [tableFamily]);
 
@@ -1034,17 +1036,19 @@ export default function SimulationResultTables({
 
   // Hydrate RDKit descriptors across all loaded rows only when an active feature
   // needs them (charts, report, descriptor sort/filter, or optional descriptor column).
-  const needsFullDescriptors = useMemo(() => {
+  const usesDescriptorValues = useMemo(() => {
     if (tableFamily === TABLE_FAMILIES.CATALOG) return false;
-    if (viewMode !== 'table' || reportOpen) return true;
     if (sort?.field && DESCRIPTOR_SORT_FIELDS.has(sort.field)) return true;
-    if (visibleColumns.some((col) => OPTIONAL_DESCRIPTOR_COLUMNS.has(col.id))) return true;
     return numericFields.some((field) => {
       if (!field.requiresDescriptors) return false;
       const raw = numericFilters[field.id];
       return Boolean(raw && (String(raw.min ?? '').trim() !== '' || String(raw.max ?? '').trim() !== ''));
     });
-  }, [tableFamily, viewMode, reportOpen, sort, visibleColumns, numericFields, numericFilters]);
+  }, [tableFamily, sort, numericFields, numericFilters]);
+  const needsFullDescriptors = tableFamily !== TABLE_FAMILIES.CATALOG && (
+    usesDescriptorValues || viewMode !== 'table' || reportOpen
+    || visibleColumns.some((col) => OPTIONAL_DESCRIPTOR_COLUMNS.has(col.id))
+  );
 
   const activeBaseline = comparisonBaseline || pinnedBaseline;
   const chartDataNeeded = viewMode !== 'table' || reportOpen;
@@ -1061,12 +1065,16 @@ export default function SimulationResultTables({
   const descriptorIndices = needsAllLoadedForComparison ? allLoadedIndices : baseIndices;
   const descriptorStatus = useResultDescriptors(topMolecules, descriptorIndices, needsFullDescriptors);
 
+  // Charts and extra columns hydrate in batches. Don't repeat unrelated
+  // ID, collection or price sorts whenever another descriptor batch arrives.
+  const transformDescriptors = usesDescriptorValues ? descriptorStatus.bySmiles : null;
   // Filter + sort over ALL baseIndices (never truncated to progressive batch).
   const viewResult = useMemo(
     () => filterAndSortIndices(topMolecules, baseIndices, {
-      descriptorsBySmiles: descriptorStatus.bySmiles,
+      descriptorsBySmiles: transformDescriptors,
       numericFilters,
       allowedFieldIds,
+      codeFilter,
       collectionFilter,
       sort,
       searchType,
@@ -1074,8 +1082,8 @@ export default function SimulationResultTables({
       smartsSnapshot,
     }),
     [
-      topMolecules, baseIndices, descriptorStatus.bySmiles,
-      numericFilters, allowedFieldIds, collectionFilter, sort, searchType, currency, smartsSnapshot,
+      topMolecules, baseIndices, transformDescriptors,
+      numericFilters, allowedFieldIds, codeFilter, collectionFilter, sort, searchType, currency, smartsSnapshot,
     ],
   );
 
@@ -1118,6 +1126,7 @@ export default function SimulationResultTables({
   const transformSig = JSON.stringify({
     sort,
     filters: viewResult.activeNumericFilters,
+    codeFilter,
     collections: [...collectionFilter].sort(),
   });
 
@@ -1241,6 +1250,7 @@ export default function SimulationResultTables({
 
   const handleClearAllFilters = useCallback(() => {
     setNumericFilters({});
+    setCodeFilter('');
     setCollectionFilter(new Set());
     setSort(null);
   }, []);
@@ -1422,6 +1432,8 @@ export default function SimulationResultTables({
         onClearNumericFilter={handleClearNumericFilter}
         availableCollections={viewResult.availableCollections}
         collectionFilter={collectionFilter}
+        codeFilter={codeFilter}
+        onCodeFilterChange={setCodeFilter}
         onToggleCollection={handleToggleCollection}
         onClearAllFilters={handleClearAllFilters}
         filteredCount={filteredIndices.length}
@@ -1545,6 +1557,7 @@ export default function SimulationResultTables({
             snapMetricLabel={snapMetricLabel}
             ownedSearchSummary={ownedSearchSummary}
             smartsSnapshot={smartsSnapshot}
+            codeFilter={codeFilter}
             activeNumericFilters={viewResult.activeNumericFilters}
             collectionFilter={collectionFilter}
             sort={sort}

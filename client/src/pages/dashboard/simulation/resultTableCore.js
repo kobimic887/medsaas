@@ -222,6 +222,7 @@ export function filterAndSortIndices(topMolecules, baseIndices, options = {}) {
     numericFilters = null,
     allowedFieldIds = null,
     collectionFilter = null,
+    codeFilter = '',
     sort = null,
     searchType = 'similarity',
     currency = 'usd',
@@ -253,14 +254,16 @@ export function filterAndSortIndices(topMolecules, baseIndices, options = {}) {
   const excludedMissingByField = {};
   const extractOpts = { currency, searchType, smartsSnapshot };
 
+  const codeTerm = codeFilter.replace(/\s+/g, '').toLowerCase();
   let filtered = baseIndices;
-  if (activeCollections || activeNumeric.length > 0) {
+  if (codeTerm || activeCollections || activeNumeric.length > 0) {
     filtered = [];
     for (const idx of baseIndices) {
       const mol = topMolecules[idx];
       if (!mol) continue;
       if (activeCollections && !activeCollections.has(rowCollectionKey(mol))) continue;
-      const descriptor = descriptorFor(mol);
+      if (codeTerm && !rowDisplayCode(mol, idx).replace(/\s+/g, '').toLowerCase().includes(codeTerm)) continue;
+      const descriptor = activeNumeric.length ? descriptorFor(mol) : null;
       let keep = true;
       for (const filter of activeNumeric) {
         const value = extractNumericField(mol, idx, filter.fieldId, descriptor, extractOpts);
@@ -320,7 +323,7 @@ export function filterAndSortIndices(topMolecules, baseIndices, options = {}) {
     filterErrors,
     excludedMissingByField,
     availableCollections,
-    hasActiveFilter: Boolean(activeCollections || activeNumeric.length > 0),
+    hasActiveFilter: Boolean(codeTerm || activeCollections || activeNumeric.length > 0),
     hasActiveSort: hasSort,
   };
 }

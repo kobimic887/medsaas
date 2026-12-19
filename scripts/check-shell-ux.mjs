@@ -162,6 +162,51 @@ checks.push(['History expands without losing the final record', simulationHistor
 checks.push(['History filters beyond the first batch and displayed prefixes', ['identifier-499', 'test', ' FAILED ', 'N#C'].every((q) => simulationHistoryRows(runs, q).visibleLogs[0] === runs[499])]);
 checks.push(['History preserves SMILES case and omits missing placeholders', ['n#c', 'N/A'].every((q) => !simulationHistoryRows(runs, q).matches.length)]);
 
+// Exercise the actual History request loop with a controlled clock and no network.
+{
+  const source = controlpanel.slice(controlpanel.indexOf('  const fetchAdmetData ='), controlpanel.indexOf('  // Handle navigation to molstar3d'));
+  const timers = new Map();
+  const requests = [];
+  let token = 'owner';
+  let answer = { processing: { status: 'queued' } };
+  let rows = [{ id: 'run' }, { id: 'untouched' }];
+  const noop = () => {};
+  const context = {
+    window: {
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    },
+    getAuthToken: () => token, admetControllerRef: {}, admetRefreshTimerRef: {},
+    API_CONFIG: { buildApiUrl: (url) => url }, CONTROL_PANEL_FETCH_TIMEOUT_MS: 5000,
+    fetch: async (url) => { requests.push(url); return { ok: true, json: async () => answer }; },
+    setShowAdmetPopup: noop, setCurrentSimulationId: noop, setCompoundIndex: noop,
+    setAdmetLoading: noop, setAdmetData: noop, setUserSimulationLogs: (fn) => { rows = fn(rows); },
+  };
+  const load = new Function(...Object.keys(context), source + '\nreturn fetchAdmetData;')(...Object.values(context));
+  const tick = async () => {
+    const poll = [...timers.keys()].find((fn) => timers.get(fn) === 10000);
+    timers.delete(poll);
+    poll();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  await load('run');
+  answer = { processing: { status: 'running' } };
+  await tick();
+  answer = { admet: { logP: 0 } };
+  await tick();
+  checks.push(['History polls read-only, updates one row and stops on completion',
+    requests.length === 3 && !requests[0].includes('?') && requests.slice(1).every((url) => url.endsWith('?readOnly=1'))
+      && rows[0].admet.logP === 0 && !rows[1].admet && timers.size === 0]);
+  answer = { processing: { status: 'error' } };
+  await load('run');
+  checks.push(['Failed ADMET jobs do not loop', timers.size === 0]);
+  answer = { processing: { status: 'queued' } };
+  await load('run');
+  token = 'another-owner';
+  await tick();
+  checks.push(['Account switch cancels the queued History refresh', requests.length === 5 && timers.size === 0]);
+}
+
 // Exercise the visited latch across routes without loading a page or retaining
 // any account state outside the authenticated DashboardShell instance.
 const shellPrelude = dashboard.split('function DashboardShell() {')[1].split('\n  return (')[0];
