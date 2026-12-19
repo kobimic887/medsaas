@@ -8,6 +8,7 @@ import os
 import signal
 import socket
 import sys
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from .callback import PlatformCallback
@@ -24,6 +25,27 @@ def _float_env(name: str, default: float) -> float:
         return float(raw)
     except ValueError:
         return default
+
+
+def _claim_cutoff(collection_name: str) -> datetime | None:
+    """The oldest `availableAt` this worker may claim.
+
+    Required for the production queue: it still holds work from before ownership checks
+    existed, and a worker must never adopt it by accident. Set it to a moment after that
+    work was enqueued; `1970-01-01T00:00:00Z` deliberately re-allows everything.
+    """
+    raw = (os.environ.get("ADMET_CLAIM_AVAILABLE_AFTER") or "").strip()
+    if not raw:
+        if collection_name == "admet_jobs":
+            raise SystemExit("ADMET_CLAIM_AVAILABLE_AFTER is required for the production queue (ISO-8601 UTC)")
+        return None
+    try:
+        value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        raise SystemExit("ADMET_CLAIM_AVAILABLE_AFTER must be ISO-8601, e.g. 2026-12-20T00:00:00Z") from None
+    if value.tzinfo is None:
+        raise SystemExit("ADMET_CLAIM_AVAILABLE_AFTER must include a UTC offset or Z")
+    return value.astimezone(timezone.utc)
 
 
 def report_accelerator() -> None:
@@ -61,6 +83,7 @@ def build_worker():
         raise SystemExit("ADMET_CALLBACK_URL must be an HTTP(S) application base URL")
     if base.path.rstrip("/") != expected_path:
         raise SystemExit("ADMET_JOBS_COLLECTION and ADMET_CALLBACK_URL disagree about the application base")
+    claim_after = _claim_cutoff(collection_name)
     callback = PlatformCallback(callback_url, os.environ.get("ADMET_CALLBACK_SECRET", ""))
 
     from pymongo import MongoClient
@@ -82,6 +105,7 @@ def build_worker():
         worker_id,
         collection_name=collection_name,
         stale_after_seconds=int(_float_env("ADMET_STALE_AFTER_SECONDS", STALE_AFTER_SECONDS)),
+        claim_available_after=claim_after,
     )
     predictor = create_predictor(os.environ.get("ADMET_ENGINE") or "admet-ai")
 

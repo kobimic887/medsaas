@@ -29,6 +29,7 @@ the intended API only. Neither worker mode has a default collection.
 | `ADMET_JOBS_COLLECTION` | Required on every worker, including `--once`; `admet_jobs_staging` or `admet_jobs` |
 | `ADMET_CALLBACK_URL` | Required; application origin for production, origin plus `/staging` for staging. Do not append `/api` |
 | `ADMET_CALLBACK_SECRET` | Required; shared secret sent as `x-admet-secret` |
+| `ADMET_CLAIM_AVAILABLE_AFTER` | ISO-8601 UTC. Required for `admet_jobs`, optional for staging. Only jobs whose `availableAt` is at or after it are claimable; older or unstamped rows are never touched |
 | `ADMET_ENGINE` | `admet-ai` by default; `stub` for deterministic tests |
 | `ADMET_POLL_SECONDS` | Idle poll interval; `10` |
 | `ADMET_HEARTBEAT_SECONDS` | Heartbeat interval; `30` |
@@ -138,7 +139,12 @@ environment file. The application reads its matching `ADMET_CALLBACK_SECRET`
 from a production-only drop-in. Keep the shared file and staging worker unchanged.
 
 Before activation verify grants, database and queue indexes, inspect existing
-eligible work, and confirm the intended trial. A single run can claim an old job.
+eligible work, and confirm the intended trial. The production worker refuses to start
+without `ADMET_PROD_CLAIM_AVAILABLE_AFTER` (maps to `ADMET_CLAIM_AVAILABLE_AFTER`): set
+it to an instant after any pre-existing queued work was enqueued so that work is never
+claimed. `availableAt` is restamped by new requests, owner resets and retries, so an
+owner-confirmed reset (`DELETE /api/simulation/:key/admet`) makes an old row eligible
+again. `1970-01-01T00:00:00Z` deliberately re-allows everything.
 Keep the service CPU-only. Verify callback delivery and History retrieval before
 enabling automatic restart. To roll back, stop just the production worker,
 remove its app drop-in, reload systemd and restart only production. Verify

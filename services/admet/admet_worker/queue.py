@@ -69,11 +69,20 @@ class JobQueue:
     """
 
     def __init__(
-        self, database, worker_id: str, *, collection_name: str, stale_after_seconds: int = STALE_AFTER_SECONDS
+        self,
+        database,
+        worker_id: str,
+        *,
+        collection_name: str,
+        stale_after_seconds: int = STALE_AFTER_SECONDS,
+        claim_available_after: datetime | None = None,
     ):
+        if claim_available_after is not None and claim_available_after.tzinfo is None:
+            raise ValueError("claim_available_after must be timezone-aware (UTC)")
         self._jobs = database[collection_name]
         self._worker_id = worker_id
         self._stale_after = stale_after_seconds
+        self._claim_available_after = claim_available_after
 
     # ── claiming ─────────────────────────────────────────────────────────────
 
@@ -85,14 +94,19 @@ class JobQueue:
         loser's filter no longer matches by the time its update applies.
         """
         now = utcnow()
-        document = self._jobs.find_one_and_update(
+        if self._claim_available_after is None:
             # `availableAt` in the past, or absent entirely — the second clause matters
             # because rows written before backoff existed have no such field, and a filter
             # that required one would quietly stop claiming them.
-            {
-                "status": QUEUED,
-                "$or": [{"availableAt": {"$lt": now}}, {"availableAt": None}],
-            },
+            eligibility: dict[str, Any] = {"$or": [{"availableAt": {"$lt": now}}, {"availableAt": None}]}
+        else:
+            # Fail closed for old work. `availableAt` is stamped at enqueue, on a user's
+            # reset/revival and on every retry, so a queued row whose `availableAt` predates
+            # the cutoff was never confirmed under the current ownership checks and stays
+            # untouched. Rows with no `availableAt` are excluded for the same reason.
+            eligibility = {"availableAt": {"$gte": self._claim_available_after, "$lt": now}}
+        document = self._jobs.find_one_and_update(
+            {"status": QUEUED, **eligibility},
             {
                 "$set": {
                     "status": RUNNING,

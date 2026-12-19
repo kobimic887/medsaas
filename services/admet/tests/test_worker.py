@@ -256,3 +256,58 @@ def test_a_worker_without_a_callback_url_refuses_to_start() -> None:
 def test_unknown_engine_is_rejected_by_name() -> None:
     with pytest.raises(ValueError, match="ADMET_ENGINE"):
         create_predictor("gpu-please")
+
+
+def _production_env(monkeypatch, cutoff) -> Mock:
+    mongo = Mock()
+    monkeypatch.setattr("pymongo.MongoClient", mongo)
+    monkeypatch.setenv("MONGODB_URI", "mongodb://example.invalid/test")
+    monkeypatch.setenv("ADMET_JOBS_COLLECTION", "admet_jobs")
+    monkeypatch.setenv("ADMET_ENGINE", "stub")
+    monkeypatch.setenv("ADMET_CALLBACK_URL", "https://example.test")
+    monkeypatch.setenv("ADMET_CALLBACK_SECRET", "fixture")
+    if cutoff is None:
+        monkeypatch.delenv("ADMET_CLAIM_AVAILABLE_AFTER", raising=False)
+    else:
+        monkeypatch.setenv("ADMET_CLAIM_AVAILABLE_AFTER", cutoff)
+    return mongo
+
+
+@pytest.mark.parametrize("cutoff", [None, "", "  ", "yesterday", "2026-12-20T00:00:00", "2026-12-20"])
+def test_production_refuses_without_a_valid_claim_cutoff(monkeypatch, cutoff) -> None:
+    mongo = _production_env(monkeypatch, cutoff)
+    with pytest.raises(SystemExit, match="ADMET_CLAIM_AVAILABLE_AFTER"):
+        build_worker()
+    mongo.assert_not_called()
+
+
+def test_production_worker_never_adopts_work_older_than_the_cutoff(monkeypatch) -> None:
+    production = FakeCollection()
+    cutoff = utcnow() - timedelta(days=1)
+    mongo = _production_env(monkeypatch, cutoff.isoformat().replace("+00:00", "Z"))
+    mongo.return_value.get_default_database.return_value = {"admet_jobs": production}
+    put = Mock(return_value=Mock(status_code=200))
+    monkeypatch.setattr("requests.put", put)
+    legacy = _queued(production, key="legacy")
+    legacy["availableAt"] = utcnow() - timedelta(days=90)
+    before = production.all()
+    worker = build_worker()
+
+    assert worker.run_once() is False
+    put.assert_not_called()
+    assert production.all() == before
+
+    fresh = _queued(production, key="fresh")
+    fresh["availableAt"] = utcnow() - timedelta(seconds=1)
+    assert worker.run_once() is True
+    assert production.by_key("fresh")["status"] == "done"
+    assert production.by_key("legacy")["status"] == QUEUED
+    assert production.by_key("legacy")["attempts"] == 0
+
+
+def test_staging_does_not_need_a_claim_cutoff(monkeypatch) -> None:
+    mongo = _production_env(monkeypatch, None)
+    monkeypatch.setenv("ADMET_JOBS_COLLECTION", "admet_jobs_staging")
+    monkeypatch.setenv("ADMET_CALLBACK_URL", "https://example.test/staging")
+    mongo.return_value.get_default_database.return_value = {"admet_jobs_staging": FakeCollection()}
+    assert build_worker() is not None

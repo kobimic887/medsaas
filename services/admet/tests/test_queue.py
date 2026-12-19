@@ -194,3 +194,35 @@ def test_completing_a_job_this_worker_still_owns_succeeds(queue, collection) -> 
     job = queue.claim()
     assert queue.complete(job, {"engine": "stub"}) == "done"
     assert collection.by_key("sim1")["status"] == "done"
+
+
+def test_claim_cutoff_leaves_pre_cutoff_work_untouched(collection) -> None:
+    """Fail closed: work stamped before the cutoff, or never stamped, is never adopted."""
+    cutoff = utcnow() - timedelta(days=1)
+    guarded = JobQueue(
+        FakeDatabase(collection), "test:1", collection_name="admet_jobs", claim_available_after=cutoff
+    )
+    legacy = _queued(collection, key="legacy")
+    legacy["availableAt"] = cutoff - timedelta(days=90)
+    _queued(collection, key="unstamped")  # no availableAt at all
+    before = collection.all()
+
+    assert guarded.claim() is None
+    assert collection.all() == before
+
+    fresh = _queued(collection, key="fresh")
+    fresh["availableAt"] = utcnow() - timedelta(seconds=1)
+    assert guarded.claim().simulation_key == "fresh"
+    assert collection.by_key("legacy")["status"] == QUEUED
+    assert collection.by_key("legacy")["attempts"] == 0
+
+    # An owner-initiated reset restamps availableAt, which makes the old row eligible again.
+    legacy["availableAt"] = utcnow() - timedelta(seconds=1)
+    assert guarded.claim().simulation_key == "legacy"
+
+
+def test_claim_cutoff_must_be_timezone_aware(collection) -> None:
+    from datetime import datetime
+
+    with pytest.raises(ValueError):
+        JobQueue(FakeDatabase(collection), "w", collection_name="admet_jobs", claim_available_after=datetime(2026, 1, 1))

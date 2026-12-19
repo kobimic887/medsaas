@@ -33,7 +33,7 @@ when a path or trap moves.
 - History checks saved ADMET results with `?readOnly=1` after ownership checks.
   Poll only queued/running jobs. Manual jobs use the owned simulation's stored
   inputs. Production uses `deploy/box/compose.admet-production.yml` with its
-  own restricted queue identity and secret (see `services/admet/README.md`).
+  own restricted queue identity and secret (see `services/admet/README.md`). Its worker refuses to start without `ADMET_CLAIM_AVAILABLE_AFTER` and never claims queued rows stamped before it (the September legacy job stays untouched).
   Never enqueue work on refresh. Ship `server/utils/dockingArtifacts.js` with
   the server and demo router. Ligand identifiers are case-sensitive and viewer
   results must keep the submitted receptor even when the form changes.

@@ -9,6 +9,9 @@ services:
       MONGODB_URI: "${ADMET_PROD_MONGODB_URI:?Dedicated production queue identity required}"
       ADMET_CALLBACK_URL: "${ADMET_PROD_CALLBACK_URL:?Production app origin required}"
       ADMET_CALLBACK_SECRET: "${ADMET_PROD_CALLBACK_SECRET:?Dedicated production callback secret required}"
+      # Never adopt work stamped before this instant (ISO-8601 UTC). Required; the worker
+      # refuses to start without it. Pre-existing queued rows stay untouched.
+      ADMET_CLAIM_AVAILABLE_AFTER: "${ADMET_PROD_CLAIM_AVAILABLE_AFTER:?Production claim cutoff required}"
       ADMET_ENGINE: admet-ai
       NVIDIA_VISIBLE_DEVICES: "void"
       OMP_NUM_THREADS: "4"
