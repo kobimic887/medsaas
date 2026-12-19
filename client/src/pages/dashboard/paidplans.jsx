@@ -1,3 +1,4 @@
+import { useAuth } from "@/context/auth";
 import { useEffect, useRef, useState } from "react";
 import {
   Card,
@@ -12,6 +13,7 @@ import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { TOKEN_PLANS } from "@/utils/tokenPlans";
 
 export function PaidPlans() {
+  const { user } = useAuth();
   const [loadingPlan, setLoadingPlan] = useState('');
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState(''); // 'success' or 'error'
@@ -188,24 +190,28 @@ export function PaidPlans() {
                       </div>
                     ))}
                   </div>
-                  <Button
-                    onClick={() => handlePlanSelection(plan)}
-                    aria-label={plan.name === 'Trial' ? 'Claim Trial credits' : `Purchase ${plan.name} credit pack`}
-                    color={plan.buttonColor}
-                    size="lg"
-                    className="w-full"
-                    variant="outlined"
-                    disabled={Boolean(loadingPlan)}
-                  >
-                    {loadingPlan === plan.name ? (
-                      <div className="flex items-center justify-center">
-                        <Spinner className="h-4 w-4 mr-2" />
-                        Processing...
-                      </div>
-                    ) : (
-                      plan.buttonText
-                    )}
-                  </Button>
+                  {user?.demo ? (
+                    <p className="text-sm">Sign in with a personal account to claim credits or buy a pack.</p>
+                  ) : (
+                    <Button
+                      onClick={() => handlePlanSelection(plan)}
+                      aria-label={plan.name === 'Trial' ? 'Claim Trial credits' : `Purchase ${plan.name} credit pack`}
+                      color={plan.buttonColor}
+                      size="lg"
+                      className="w-full"
+                      variant="outlined"
+                      disabled={Boolean(loadingPlan)}
+                    >
+                      {loadingPlan === plan.name ? (
+                        <div className="flex items-center justify-center">
+                          <Spinner className="h-4 w-4 mr-2" />
+                          Processing...
+                        </div>
+                      ) : (
+                        plan.buttonText
+                      )}
+                    </Button>
+                  )}
                 </CardBody>
               </Card>
             </div>

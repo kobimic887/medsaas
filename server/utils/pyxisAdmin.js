@@ -389,6 +389,7 @@ function serializeShippingContact(shipping) {
 function serializeStaffOrderItem(item) {
   if (!item || typeof item !== 'object') return null;
   const out = {
+    rowId: typeof item.rowId === 'string' || Number.isSafeInteger(item.rowId) ? String(item.rowId) : null,
     source: typeof item.source === 'string' ? item.source : null,
     code: typeof item.code === 'string' ? item.code : null,
     amountMg: Number.isFinite(Number(item.amountMg)) ? Number(item.amountMg) : null,

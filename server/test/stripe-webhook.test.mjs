@@ -164,6 +164,54 @@ async function main() {
     const afterForged = await users.findOne({ username: 'webhooktest' });
     check('forged event granted nothing', afterForged.simulationTokens === 55, `(got ${afterForged.simulationTokens})`);
 
+    console.log('\nTest 4 — overlapping signed deliveries for one checkout:');
+    const pack = { username: user.username, companyId: user.companyId, credits: 50, plan: 'Standard' };
+    const parallelId = sessionId + '_parallel';
+    await billing.insertOne({ stripeSessionId: parallelId, status: 'pending' });
+    const deliveries = await Promise.all(Array.from({ length: 12 }, () => postEvent(buildEvent(parallelId, pack))));
+    check('all deliveries acknowledged', deliveries.every(({ status }) => status === 200));
+    const balance = async () => (await users.findOne({ username: user.username })).simulationTokens;
+    check('concurrent deliveries grant once', await balance() === 105);
+
+    console.log('\nTest 5 — billing write fails after grant, another purchase precedes retry:');
+    const interruptedId = sessionId + '_interrupted';
+    const interrupted = buildEvent(interruptedId, pack);
+    await billing.insertOne({ stripeSessionId: interruptedId, status: 'pending' });
+    await mongo.db(DB_NAME).command({
+      collMod: 'billing_events', validator: { stripeSessionId: { $ne: interruptedId } },
+    });
+    check('failed bookkeeping requests retry', (await postEvent(interrupted)).status === 500);
+    check('grant already persisted', await balance() === 155);
+    await mongo.db(DB_NAME).command({ collMod: 'billing_events', validator: {} });
+    check('different purchase succeeds', (await postEvent(buildEvent(sessionId + '_next', pack))).status === 200);
+    check('retry acknowledged', (await postEvent(interrupted)).status === 200);
+    check('retry repairs receipt', (await billing.findOne({ stripeSessionId: interruptedId })).status === 'fulfilled');
+    check('retry after intervening purchase grants nothing', await balance() === 205);
+
+    console.log('\nTest 6 — delayed payment and late unpaid replay:');
+    const delayedId = sessionId + '_delayed';
+    await billing.insertOne({ stripeSessionId: delayedId, status: 'pending' });
+    const unpaid = buildEvent(delayedId, pack);
+    unpaid.data.object.payment_status = 'unpaid';
+    await postEvent(unpaid);
+    check('unpaid checkout grants nothing', await balance() === 205);
+    const paid = buildEvent(delayedId, pack);
+    paid.type = 'checkout.session.async_payment_succeeded';
+    await postEvent(paid);
+    await postEvent(unpaid);
+    check('paid checkout granted once', await balance() === 255);
+    check('late unpaid replay keeps receipt', (await billing.findOne({ stripeSessionId: delayedId })).status === 'fulfilled');
+
+    console.log('\nTest 7 — existing receipts from before the upgrade:');
+    const legacyId = sessionId + '_legacy';
+    await billing.insertOne({ stripeSessionId: legacyId, status: 'fulfilled' });
+    await postEvent(buildEvent(legacyId, pack));
+    const oldInterruptedId = sessionId + '_old_interrupted';
+    await users.updateOne({ username: user.username }, { $set: { lastStripeSessionId: oldInterruptedId } });
+    await postEvent(buildEvent(oldInterruptedId, pack));
+    check('existing grants preserved', await balance() === 255);
+    check('legacy receipt repaired', (await billing.findOne({ stripeSessionId: oldInterruptedId })).status === 'fulfilled');
+
     await mongo.close();
   } finally {
     await cleanup();

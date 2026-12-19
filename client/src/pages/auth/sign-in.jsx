@@ -261,7 +261,7 @@ export function SignIn() {
               required
             />
             <p className="text-xs text-gray-500 mt-1">
-              At least 8 characters with uppercase, lowercase, a digit, and a special character.
+              At least 8 characters with uppercase, lowercase, a digit, and a special character such as !, @, # or $.
             </p>
           </div>
           <div className="cb-auth-field">
@@ -302,7 +302,7 @@ export function SignIn() {
             <input
               id="forgot-identifier"
               type="text"
-              autoComplete="username"
+              autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
               placeholder="you@lab.com"
               value={resetIdentifier}
               onChange={e => setResetIdentifier(e.target.value)}
@@ -340,7 +340,7 @@ export function SignIn() {
           <input
             id="signin-username"
             type="text"
-            autoComplete="username"
+            autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
             placeholder="Enter your username"
             value={username}
             onChange={e => setUsername(e.target.value)}

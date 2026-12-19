@@ -266,7 +266,7 @@ export function DashboardNavbar() {
   };
   useEffect(() => {
     const token = getAuthToken();
-    if (!token) return undefined;
+    if (!token || authUser?.demo) return undefined;
     const controller = new AbortController();
     fetch(API_CONFIG.buildApiUrl('/compound-shop/config'), { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } })
       .then(async (response) => {
@@ -276,7 +276,7 @@ export function DashboardNavbar() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [sessionKey]);
+  }, [sessionKey, authUser?.demo]);
 
   const handleSendEnquiry = async () => {
     cartRequestControllerRef.current?.abort();
@@ -589,7 +589,7 @@ Please contact the customer at ${userEmail} to process this order.
                     ))
                   )}
                 </div>
-                <button
+                {authUser?.demo ? <p className="p-3 text-sm">Sign in with a personal account to place orders.</p> : <button
                   type="button"
                   className="w-full p-3 text-left text-sm font-semibold text-teal-700 hover:bg-blue-gray-50/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-500 dark:text-teal-300 dark:hover:bg-slate-800"
                   onClick={() => {
@@ -598,8 +598,8 @@ Please contact the customer at ${userEmail} to process this order.
                   }}
                 >
                   View compound orders
-                </button>
-                {cartItems.length > 0 && (
+                </button>}
+                {!authUser?.demo && cartItems.length > 0 && (
                   <div className="space-y-2 border-t border-blue-gray-100 p-3 dark:border-slate-800">
                     <div className="space-y-1 text-xs">
                       <p className="m-0">Up to 3 distinct compounds per order.</p>

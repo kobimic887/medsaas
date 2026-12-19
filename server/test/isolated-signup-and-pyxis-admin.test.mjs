@@ -692,8 +692,17 @@ async function main() {
     await users.updateOne({ _id: new ObjectId(acme1UserId) }, { $set: { role: 'member' } });
 
     // 3h. Public signup customer RETAINS personal plans, trial, purchases, branding read, workspace, searches, and isolation
+    const mixedLogin = await api(B, '/api/signin', {
+      method: 'POST', headers: { 'X-Real-IP': '10.0.7.77' },
+      body: { username: 'Acme_One', password: PASSWORD },
+    });
+    check('normalized customer username accepts phone capitalization', mixedLogin.status === 200);
+    await users.updateOne({ _id: new ObjectId(acme1UserId) },
+      { $set: { creditedCheckoutKeys: ['private-key'], lastStripeSessionId: 'private-session' } });
     const validateCust = await api(B, '/api/validate-token', { method: 'POST', token: acme1Token });
     check('isolated customer token validates cleanly', validateCust.status === 200 && validateCust.body.valid === true);
+    check('session excludes billing internals', !('creditedCheckoutKeys' in validateCust.body.user)
+      && !('lastStripeSessionId' in validateCust.body.user));
     const brandingRead = await api(B, '/api/company/branding', { token: acme1Token });
     check('isolated customer can read default branding', brandingRead.status === 200 && brandingRead.body.branding?.isCustom === false);
     const claimTrial = await api(B, '/api/billing/claim-trial', { method: 'POST', token: acme1Token });
@@ -871,6 +880,20 @@ async function main() {
     const demoSession = await api(B, '/api/demo-session', { method: 'POST', headers: { 'X-Real-IP': '10.0.4.1' } });
     const demoToken = demoSession.body.token;
     check('demo session starts cleanly', demoSession.status === 200 && Boolean(demoToken));
+    const demoPasswordToken = jwt.sign({ username: 'demo_tester', companyId: demoSession.body.user.companyId }, JWT_SECRET, { expiresIn: '1h' });
+    for (const token of [demoToken, demoPasswordToken]) {
+      for (const [method, route] of [
+        ['GET', '/api/compound-shop/orders'],
+        ['GET', '/api/compound-shop/orders/pc_' + 'a'.repeat(64)],
+        ['POST', '/api/compound-shop/checkout'],
+        ['POST', '/create-checkout-session-onetime'],
+        ['GET', '/checkout-session/cs_test_demo'],
+        ['POST', '/api/billing/claim-trial'],
+      ]) {
+        const result = await api(B, route, { method, token });
+        check(`shared demo account denied ${route} before billing access`, result.status === 403 && result.body.code === 'DEMO_BILLING_DISABLED');
+      }
+    }
     check('demo session cannot change account password (403)',
       (await api(B, '/api/change-password', { method: 'POST', token: demoToken, body: { currentPassword: PASSWORD, newPassword: 'ChangedPass1!' } })).status === 403);
 

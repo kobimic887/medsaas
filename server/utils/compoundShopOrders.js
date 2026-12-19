@@ -102,6 +102,24 @@ export async function handleCompoundShopSession(session, { orders, eventType } =
     if (latest?.sessionId !== session.id || latest.status !== 'paid') {
       throw new CompoundOrderError(409, 'SHOP_SESSION_MISMATCH', 'Payment session does not match the order.');
     }
+    // A signed webhook can precede a more complete Stripe retrieval. Only
+    // fill gaps on this paid session. Never overwrite a recorded destination.
+    if (status === 'paid') {
+      for (const key of ['customer', 'shipping']) {
+        const before = latest[key];
+        const incoming = update[key];
+        if (!incoming?.address?.line1 || !incoming.address.country || before?.address?.line1) continue;
+        if (before?.address?.country && before.address.country !== incoming.address.country) continue;
+        const contact = { ...incoming, address: incoming.address };
+        for (const field of ['name', 'email', 'phone']) {
+          if (before?.[field]) contact[field] = before[field];
+        }
+        await orders.updateOne(
+          { _id: order._id, sessionId: session.id, status: 'paid', [key]: before ?? null },
+          { $set: { [key]: contact, updatedAt: now } }
+        );
+      }
+    }
   }
   return true;
 }

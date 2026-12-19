@@ -202,7 +202,7 @@ const alice = userDoc('c', 'alice', { contactName: 'Alice Lind', phone: '+31 20 
 const ORDER_ID = `pc_${'1'.repeat(64)}`;
 const orderDoc = (extra = {}) => ({
   _id: ORDER_ID, status: 'paid', currency: 'eur', totalCents: 45000, paidAt: '2026-12-19T11:00:00Z',
-  items: [{ source: 'real', code: 'RPX-101', smiles: 'CCO', amountMg: 5, quantity: 2, unitAmountCents: 22500, lineTotalCents: 45000 }],
+  items: [{ source: 'real', code: 'RPX-101', rowId: '414', smiles: 'CCO', amountMg: 5, quantity: 2, unitAmountCents: 22500, lineTotalCents: 45000 }],
   customer: { name: 'Alice Lind', email: 'ap@acme.test', address: { line1: 'Science Park 1', postal_code: '1098 XG', city: 'Amsterdam', country: 'NL' } },
   shipping: { name: 'Acme Receiving Dock', address: { line1: 'Lab Lane 4', city: 'Amsterdam', country: 'NL' } },
   ...extra,
@@ -274,7 +274,7 @@ const request = (body, calls = [], status = 200) => ({
     'account detail carries orders with addresses, quantities, totals, and separate payment/fulfillment',
     detail.account.orderCount === 21 && detail.ordersPagination.hasNextPage && detail.auditTrail[0].actorUsername === 'ops'
       && order.paymentStatus === 'paid' && order.fulfillmentStatus === 'pending'
-      && order.items[0].totalMg === 10 && order.totalPacks === 2 && order.totalMg === 10
+      && order.items[0].rowId === '414' && order.items[0].totalMg === 10 && order.totalPacks === 2 && order.totalMg === 10
       && formatAdminMoney(order.totalCents, order.currency).includes('450.00')
       && formatAddressLines(order.billing).join('|') === 'Alice Lind|Science Park 1|1098 XG Amsterdam|NL|ap@acme.test'
       && formatAddressLines(order.shipping).includes('Acme Receiving Dock')

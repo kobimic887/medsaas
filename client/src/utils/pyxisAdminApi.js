@@ -179,6 +179,7 @@ export function normalizeOrderItem(raw, index = 0) {
   return {
     code: trimString(raw.code) || `Item ${index + 1}`,
     source: trimString(raw.source),
+    rowId: trimString(raw.rowId),
     amountMg,
     quantity,
     totalMg: amountMg === null ? null : Number((amountMg * quantity).toFixed(4)),

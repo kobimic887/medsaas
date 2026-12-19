@@ -651,6 +651,15 @@ checks.push(['catalog handler refuses stock/open source and pending searches bef
   await submitDiffDock(...Object.values(ctx));
   checks.push(['an explicit DiffDock ligand still overrides selection', submissions[2]?.body.ligand === 'explicit-ligand' && ctx.diffDockSubmittedLigandRef.current === 'explicit-ligand']);
   checks.push(['DiffDock preview handoff uses the submitted snapshot after edits', simulation.includes("localStorage.setItem('diffdock_ligand_input', diffDockSubmittedLigandRef.current)") && simulation.includes("localStorage.setItem('diffdock_ligand_id', diffDockSubmittedLigandRef.current)")]);
+  const completed = [];
+  ctx.setSimResult = ctx.setDiffDockResult = value => { if (value) completed.push(value); };
+  ctx.fetch = async () => ({ ok: true, json: async () => ({ simulationKey: 'completed' }) });
+  const pending = [submitDocking(...Object.values(ctx)), submitDiffDock(...Object.values(ctx))];
+  ctx.simPdbId = ctx.diffDockPdbId = '44HP';
+  await Promise.all(pending);
+  checks.push(['pending requests keep their original receptor after form edits',
+    completed.length === 2 && completed.every(run => run.submittedPdbId === '7WH5')]);
+
 }
 
 // Execute the real effects' early exits: hidden or already handed-off results
@@ -660,10 +669,13 @@ const result = { simulationKey: 'completed' };
 const evaluateSimulationHandoff = new Function('active', 'simResult', 'simHandoffRef', simulationHandoffBody);
 evaluateSimulationHandoff(false, result, { current: null });
 evaluateSimulationHandoff(true, result, { current: result });
-const diffDockHandoffBody = simulation.split('// Redirect to RDKit Molecule Viewer when DiffDock results are available')[1].split('useEffect(() => {')[1].split('}, [active, diffDockResult, diffDockPdbId, diffDockLigandId, navigate]);')[0];
+const diffDockHandoffBody = simulation.split('// Redirect to RDKit Molecule Viewer when DiffDock results are available')[1].split('useEffect(() => {')[1].split('}, [active, diffDockResult, navigate]);')[0];
 const evaluateDiffDockHandoff = new Function('active', 'diffDockResult', 'diffDockHandoffRef', diffDockHandoffBody);
 evaluateDiffDockHandoff(false, result, { current: null });
 evaluateDiffDockHandoff(true, result, { current: result });
+checks.push(['viewer effects read the completed receptor only',
+  simulationHandoffBody.includes('simResult.submittedPdbId') && !simulationHandoffBody.includes('simPdbId')
+  && diffDockHandoffBody.includes('diffDockResult.submittedPdbId') && !diffDockHandoffBody.includes('diffDockPdbId')]);
 checks.push(['hidden and already-opened docking results do not write storage or navigate', true]);
 
 const scrollBody = simulation.split('// Separate useEffect for scroll handling')[1].split('useEffect(() => {')[1].split('}, [active]);')[0];

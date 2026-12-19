@@ -45,6 +45,7 @@ import { CompoundSearchStore } from './utils/compoundSearchStore.js';
 import { createWorkspaceRouter } from './routes/workspace.js';
 import { MongoWorkspaceStore } from './utils/workspaceStore.js';
 import { completeNvidiaFoldResponse, hasFoldCoordinates } from './utils/nvidiaFoldResponse.js';
+import { reduceToMinimalSdf, extractSpecificSdfBlock } from './utils/dockingArtifacts.js';
 import { configuredDiffDockPoseCount, completedDiffDockResult, resolveDiffDockUrl, resolveDockingUrl, persistedLigandServiceConfig, completedDockingResult, checkDockingResponse, dockingFailureResponse, diffDockFailureResponse } from './utils/diffdockResult.js';
 import {
   buildStockSimilarityUrl,
@@ -288,7 +289,8 @@ app.post('/stripe/webhook', express.raw({ type: 'application/json' }), async (re
         orders: client.db().collection('compound_orders'),
         eventType: event.type,
       });
-    } else if (event.type === 'checkout.session.completed') {
+    } else if (event.type === 'checkout.session.completed' ||
+      (event.type === 'checkout.session.async_payment_succeeded' && event.data.object.metadata?.purchaseType === 'plan_tokens')) {
       await fulfillCheckoutSession(event.data.object);
     }
     res.json({ received: true });
@@ -1773,6 +1775,15 @@ async function requireCompanyAdmin(req, res, next) {
   }
 }
 
+// A demo login is shared. Owner-scoped order queries alone would still
+// expose every visitor's billing and shipping details to the next visitor.
+function requirePrivateBillingAccount(req, res, next) {
+  if (req.user?.demo === true || isDemoAccount(req.dbUser || req.user, process.env.DEMO_USERNAME)) {
+    return res.status(403).json({ code: 'DEMO_BILLING_DISABLED', error: 'Sign in with a personal account to use billing and orders.' });
+  }
+  next();
+}
+
 async function requireActiveUser(req, res, next) {
   try {
     if (!req.user?.username) {
@@ -1783,7 +1794,7 @@ async function requireActiveUser(req, res, next) {
       ? { username: req.user.username, companyId: req.user.companyId }
       : { username: req.user.username };
     const dbUser = await usersCollection.findOne(userQuery, {
-      projection: { password: 0 }
+      projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 }
     });
 
     if (!dbUser) {
@@ -2009,25 +2020,34 @@ async function fulfillCheckoutSession(session) {
 
   const metadata = session.metadata || {};
   const stripeSessionId = session.id;
+  if (typeof stripeSessionId !== 'string' || !stripeSessionId) {
+    throw new Error('Stripe checkout session ID is missing');
+  }
   const existingEvent = await billingEventsCollection.findOne({ stripeSessionId });
   if (existingEvent?.status === 'fulfilled') {
     return existingEvent;
   }
 
-  if (session.mode === 'payment' && session.payment_status !== 'paid') {
-    await billingEventsCollection.updateOne(
-      { stripeSessionId },
-      {
-        $set: {
-          stripeSessionId,
-          status: 'ignored_unpaid',
-          stripePaymentStatus: session.payment_status,
-          updatedAt: new Date()
-        },
-        $setOnInsert: { createdAt: new Date() }
-      },
-      { upsert: true }
-    );
+  if ((session.mode === 'payment' || metadata.purchaseType === 'plan_tokens') && session.payment_status !== 'paid') {
+    // A delayed unpaid delivery must never overwrite a concurrent paid receipt.
+    const unpaid = {
+      stripeSessionId,
+      status: 'ignored_unpaid',
+      stripePaymentStatus: session.payment_status,
+      updatedAt: new Date()
+    };
+    if (existingEvent) {
+      await billingEventsCollection.updateOne(
+        { stripeSessionId, status: { $ne: 'fulfilled' } },
+        { $set: unpaid }
+      );
+    } else {
+      await billingEventsCollection.updateOne(
+        { stripeSessionId },
+        { $setOnInsert: { ...unpaid, createdAt: new Date() } },
+        { upsert: true }
+      );
+    }
     return null;
   }
 
@@ -2036,15 +2056,19 @@ async function fulfillCheckoutSession(session) {
   const companyId = metadata.companyId || null;
 
   if (metadata.purchaseType === 'plan_tokens') {
-    if (!username || !Number.isFinite(credits) || credits <= 0) {
+    if (!username || !Number.isSafeInteger(credits) || credits <= 0) {
       throw new Error('Stripe session is missing username or credits metadata');
     }
 
     const userFilter = companyId ? { username, companyId } : { username };
+    // The balance and receipt must change in one Mongo write. Retain every key:
+    // a retry can arrive after another purchase if billing_events failed to save.
+    const checkoutKey = crypto.createHash('sha256').update(stripeSessionId).digest('hex');
     const updateResult = await usersCollection.updateOne(
-      userFilter,
+      { ...userFilter, creditedCheckoutKeys: { $ne: checkoutKey }, lastStripeSessionId: { $ne: stripeSessionId } },
       {
         $inc: { simulationTokens: credits },
+        $addToSet: { creditedCheckoutKeys: checkoutKey },
         $set: {
           lastPlanPurchased: metadata.plan || null,
           lastStripeSessionId: stripeSessionId,
@@ -2054,7 +2078,13 @@ async function fulfillCheckoutSession(session) {
     );
 
     if (updateResult.matchedCount === 0) {
-      throw new Error(`No user found for Stripe fulfillment: ${username}`);
+      // Repair bookkeeping on a retry. Backfill the previous implementation's
+      // last-session marker too, without incrementing the balance again.
+      const receipt = await usersCollection.updateOne(
+        { ...userFilter, $or: [{ creditedCheckoutKeys: checkoutKey }, { lastStripeSessionId: stripeSessionId }] },
+        { $addToSet: { creditedCheckoutKeys: checkoutKey } }
+      );
+      if (!receipt.matchedCount) throw new Error('No user found for Stripe fulfillment');
     }
   }
 
@@ -2105,7 +2135,7 @@ async function fulfillCheckoutSession(session) {
  *       503:
  *         description: CATALOG_RETIRED for molecule or legacy amount requests
  */
-app.post('/create-checkout-session-onetime', checkoutRateLimit, ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+app.post('/create-checkout-session-onetime', checkoutRateLimit, ensureMongoConnected, authenticateToken, requireActiveUser, requirePrivateBillingAccount, async (req, res) => {
   try {
     const { planName } = req.body;
     const appUrl = getPublicAppUrl(req);
@@ -2162,7 +2192,7 @@ app.use('/api/link-fragments', ensureMongoConnected, authenticateToken, requireA
 // Owned-catalog checkout uses signed search rows and the shared workbook price
 // book. Keep it separate from retired supplier aliases and credit-pack billing.
 app.use('/api/compound-shop/checkout', checkoutRateLimit);
-app.use('/api/compound-shop', ensureMongoConnected, authenticateToken, requireActiveUser,
+app.use('/api/compound-shop', ensureMongoConnected, authenticateToken, requireActiveUser, requirePrivateBillingAccount,
   createCompoundShopRouter({
     stripe,
     getOrders: () => client.db().collection('compound_orders'),
@@ -2173,7 +2203,7 @@ app.use('/api/compound-shop', ensureMongoConnected, authenticateToken, requireAc
 
 // Credit-plan checkout is restricted to company admins. Credits are granted only
 // by the verified Stripe webhook. Supplier molecule checkout is retired. See docs/STRIPE_LIVE_CUTOVER.md.
-app.post('/create-checkout-session', checkoutRateLimit, ensureMongoConnected, authenticateToken, requireCompanyAdmin, async (req, res) => {
+app.post('/create-checkout-session', checkoutRateLimit, ensureMongoConnected, authenticateToken, requireCompanyAdmin, requirePrivateBillingAccount, async (req, res) => {
   try {
     const { planName } = req.body;
     const plan = getPlan(planName);
@@ -2217,10 +2247,12 @@ app.post('/create-checkout-session', checkoutRateLimit, ensureMongoConnected, au
 });
 
 // Get session details endpoint
-app.get('/checkout-session/:sessionId', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+app.get('/checkout-session/:sessionId', ensureMongoConnected, authenticateToken, requireActiveUser, requirePrivateBillingAccount, async (req, res) => {
   try {
     const session = await stripe.checkout.sessions.retrieve(req.params.sessionId);
-    if (session.metadata?.username && session.metadata.username !== req.user.username) {
+    if (session.metadata?.username !== req.dbUser.username
+      || (session.metadata.companyId && session.metadata.companyId !== req.dbUser.companyId)
+      || (session.metadata.userId && session.metadata.userId !== String(req.dbUser._id))) {
       return res.status(403).json({ error: 'Checkout session does not belong to this user' });
     }
     res.json(session);
@@ -2853,6 +2885,7 @@ app.post('/api/signin', authRateLimit, ensureMongoConnected, async (req, res) =>
   const user = await usersCollection.findOne({
     $or: [
       { username: identifier },
+      { usernameLower: identifier.toLowerCase() },
       { username: { $regex: idPattern } },
       { email: { $regex: idPattern, $options: 'i' } }
     ]
@@ -2974,7 +3007,7 @@ app.get('/api/test-user/:username', ensureMongoConnected, authenticateToken, req
     // disclose the existence of users in other tenants.
     const user = await usersCollection.findOne(
       { username, companyId: req.user.companyId },
-      { projection: { password: 0 } }
+      { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 } }
     );
     
     if (user) {
@@ -3775,30 +3808,7 @@ app.get('/api/sanitizedminimalsdf/:simulationKey', ensureMongoConnected, authent
     // Find simulation by simulationKey
     const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
     if (existing && existing.result && existing.result.sdf) {
-      // Split SDF by $$$$ delimiter
-      const sdfBlocks = existing.result.sdf.split('$$$$');
-      // Parse blocks to extract SMILES and score
-      const smilesMap = {};
-      sdfBlocks.forEach(block => {
-        const lines = block.split('\n');
-        let smiles = null;
-        let score = null;
-        lines.forEach(line => {
-          if (line.startsWith('>  <smiles>')) {
-            smiles = lines[lines.indexOf(line) + 1]?.trim();
-          }
-          if (line.startsWith('>  <SCORE>')) {
-            score = parseFloat(lines[lines.indexOf(line) + 1]?.trim());
-          }
-        });
-        if (smiles) {
-          if (!(smiles in smilesMap) || (score !== null && score < smilesMap[smiles].score)) {
-            smilesMap[smiles] = { block, score };
-          }
-        }
-      });
-      // Rebuild SDF with unique SMILES and minimal score
-      const reducedSDF = Object.values(smilesMap).map(obj => obj.block.trim()).join('\n$$$$\n') + '\n$$$$\n';
+      const reducedSDF = reduceToMinimalSdf(existing.result.sdf);
       // Replace \n with CRLF
       const sdfCRLF = reducedSDF.replace(/\n/g, '\r\n');
       res.setHeader('Content-Disposition', `attachment; filename="${existing.simulationKey || 'simulation'}.sdf"`);
@@ -3852,24 +3862,7 @@ app.get('/api/sanitizedspecificsdf/:simulationKey/:smiles', ensureMongoConnected
     // Find simulation by simulationKey
     const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
     if (existing && existing.result && existing.result.sdf) {
-      // Split SDF by $$$$ delimiter
-      const sdfBlocks = existing.result.sdf.split('$$$$');
-      // Find the block for the specific SMILES (case-insensitive, trim)
-      let foundBlock = null;
-      for (const block of sdfBlocks) {
-        const lines = block.split('\n');
-        for (let i = 0; i < lines.length; i++) {
-          // Try both <SMILES_STRING> and <smiles> for compatibility
-          if (lines[i].toLowerCase().startsWith('>  <smiles_string>') || lines[i].toLowerCase().startsWith('>  <smiles>')) {
-            const blockSmiles = lines[i+1]?.trim();
-            if (blockSmiles && blockSmiles.toLowerCase() === smiles.trim().toLowerCase()) {
-              foundBlock = block.trim();
-              break;
-            }
-          }
-        }
-        if (foundBlock) break;
-      }
+      const foundBlock = extractSpecificSdfBlock(existing.result.sdf, smiles);
       if (foundBlock) {
         // Replace \n with CRLF
         const sdfCRLF = foundBlock.replace(/\n/g, '\r\n') + '\r\n$$$$\r\n';
@@ -3899,7 +3892,7 @@ app.post('/api/validate-token', ensureMongoConnected, async (req, res) => {
     const userQuery = decoded.companyId
       ? { username: decoded.username, companyId: decoded.companyId }
       : { username: decoded.username };
-    const user = await usersCollection.findOne(userQuery, { projection: { password: 0 } });
+    const user = await usersCollection.findOne(userQuery, { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 } });
     if (!user) return res.json({ valid: false, error: 'User not found' });
     if (user.active === false) return res.json({ valid: false, error: 'User account is disabled' });
     if (decoded.companyId && user.companyId && decoded.companyId !== user.companyId) {
@@ -4245,7 +4238,7 @@ app.get('/api/company/members', ensureMongoConnected, authenticateToken, require
   try {
     const members = await usersCollection.find(
       { companyId: req.user.companyId },
-      { projection: { password: 0 } }
+      { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 } }
     ).sort({ createdAt: 1 }).toArray();
     res.json({ members });
   } catch (error) {
@@ -5716,7 +5709,7 @@ process.on('SIGINT', async () => {
  *       200:
  *         description: simulationTokens updated
  */
-app.post('/api/billing/claim-trial', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+app.post('/api/billing/claim-trial', ensureMongoConnected, authenticateToken, requireActiveUser, requirePrivateBillingAccount, async (req, res) => {
   try {
     const trialPlan = PLAN_CATALOG.Trial;
     const userFilter = req.user.companyId
@@ -6638,6 +6631,11 @@ app.get('/api/simulation/:simulationKey/admet', ensureMongoConnected, authentica
         error: 'Simulation not found',
         simulationKey 
       });
+    }
+
+    // Refreshing an open History dialog must never submit a second task.
+    if (!simulation.admet && req.query?.readOnly === '1') {
+      return res.json({ simulationKey, admet: null, hasAdmet: false });
     }
 
     // If ADMET data is not present, enqueue a prediction.

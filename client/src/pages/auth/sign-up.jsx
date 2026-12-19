@@ -122,12 +122,17 @@ export function SignUp() {
             id="signup-username"
             className="cb-auth-input"
             type="text"
-            autoComplete="username"
+            autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
             placeholder="Your username"
+            aria-describedby="signup-username-help"
+            minLength={3} maxLength={64}
             value={username}
             onChange={(event) => setUsername(event.target.value)}
             required
           />
+          <p id="signup-username-help" className="mt-1 text-xs text-gray-500">
+            Use 3–64 letters (A–Z), numbers, dots, underscores or hyphens.
+          </p>
         </div>
 
         <div className="cb-auth-field">
@@ -145,7 +150,7 @@ export function SignUp() {
             aria-describedby="signup-password-help"
           />
           <p id="signup-password-help" className="mt-1 text-xs text-gray-500">
-            At least 8 characters with uppercase, lowercase, a digit, and a special character.
+            At least 8 characters with uppercase, lowercase, a digit, and a special character such as !, @, # or $.
           </p>
         </div>
 

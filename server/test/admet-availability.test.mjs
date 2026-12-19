@@ -33,10 +33,10 @@ new Function(...Object.keys(dependencies), [
   'function saveAdmetResult() {}',
   callback,
 ].join('\n'))(...Object.values(dependencies));
-async function invoke(fn = handler, secret) {
+async function invoke(fn = handler, secret, query = {}) {
   const res = { code: 200, status(n) { this.code = n; return this; }, json(body) { this.body = body; return this; } };
   await fn({
-    params: { simulationKey: 'owned' }, user: { username: 'test', companyId: 'owned-company' },
+    query, params: { simulationKey: 'owned' }, user: { username: 'test', companyId: 'owned-company' },
     body: { simulationKey: 'owned', smiles: 'CCO' },
     get(name) { assert.equal(name, 'x-admet-secret'); return secret; },
   }, res, () => { res.code = 'next'; });
@@ -52,6 +52,8 @@ try {
   simulation = null;
   assert.equal((await invoke()).code, 404, 'ownership precedes availability');
   simulation = { simulationKey: 'owned', smiles: 'CCO' };
+  assert.equal((await invoke(handler, null, { readOnly: '1' })).body.hasAdmet, false);
+  assert.equal(queued, 0);
   const unavailable = await invoke();
   assert.equal(unavailable.code, 503);
   assert.equal(unavailable.body.code, 'SERVICE_NOT_CONFIGURED');
@@ -65,6 +67,8 @@ try {
   process.env.ADMET_CALLBACK_SECRET = 'fixture-secret-not-a-credential';
   assert.equal((await invoke()).code, 200);
   assert.equal(queued, 1, 'configured pipeline keeps its existing queue path');
+  await invoke(handler, null, { readOnly: '1' });
+  assert.equal(queued, 1, 'refresh never queues another prediction');
   process.env.PYXIS_STAGING_MODE = 'true';
   assert.equal((await invoke()).code, 503);
   process.env.ADMET_JOBS_COLLECTION = 'admet_jobs';

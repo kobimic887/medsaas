@@ -65,16 +65,20 @@ best under this contract. Relevant properties are:
 | `original_smiles`, `smiles` | Decoded structure strings |
 | `TORSDO` / `TORSDOF` | Torsion metadata; the viewer accepts either spelling |
 
-All poses of one ligand must share the same `smiles`. The minimal-SDF route
-groups on that value and retains the lowest-scoring pose.
+All poses of one ligand must share the same case-sensitive `smiles` value.
+The minimal-SDF and individual download routes use the same selector in
+`server/utils/dockingArtifacts.js`. Both retain the lowest finite score per
+exact value and keep the first pose on ties.
 
-**Preserve the literal prefixes `>  <smiles>` and `>  <SCORE>`: two spaces
-after `>`, with the stated case.** The server's minimal-SDF parser matches
-them exactly, even though the browser parser is more tolerant. Values belong on
-the next line, followed by a blank line. Missing or differently formatted tags
-can produce HTTP 200 with no usable ligand rows.
+Emit the canonical tags `>  <smiles>` and `>  <SCORE>` for compatibility.
+Values belong on the next line, followed by a blank line. The selector accepts
+case variations in property names and falls back to `smiles_string` or
+`original_smiles` for older files. Rows without an identifier are omitted.
 
 ## Viewer handoff
+
+Both viewer handoffs keep the receptor submitted with the completed request,
+even when someone edits the PDB field during a run.
 
 The dashboard requests `/api/simulation?includeResult=false` and receives a
 `simulationKey`. Callers omitting that option retain the full result response.

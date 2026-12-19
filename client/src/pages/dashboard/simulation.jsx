@@ -1906,7 +1906,7 @@ export function Simulation({ active = true }) {
         throw new Error(result?.error || `Simulation failed (HTTP ${res.status})`);
       }
 
-      setSimResult(result);
+      setSimResult({ ...result, submittedPdbId: requestBody.pdbid });
 
     } catch (err) {
       if (err.name === 'AbortError') {
@@ -1974,7 +1974,7 @@ export function Simulation({ active = true }) {
       if (!result || result.status === 'failed') {
         throw new Error(result?.details || 'DiffDock returned no usable pose');
       }
-      setDiffDockResult(result);
+      setDiffDockResult({ ...result, submittedPdbId: requestBody.protein });
       showMessage('DiffDock simulation completed successfully!');
     } catch (err) {
       if (err.name === 'AbortError') {
@@ -1993,7 +1993,7 @@ export function Simulation({ active = true }) {
     if (!active || !simResult || simHandoffRef.current === simResult) return;
     if (simResult && simResult.simulationKey) {
       simHandoffRef.current = simResult;
-      const pdbLabel = normalizePdbId(simPdbId);
+      const pdbLabel = normalizePdbId(simResult.submittedPdbId);
       // Show the public RCSB entry (waters, crystal ligands, default assembly)
       // in Molstar. Docking still used the stripped receptor; Download Sanitized
       // PDB remains the prepared file from /api/sanitizedpdb.
@@ -2002,7 +2002,7 @@ export function Simulation({ active = true }) {
       // Match the legacy result handoff: the reduced SDF supplies the clickable
       // SMILES/score rows, while the selected pose is fetched separately below.
       const sdfUrl = API_CONFIG.buildApiUrl(`/sanitizedminimalsdf/${simResult.simulationKey}`);
-      const pdbName = `PDB ${pdbLabel || String(simPdbId).trim().toUpperCase()} · Simulation result`;
+      const pdbName = `PDB ${pdbLabel || String(simResult.submittedPdbId).trim().toUpperCase()} · Simulation result`;
       
       // Store URLs, navigate, and only THEN look up the IP.
       //
@@ -2057,7 +2057,7 @@ export function Simulation({ active = true }) {
         markViewerHandoff();
         const handoffParams = new URLSearchParams({
           simulation: simResult.simulationKey,
-          pdb: String(simPdbId || '').trim(),
+          pdb: String(simResult.submittedPdbId || '').trim(),
         });
         navigate(`/dashboard/molstar3d?${handoffParams.toString()}`);
 
@@ -2091,7 +2091,7 @@ export function Simulation({ active = true }) {
       diffDockHandoffRef.current = diffDockResult;
       // Store DiffDock result data in localStorage for the molecule viewer
       localStorage.setItem('diffdock_result', JSON.stringify(diffDockResult));
-      localStorage.setItem('diffdock_pdb_id', diffDockPdbId);
+      localStorage.setItem('diffdock_pdb_id', diffDockResult.submittedPdbId);
       localStorage.setItem('diffdock_ligand_id', diffDockSubmittedLigandRef.current);
       localStorage.setItem('diffdock_timestamp', new Date().toISOString());
       
@@ -2113,7 +2113,7 @@ export function Simulation({ active = true }) {
       }
       // Name the Molstar tree entry after the receptor. Without this the iframe falls
       // back to a blob URL / host label (e.g. app.pyxis…) instead of 44HP.
-      const pdbLabel = String(diffDockPdbId || '').trim().toUpperCase();
+      const pdbLabel = String(diffDockResult.submittedPdbId || '').trim().toUpperCase();
       if (pdbLabel) {
         localStorage.setItem('molstar_pdb_name', `PDB ${pdbLabel} · DiffDock`);
       }
@@ -2142,7 +2142,7 @@ export function Simulation({ active = true }) {
       markViewerHandoff();
       navigate('/dashboard/molstar3d?diffdock=1');
     }
-  }, [active, diffDockResult, diffDockPdbId, diffDockLigandId, navigate]);
+  }, [active, diffDockResult, navigate]);
 
   // Only the retired catalog used IP-based prices. Owned offers use shopCurrency().
   useEffect(() => {
@@ -3251,7 +3251,7 @@ export function Simulation({ active = true }) {
           </label>
           </div>
         </div>
-        {(['stock', 'both', 'real', 'virtual'].includes(searchSource) || isMultiSource(searchSource)) && topMolecules.length > 0 && (
+        {!user?.demo && (['stock', 'both', 'real', 'virtual'].includes(searchSource) || isMultiSource(searchSource)) && topMolecules.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-700">
             <p className="min-w-0 flex-1 text-xs text-slate-500 dark:text-slate-400">
               <span className="mr-2 text-sm font-semibold text-slate-900 dark:text-slate-50">{selectedMolecules.size} selected</span>

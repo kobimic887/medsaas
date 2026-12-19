@@ -6,6 +6,7 @@ import { DashboardNavbar } from "@/widgets/layout/dashboard-navbar";
 import { Footer } from "@/widgets/layout/footer";
 import routes from "@/routes";
 import { useMaterialTailwindController, MaterialTailwindControllerProvider } from "@/context";
+import { useAuth } from "@/context/auth";
 import { PyxisAdminProvider } from "@/context/pyxisAdmin";
 import { useBranding } from "@/hooks/useBranding";
 import { SkipLink } from "@/components/SkipLink";
@@ -48,8 +49,12 @@ class DashboardErrorBoundary extends React.Component {
   }
 }
 
-function DashboardRouteBoundary({ children }) {
+function DashboardRouteBoundary({ children, path }) {
+  const { user } = useAuth();
   const { pathname } = useLocation();
+  if (user?.demo && ['/review-order', '/compound-orders'].includes(path)) {
+    return <p className="p-6">Sign in with a personal account to review purchases and view orders.</p>;
+  }
   return <DashboardErrorBoundary key={pathname}>{children}</DashboardErrorBoundary>;
 }
 
@@ -155,7 +160,7 @@ function DashboardShell() {
                       // dropped connection — still lands in the reload prompt rather than
                       // on a white screen.
                       element={
-                        <DashboardRouteBoundary>
+                        <DashboardRouteBoundary path={path}>
                           <Suspense fallback={<RouteFallback />}>{element}</Suspense>
                         </DashboardRouteBoundary>
                       }

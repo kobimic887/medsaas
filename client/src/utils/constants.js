@@ -14,6 +14,8 @@ import {
   isTokenUnexpired,
   resetTokenValidationCache,
 } from './authSession.js';
+import { IS_STAGING_BUILD } from './appEnv.js';
+import { scopedStorageKey } from './storageNamespace.js';
 import { clearCommandPaletteStorage, takeQueuedHomeSearchFocus } from './commandPaletteStorage.js';
 import { clearResultViewStorage } from './resultViewStorage.js';
 import { clearSessionHandoffQueues } from './sessionQueues.js';
@@ -55,6 +57,20 @@ export const clearTabPrivateStorage = () => {
 export const clearSessionClientStorage = () => {
   clearViewerStorage();
   clearCommandPaletteStorage();
+  try {
+    localStorage.removeItem('moleculeCart');
+    localStorage.removeItem('compoundCheckoutAttempt');
+    // Storage.key returns raw names even when staging wraps removeItem.
+    const prefix = scopedStorageKey('compoundOrderCart:', IS_STAGING_BUILD);
+    const snapshots = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix)) snapshots.push(key.slice(prefix.length));
+    }
+    for (const id of snapshots) localStorage.removeItem(`compoundOrderCart:${id}`);
+  } catch {
+    // Restricted browser storage must not prevent logout.
+  }
   clearTabPrivateStorage();
 };
 

@@ -27,6 +27,9 @@ ensureMongoConnected → authenticateToken → requireActiveUser → [consumeSim
 
 - Admin-only surfaces (e.g. some checkout): `requireCompanyAdmin` instead of
   or after `requireActiveUser` when that is the existing pattern.
+- Billing and compound orders require `requirePrivateBillingAccount` after
+  active-user or admin checks. Both demo JWTs and the configured shared demo
+  username must get 403, even when the backing account has an owner role.
 - Worker callbacks with shared secrets: **403** on bad secret, never 401
   (example: ADMET callback) so the SPA does not log the user out.
 
@@ -59,6 +62,15 @@ Never return same-origin **401** for authorization or upstream credential failur
    Regression: `bun server/test/credit-refund.test.mjs` (real HTTP disconnect).
 6. Do not add new tenant or billing products unless the user explicitly asks.
 
+- Keep the Stripe checkout receipt in `creditedCheckoutKeys` atomic with the credit
+  increment. Exclude it and `lastStripeSessionId` from public user responses.
+  Paid compound retries may fill missing addresses from the same verified session.
+  Preserve recorded destinations and show the order-time row ID to staff because
+  different compounds can share a display code.
+- History checks saved ADMET results with `?readOnly=1` after ownership checks.
+  Never enqueue work on refresh. Ship `server/utils/dockingArtifacts.js` with
+  the server and demo router. Ligand identifiers are case-sensitive and viewer
+  results must keep the submitted receptor even when the form changes.
 ## Plan checkout
 
 Use `PLAN_CATALOG`, `getPlan`, and `buildPlanCheckoutSessionParams` from

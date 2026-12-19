@@ -32,6 +32,7 @@
 // here — no separate approved database exists, and production Atlas is
 // off-limits — so the UI labels history as demo-only.
 
+import { reduceToMinimalSdf, extractSpecificSdfBlock } from "../utils/dockingArtifacts.js";
 import { checkDockingResponse, dockingFailureResponse } from "../utils/diffdockResult.js";
 import { Router } from "express";
 import jwt from "jsonwebtoken";
@@ -125,54 +126,6 @@ function demoSimulationKey() {
     Math.random().toString(36).charAt(2)
   ).join("");
   return key || "k".repeat(12); // Math.random edge fallback; matches prod length/characters
-}
-
-// --- SDF helpers, mirroring the production /api/sanitized* handlers ----------
-function reduceToMinimalSdf(sdf) {
-  const sdfBlocks = String(sdf || "").split("$$$$");
-  const smilesMap = {};
-  sdfBlocks.forEach((block) => {
-    const lines = block.split("\n");
-    let smiles = null;
-    let score = null;
-    lines.forEach((line) => {
-      if (line.startsWith(">  <smiles>")) {
-        smiles = lines[lines.indexOf(line) + 1]?.trim();
-      }
-      if (line.startsWith(">  <SCORE>")) {
-        score = parseFloat(lines[lines.indexOf(line) + 1]?.trim());
-      }
-    });
-    if (smiles) {
-      if (!(smiles in smilesMap) || (score !== null && score < smilesMap[smiles].score)) {
-        smilesMap[smiles] = { block, score };
-      }
-    }
-  });
-  const reducedSDF =
-    Object.values(smilesMap).map((obj) => obj.block.trim()).join("\n$$$$\n") + "\n$$$$\n";
-  return reducedSDF;
-}
-
-function extractSpecificSdfBlock(sdf, smiles) {
-  const sdfBlocks = String(sdf || "").split("$$$$");
-  const wanted = String(smiles || "").trim().toLowerCase();
-  for (const block of sdfBlocks) {
-    const lines = block.split("\n");
-    for (let i = 0; i < lines.length; i += 1) {
-      const header = lines[i].toLowerCase();
-      if (
-        header.startsWith(">  <smiles_string>") ||
-        header.startsWith(">  <smiles>")
-      ) {
-        const blockSmiles = lines[i + 1]?.trim();
-        if (blockSmiles && blockSmiles.toLowerCase() === wanted) {
-          return block.trim();
-        }
-      }
-    }
-  }
-  return null;
 }
 
 const DEMO_IDENTITY = Object.freeze({

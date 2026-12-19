@@ -39,6 +39,10 @@ Viewer TTL expiry calls `clearViewerStorage()` only (verified by
 `clearSessionClientStorage()` / `clearTabPrivateStorage()`) clear Spotlight
 recents, pinned baselines, and handoff queues.
 
+On auth cleanup clear the cart, checkout attempt and order snapshots in this
+build only. Storage.key returns raw names on staging. Keep shared demo accounts
+out of billing and orders. Run `test:viewer-handoff` and server `test:pyxis-admin`.
+
 For startup changes run `test:staging-build` for the shared JavaScript budget.
 Check the shared and Home budgets. Keep the dashboard shell independent of
 Material Tailwind, import `MainNavbar`/`Footer` directly (not layout barrel),

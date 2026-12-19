@@ -441,6 +441,10 @@ async function main() {
     const smilesTagCount = (minimal.match(/>  <smiles>/g) || []).length;
     check('minimal sdf dedupes to unique smiles', r.status === 200 && smilesTagCount === 2, `tags=${smilesTagCount} ${minimal.slice(0, 200)}`);
     check('minimal sdf keeps the best score (-6.3 not -5.0)', minimal.includes('-6.3') && !minimal.includes('-5.0'), minimal.slice(0, 200));
+    r = await api('GET', `/api/sanitizedspecificsdf/${simulationKey}/${encodeURIComponent('CC(=O)O')}`, { token: demoToken });
+    check('specific download matches the best displayed row', r.status === 200 && r.text.includes('-6.3') && !r.text.includes('-5.0'), r.text.slice(0, 120));
+    r = await api('GET', `/api/sanitizedspecificsdf/${simulationKey}/cco`, { token: demoToken });
+    check('specific download never substitutes a different case', r.status === 404, `got ${r.status}`);
     r = await api('GET', `/api/sanitizedspecificsdf/${simulationKey}/${encodeURIComponent('CCO')}`, { token: demoToken });
     check('specific-smiles sdf block returned', r.status === 200 && r.text.includes('CCO') && r.text.includes('-4.1'), `got ${r.status} ${r.text.slice(0, 120)}`);
     r = await api('GET', `/api/sanitizedspecificsdf/${simulationKey}/${encodeURIComponent('nope')}`, { token: demoToken });

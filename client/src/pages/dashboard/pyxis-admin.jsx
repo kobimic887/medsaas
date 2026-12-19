@@ -364,7 +364,7 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
                     <div className="font-medium text-slate-900 dark:text-slate-100">{item.code}</div>
                     {item.source && (
                       <div className="text-xs text-slate-500 dark:text-slate-400">
-                        {collectionLabel(item.source)}
+                        {collectionLabel(item.source)}{item.rowId && ` · Order-time row ${item.rowId}`}
                       </div>
                     )}
                   </td>
@@ -397,6 +397,11 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
+        {order.paymentStatus === "paid" && [order.billing, order.shipping].some((address) => !address?.line1 || !address.country) && (
+          <p role="alert" className="sm:col-span-2 font-medium text-amber-900 dark:text-amber-200">
+            Address details are incomplete. Confirm billing and delivery details before fulfillment.
+          </p>
+        )}
         <AddressBlock title="Billing address" address={order.billing} />
         <AddressBlock title="Shipping address" address={order.shipping} />
       </div>

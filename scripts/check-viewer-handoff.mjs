@@ -12,6 +12,8 @@ const server = readFileSync(path.join(root, 'server/index.js'), 'utf8');
 const memory = new Map();
 const sessionMemory = new Map();
 globalThis.localStorage = {
+  get length() { return memory.size; },
+  key: (i) => Array.from(memory.keys())[i],
   getItem: (key) => (memory.has(key) ? memory.get(key) : null),
   setItem: (key, value) => { memory.set(key, String(value)); },
   removeItem: (key) => { memory.delete(key); },
@@ -64,8 +66,14 @@ const clearViewerPreservesRecentsAndBaselines =
 localStorage.setItem('user_info', JSON.stringify({ username: 'alice' }));
 localStorage.setItem('access_token', 'tok');
 localStorage.setItem('molstar_simulation_key', 'sim-abc');
+const checkoutKeys = ['moleculeCart', 'compoundCheckoutAttempt', 'compoundOrderCart:one', 'compoundOrderCart:two'];
+for (const key of checkoutKeys) localStorage.setItem(key, 'private');
+localStorage.setItem('pxstg__compoundOrderCart:one', 'staging');
 clearAuthStorage();
 const authLifecycleClearsAll =
+  checkoutKeys.every((key) => localStorage.getItem(key) === null)
+  && localStorage.getItem('pxstg__compoundOrderCart:one') === 'staging'
+  &&
   localStorage.getItem('molstar_simulation_key') === null
   && localStorage.getItem(RECENT_PAGES_STORAGE_KEY) === null
   && sessionStorage.getItem(RESULT_BASELINE_STORAGE_KEY) === null
@@ -92,7 +100,7 @@ const checks = [
   ['simulation handoff names the PDB',
     parent.includes("'molstar_pdb_name'")
       && frame.includes('proteinName')
-      && simulation.includes('PDB ${pdbLabel || String(simPdbId).trim().toUpperCase()} · Simulation result')
+      && simulation.includes('PDB ${pdbLabel || String(simResult.submittedPdbId).trim().toUpperCase()} · Simulation result')
       && parent.includes('PDB ${pdbLabel} · Simulation result')
       && !parent.includes('Simulation result · ${simulationParam}')],
   ['DiffDock handoff names protein and ligand',

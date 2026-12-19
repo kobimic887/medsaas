@@ -12,6 +12,7 @@ function matches(row, filter) {
   return Object.entries(filter).every(([key, value]) => {
     if (key === '$or') return value.some((entry) => matches(row, entry));
     if (value && typeof value === 'object' && '$ne' in value) return row[key] !== value.$ne;
+    if (value && typeof value === 'object') return JSON.stringify(row[key]) === JSON.stringify(value);
     return value === null ? row[key] == null : row[key] === value;
   });
 }
@@ -147,6 +148,14 @@ try {
   const completed = await request(`/orders/${saved._id}?session_id=${session.id}`);
   ok(completed.body.order.status === 'paid' && completed.body.order.shipping.address.country === 'IL', 'Stripe-verified return reconciles payment and shipping');
   const paidAt = records.get(saved._id).paidAt.toISOString();
+  await handleCompoundShopSession({
+    ...session,
+    customer_details: { address: { country: 'IL', line1: 'Billing street' } },
+    shipping_details: { address: { country: 'IL', line1: 'Different destination' } },
+  }, { orders });
+  const enriched = records.get(saved._id);
+  ok(enriched.customer.address.line1 === 'Billing street' && enriched.customer.email === 'alice@example.test'
+    && enriched.shipping.address.line1 === '1 Main St', 'verified paid retry fills missing billing without replacing contacts or shipping');
   offersExpired = true;
   const callsBeforePaidRetry = createCalls;
   const paidRetry = await request('/checkout', firstBody);

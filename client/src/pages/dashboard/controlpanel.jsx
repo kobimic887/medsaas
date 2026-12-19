@@ -41,7 +41,7 @@ const ALERT_TONES = {
   blue: "bg-blue-500",
 };
 
-const score = (value) => (value ? value.toFixed(3) : "N/A");
+const score = (value) => (Number.isFinite(value) ? value.toFixed(3) : "N/A");
 
 function Notice({ tone, className = "", children }) {
   return (
@@ -368,16 +368,24 @@ export function ControlPanel() {
   };
 
   // Function to fetch ADMET data from API
-  const fetchAdmetData = async (simulationId) => {
+  const fetchAdmetData = async (simulationId, readOnly = false) => {
     const token = getAuthToken();
     if (!token) return;
     admetControllerRef.current?.abort();
     const controller = new AbortController();
     admetControllerRef.current = controller;
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      if (admetControllerRef.current === controller && getAuthToken() === token) {
+        setAdmetData({ error: "Request timed out. Check again for saved results." });
+        setAdmetLoading(false);
+      }
+    }, CONTROL_PANEL_FETCH_TIMEOUT_MS);
     try {
       setAdmetLoading(true);
+      setShowAdmetPopup(true);
       setCurrentSimulationId(simulationId);
-      const response = await fetch(API_CONFIG.buildApiUrl(`/simulation/${simulationId}/admet`), {
+      const response = await fetch(API_CONFIG.buildApiUrl(`/simulation/${encodeURIComponent(simulationId)}/admet${readOnly ? "?readOnly=1" : ""}`), {
         signal: controller.signal,
         headers: {
           Authorization: `Bearer ${token}`,
@@ -404,6 +412,7 @@ export function ControlPanel() {
       setAdmetData({ error: err.message });
       setShowAdmetPopup(true);
     } finally {
+      window.clearTimeout(deadline);
       if (admetControllerRef.current === controller) {
         admetControllerRef.current = null;
         if (getAuthToken() === token) setAdmetLoading(false);
@@ -709,7 +718,12 @@ export function ControlPanel() {
                 <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
                   ADMET Properties
                 </h5>
-                <CloseButton onClick={() => setShowAdmetPopup(false)} />
+                <CloseButton onClick={() => {
+                  admetControllerRef.current?.abort();
+                  admetControllerRef.current = null;
+                  setAdmetLoading(false);
+                  setShowAdmetPopup(false);
+                }} />
               </div>
               
               <div className="mb-4">
@@ -742,14 +756,14 @@ export function ControlPanel() {
                   {/* Molecular Properties */}
                   <AdmetCard title="Molecular Properties">
                     <div className="space-y-2">
-                      <AdmetRow label="Molecular Weight:" value={admetData.admet.molecular_weight || 'N/A'} />
-                      <AdmetRow label="LogP:" value={admetData.admet.logP || 'N/A'} />
-                      <AdmetRow label="TPSA:" value={admetData.admet.tpsa || 'N/A'} />
-                      <AdmetRow label="H-Bond Acceptors:" value={admetData.admet.hydrogen_bond_acceptors || 'N/A'} />
-                      <AdmetRow label="H-Bond Donors:" value={admetData.admet.hydrogen_bond_donors || 'N/A'} />
-                      <AdmetRow label="Lipinski:" value={admetData.admet.Lipinski || 'N/A'} />
+                      <AdmetRow label="Molecular Weight:" value={admetData.admet.molecular_weight ?? 'N/A'} />
+                      <AdmetRow label="LogP:" value={admetData.admet.logP ?? 'N/A'} />
+                      <AdmetRow label="TPSA:" value={admetData.admet.tpsa ?? 'N/A'} />
+                      <AdmetRow label="H-Bond Acceptors:" value={admetData.admet.hydrogen_bond_acceptors ?? 'N/A'} />
+                      <AdmetRow label="H-Bond Donors:" value={admetData.admet.hydrogen_bond_donors ?? 'N/A'} />
+                      <AdmetRow label="Lipinski:" value={admetData.admet.Lipinski ?? 'N/A'} />
                       <AdmetRow label="QED:" value={score(admetData.admet.QED)} />
-                      <AdmetRow label="Stereo Centers:" value={admetData.admet.stereo_centers || 'N/A'} />
+                      <AdmetRow label="Stereo Centers:" value={admetData.admet.stereo_centers ?? 'N/A'} />
                     </div>
                   </AdmetCard>
 
@@ -810,7 +824,15 @@ export function ControlPanel() {
                   </AdmetCard>
                 </div>
               ) : (
-                <p className="block antialiased font-sans text-base font-light leading-relaxed text-gray-700">Calculating...</p>
+                <Notice tone={admetData?.processing?.status === "error" ? "red" : "blue"}>
+                  <span role="status">{admetData?.processing?.message || "No saved result yet."}</span>
+                </Notice>
+              )}
+              {!admetLoading && !admetData?.admet && (
+                <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                  onClick={() => fetchAdmetData(currentSimulationId, true)}>
+                  Check for saved results
+                </button>
               )}
             </div>
           </div>

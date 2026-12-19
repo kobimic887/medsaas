@@ -25,9 +25,21 @@ when a path or trap moves.
   neither response `finish` nor `close` after a disconnect. Request `close` is not
   a disconnect signal. Preserve `/api/simulation`'s `refundOnDisconnect: false`
   because its results are cached; explicit refunds clear the charge flag first.
+- Keep the Stripe checkout receipt in `creditedCheckoutKeys` atomic with the credit
+  increment. Exclude it and `lastStripeSessionId` from public user responses.
+  Paid compound retries may fill missing addresses from the same verified session.
+  Preserve recorded destinations and show the order-time row ID to staff because
+  different compounds can share a display code.
+- History checks saved ADMET results with `?readOnly=1` after ownership checks.
+  Never enqueue work on refresh. Ship `server/utils/dockingArtifacts.js` with
+  the server and demo router. Ligand identifiers are case-sensitive and viewer
+  results must keep the submitted receptor even when the form changes.
 - Credits are granted server-side from the Stripe webhook, never from the client.
   Credit packs are one-time purchases. Both plan checkout routes must use
   `server/utils/planCheckout.js`; do not duplicate the catalog or restore recurring billing.
+- Demo JWTs and the shared `DEMO_USERNAME` account cannot use billing or
+  compound orders (403). Clear carts, checkout attempts and order snapshots
+  on logout, session expiry or account switch, preserving the other build's storage.
 - Company branding and role checks are server-owned. Do not trust client-only enforcement.
 - `ALLOW_PUBLIC_SIGNUP=true` creates a private, single-member customer company
   with 50 signup credits, never joining by name. The 4-credit Trial is separate.
