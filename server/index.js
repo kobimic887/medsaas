@@ -42,6 +42,8 @@ import { FoldMongoStore } from './utils/foldMongoStore.js';
 import { createFoldingHistoryRouter } from './routes/foldingHistory.js';
 import { createCompoundSearchesRouter } from './routes/compoundSearches.js';
 import { CompoundSearchStore } from './utils/compoundSearchStore.js';
+import { createWorkspaceRouter } from './routes/workspace.js';
+import { MongoWorkspaceStore } from './utils/workspaceStore.js';
 import { completeNvidiaFoldResponse, hasFoldCoordinates } from './utils/nvidiaFoldResponse.js';
 import { configuredDiffDockPoseCount, completedDiffDockResult, resolveDiffDockUrl, resolveDockingUrl, persistedLigandServiceConfig, completedDockingResult, checkDockingResponse, dockingFailureResponse, diffDockFailureResponse } from './utils/diffdockResult.js';
 import {
@@ -785,6 +787,14 @@ if (!DEMO_MODE) {
   // Home search history: one entry per owner and distinct collection/type/query.
   app.use('/api/compound-searches', createCompoundSearchesRouter({
     store: new CompoundSearchStore(() => client.db().collection('compound_searches')),
+    middleware: [ensureMongoConnected, authenticateToken, requireActiveUser],
+  }));
+  // Workspace projects + saved result sets (user AND company scoped).
+  app.use('/api/workspace', createWorkspaceRouter({
+    store: new MongoWorkspaceStore(
+      () => client.db().collection('workspace_projects'),
+      () => client.db().collection('workspace_sets'),
+    ),
     middleware: [ensureMongoConnected, authenticateToken, requireActiveUser],
   }));
 }

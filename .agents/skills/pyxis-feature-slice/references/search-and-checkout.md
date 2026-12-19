@@ -92,6 +92,83 @@ proof, plus `test:simulation-search` for the integrated selection handlers.
   “Search without AI” explicitly chooses the deterministic path; AI errors do
   not silently switch modes. See `docs/DATA-OPEN-COMPOUNDS.md`.
 
+## Interactive result views, charts and annotated reports
+
+`client/src/pages/dashboard/simulation/` (`ResultTables.jsx`, `ResultToolbar.jsx`,
+`ResultCells.jsx`, `ResultCharts.jsx`, `ResultReportModal.jsx`,
+`resultTableColumns.js`, `resultAnalytics.js`, `resultReport.js`,
+`useResultDescriptors.js`) layers client-side sorting, configurable columns,
+numeric/collection filters, lazy-loaded SVG charts/comparisons, and standalone
+annotated reports over loaded Home rows without server changes or Material
+Tailwind / ApexCharts dependencies:
+
+- **Columns and owned-table guard:** column visibility and order persist per table
+  family in `localStorage` via `getItem`/`setItem` only. Owned tables (`stock`,
+  `both`, `real`, `virtual`, `multi:*`) strictly omit `formula`, `mw`, and
+  `smiles` across defaults, presets, sanitized storage, and exported reports;
+  exact structure previews remain on identifier triggers.
+- **Sorting, filters and row identities:** numeric/collection filters and 3-state
+  sorts run over all loaded `visibleSmartsIndices` (not just the rendered batch),
+  never coerce missing/unparseable values to zero, sort missing values last in
+  both directions, and preserve original server row indices (`idx`) for SMARTS
+  annotations, docking, pack offers, and saved sets. Active numeric/collection
+  filters pause scroll auto-pagination (matching SMARTS).
+- **Parent integration (`simulation.jsx`):** `onFilteredIndicesChange` binds
+  filtered/sorted indices to the exact `(topMolecules, visibleSmartsIndices)`
+  snapshot with equality bail-out (no stale counts or render loops). The main
+  Results count, "No more results" count, and the single main "Download CSV"
+  action follow `displayedIndices` (no duplicate CSV button in the toolbar; the
+  report modal shares the same export handler). Filtered select-all calls
+  `onSelectIndices` via `selectVisibleSmartsRows`, preserving hidden selections
+  and query text.
+- **Charts, comparisons and reports:** `ResultCharts` and `ResultReportModal`
+  are `React.lazy()` chunks hydrated on demand. Report provenance comes from the
+  executed search (`resultQuery` / `ownedSearchSummary`), never unsent form edits.
+  HTML reports are standalone, print-ready, script-free, and strictly HTML-escaped.
+- **Privacy across sign-out and `/staging/`:** report drafts stay in React state
+  only (reset on new search, collection, or account change; modal closes when
+  Home is hidden). Pinned comparison baselines (`sessionStorage` key
+  `pyxis.home.comparisonBaseline.v1` via `client/src/utils/resultViewStorage.js`)
+  are owner-scoped (`companyId::username`), cleared by `clearViewerStorage()` on
+  `AuthContext.logout()`, `DashboardNavbar` sign-out, 401 `clearAuthStorage()`,
+  and account switches, and isolated on `/staging/` via `Storage.prototype`
+  namespacing (`pxstg__`).
+
+Run `bun run test:result-views` (`npm run test:result-views:node`) alongside
+`test:simulation-search`, `test:workspace-ui`, and `test:staging-build`.
+
+## Projects and saved sets
+
+History has two kinds of saved search. "Compound searches" are recorded
+automatically. Saved sets are named by the researcher on Home (Save set / Save
+search), optionally grouped into projects with a note and links. Client:
+`client/src/utils/savedSets.js`, `workspaceApi.js` and `client/src/components/workspace/`.
+Server: `server/routes/workspace.js`, `server/utils/workspace.js` (validation),
+`workspaceStore.js` (Atlas) and `workspaceDemoStore.js` (demo, lost on restart).
+Ship all four server files; startup imports them.
+
+- Every read and write requires both user and company. Another owner's record is 404.
+  Limits are 200 projects and 500 sets per owner; reaching one is 409, never pruning.
+  A project with sets cannot be deleted (409).
+- A set stores the search that returned the visible rows, not later form edits, and
+  up to 500 checked rows as `{ id, collection }`. Prices, offers, scores and result
+  structures are never stored; reopening shows current data.
+- Index row IDs change when an index is rebuilt and codes can repeat. `query.rowChecks`
+  therefore holds a 7-character check of code plus exact structure for every row
+  (ChEMBL: ID only). Reopen selects a row only when its check matches; a changed or
+  unverifiable row is reported and left unselected. Do not match by code alone.
+- The server bounds a query to 100 keys per object, 200 entries per array, 2,000
+  characters per text and 20,000 bytes. Checks and codes are stored as chunked arrays,
+  never one key per row. `planSet` applies the same bounds before the request. Codes
+  (`query.rowLabels`) are display-only and may be omitted whole, which the dialog
+  states. Rows, checks and queries are never cut: an oversized save is refused.
+  Change both files together if a bound moves.
+- "Load search only" refills the form without running. "Run and reopen" is the only
+  action that runs a search by itself, once, and any user change supersedes it. It
+  pages to the saved depth (at most 19 pages of 50) before reporting a row as not found.
+
+`test:workspace-ui` sends real client payloads through the server validator.
+
 ## No supplier catalog dependence
 
 `server/utils/catalogAccessPolicy.js` retires supplier catalog namespaces and

@@ -1,0 +1,41 @@
+/* Scoped styles for Pyxis Home interactive result views, charts, and print fallback. */
+
+.pyxis-result-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.pyxis-result-chart-bar {
+  transition: opacity 140ms ease, filter 140ms ease;
+}
+
+.pyxis-result-chart-bar:hover,
+.pyxis-result-chart-bar:focus-visible {
+  opacity: 1;
+  filter: brightness(1.08);
+  outline: none;
+}
+
+.pyxis-result-chart-point {
+  transition: r 120ms ease, opacity 120ms ease;
+}
+
+.pyxis-result-chart-point:focus-visible {
+  outline: 2px solid rgb(var(--brand-500));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pyxis-result-chart-bar,
+  .pyxis-result-chart-point {
+    transition: none;
+  }
+}
+
+@media print {
+  .pyxis-no-print {
+    display: none !important;
+  }
+}

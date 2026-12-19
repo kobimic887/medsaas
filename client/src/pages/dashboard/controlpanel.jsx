@@ -10,6 +10,9 @@ import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { HISTORY_BATCH, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
 import { LinkFragmentHistory } from "@/components/LinkFragmentHistory";
 import { SearchHistory, queueSavedSearchRestore } from "@/components/SearchHistory";
+import { queueSetReopen } from "@/utils/savedSets";
+
+const WorkspacePanel = React.lazy(() => import("@/components/workspace/WorkspacePanel"));
 
 const CONTROL_PANEL_FETCH_TIMEOUT_MS = 15_000;
 
@@ -381,6 +384,18 @@ export function ControlPanel() {
 
   return (
     <div className="mt-12">
+      <React.Suspense fallback={<p role="status" className="mb-8 text-sm text-slate-600 dark:text-slate-300">Loading projects and saved sets…</p>}>
+        <WorkspacePanel
+          onRestore={(query) => {
+            queueSavedSearchRestore(query);
+            navigate("/dashboard/simulation");
+          }}
+          onReopen={(set) => {
+            queueSetReopen(set);
+            navigate("/dashboard/simulation");
+          }}
+        />
+      </React.Suspense>
       <SearchHistory
         variant="page"
         onRestore={(entry) => {

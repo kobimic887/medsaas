@@ -179,6 +179,33 @@ async function main() {
     r = await api('POST', '/api/validate-token', { token: demoToken });
     check('validate-token accepts demo token', r.status === 200 && r.json?.valid === true, JSON.stringify(r.json));
 
+    // Workspace projects + sets are backed by the in-process demo store.
+    r = await api('POST', '/api/workspace/projects', { token: demoToken, body: { name: '  Demo panel  ', note: 'Demo note', links: [{ label: 'Home', url: '/dashboard/simulation' }], price: 5 } });
+    check('workspace project create 201 {project}', r.status === 201 && r.json?.project?.name === 'Demo panel' && r.json?.project?.links?.length === 1, `got ${r.status} ${r.text.slice(0, 80)}`);
+    const demoProject = r.json?.project;
+    r = await api('POST', '/api/workspace/sets', { token: demoToken, body: { name: 'Demo set', projectId: demoProject?.id, query: { source: 'stock', queries: ['CCO'], price: 7, offers: [] }, rows: [{ id: 'A 1', collection: 'stock' }, { id: 'A 1', collection: 'stock' }] } });
+    check('workspace set create 201 {set} (rows deduped, prices stripped)', r.status === 201 && r.json?.set?.rows?.length === 1 && r.json?.set?.query?.price === undefined && r.json?.set?.query?.offers === undefined && r.json?.set?.projectId === demoProject?.id, `got ${r.status} ${r.text.slice(0, 80)}`);
+    const demoSet = r.json?.set;
+    r = await api('DELETE', `/api/workspace/projects/${demoProject?.id}`, { token: demoToken });
+    check('workspace project with sets cannot be deleted (409)', r.status === 409 && r.json?.code === 'WORKSPACE_PROJECT_NOT_EMPTY', `got ${r.status} ${r.text.slice(0, 80)}`);
+    r = await api('GET', `/api/workspace/sets/${demoSet?.id}`, { token: demoToken });
+    check('workspace set survives blocked project delete', r.status === 200 && r.json?.set?.id === demoSet?.id);
+    const demoPeer = DEMO_JWT(DEMO_SECRET, { userId: 'staging-peer-2', username: 'peer-2' });
+    r = await api('GET', `/api/workspace/projects/${demoProject?.id}`, { token: demoPeer });
+    check('workspace project is private to its owner (404 peer)', r.status === 404, `got ${r.status}`);
+    r = await api('GET', '/api/workspace/sets', { token: demoPeer });
+    check('workspace sets list is owner-scoped (empty peer)', r.status === 200 && Array.isArray(r.json?.sets) && r.json.sets.length === 0, JSON.stringify(r.json).slice(0, 80));
+    r = await api('POST', '/api/workspace/sets', { token: demoPeer, body: { name: 'Foreign', projectId: demoProject?.id, query: { q: 'x' } } });
+    check('foreign project assignment refused (400)', r.status === 400 && r.json?.code === 'WORKSPACE_PROJECT_NOT_FOUND', `got ${r.status} ${r.text.slice(0, 80)}`);
+    r = await api('POST', '/api/workspace/sets', { token: demoToken, body: { name: 'Empty', rows: [], query: {} } });
+    check('empty set refused (400)', r.status === 400 && r.json?.code === 'WORKSPACE_SET_EMPTY', `got ${r.status} ${r.text.slice(0, 80)}`);
+    r = await api('GET', '/api/workspace/projects');
+    check('workspace without a token -> 401', r.status === 401, `got ${r.status}`);
+    r = await api('DELETE', `/api/workspace/sets/${demoSet?.id}`, { token: demoToken });
+    check('workspace set delete {ok:true}', r.status === 200 && r.json?.ok === true);
+    r = await api('DELETE', `/api/workspace/projects/${demoProject?.id}`, { token: demoToken });
+    check('workspace project delete {ok:true} after set removed', r.status === 200 && r.json?.ok === true);
+
     // --- 2. Fixture prediction ----------------------------------------------
     console.log('\nTest 2 — fixture predict (no outbound provider):');
     r = await api('POST', '/api/openfold3/predict', { token: demoToken, body: foldBody() });

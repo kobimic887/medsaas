@@ -38,6 +38,8 @@ import jwt from "jsonwebtoken";
 import { buildFixtureFoldResponse } from "../utils/foldFixture.js";
 import { demoStore } from "../utils/foldDemoStore.js";
 import { createDemoSimStore } from "../utils/demoSimStore.js";
+import { createWorkspaceRouter } from "./workspace.js";
+import { createWorkspaceDemoStore } from "../utils/workspaceDemoStore.js";
 import { createRetiredCatalogRouter, isRetiredSupplierUrl, refuseRetiredScientificProvider } from "../utils/catalogAccessPolicy.js";
 import {
   buildMacrocycleSimilarityUrl,
@@ -186,6 +188,7 @@ const DEMO_IDENTITY = Object.freeze({
 export function createStagingDemoRouter({ jwtSecret, jwtExpiresIn = "7d" }) {
   const router = Router();
   const simStore = createDemoSimStore();
+  const workspaceStore = createWorkspaceDemoStore();
   // Demo mode has no Mongo connection. Macrocycle reads go only to an
   // explicitly configured search service and the shared resolver checks the
   // dataset name before searching, so older stock rows cannot be mislabeled.
@@ -355,6 +358,11 @@ export function createStagingDemoRouter({ jwtSecret, jwtExpiresIn = "7d" }) {
     res.setHeader("Content-Disposition", `attachment; filename="${safeName}-${blob.name}.${ext}"`);
     res.send(blob.text);
   });
+
+  // ---- Workspace projects + saved result sets (in-process demo storage) -----
+  // Same contract as the Atlas-backed /api/workspace routes; records reset on
+  // restart and stay scoped to the demo identity (user AND company).
+  router.use("/api/workspace", createWorkspaceRouter({ store: workspaceStore, middleware: [demoAuth] }));
 
   // ---- Simulation: catalog browse + search (live read-only Asinex catalog) --
   // Mirrors the production wrapper endpoints so the Simulation page behaves

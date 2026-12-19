@@ -23,7 +23,10 @@ import {
   useState,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/context/auth';
 import { SearchHistory, recordCompoundSearch, takeQueuedSavedSearch } from '@/components/SearchHistory';
+import { ReopenReport } from '@/components/workspace/ReopenReport';
+import { REOPEN_PAGE_SIZE, buildSetDraft, nextReopenStep, takeQueuedSetReopen } from '@/utils/savedSets';
 import { selectVisibleSmartsRows, smartsVisibleIndices } from '@/utils/multiSmarts';
 import { withAppBase } from "@/utils/appEnv";
 import { readShopCart, writeShopCart } from '@/utils/compoundShop';
@@ -42,6 +45,7 @@ const loadResultTables = () => import('./simulation/ResultTables');
 const loadMultiSmartsFilter = () => import('@/components/MultiSmartsFilter');
 const LazyResultTables = lazy(loadResultTables);
 const LazyMultiSmartsFilter = lazy(() => loadMultiSmartsFilter().then((mod) => ({ default: mod.MultiSmartsFilter })));
+const LazySaveSetDialog = lazy(() => import('@/components/workspace/SaveSetDialog'));
 const prefetchResultsUi = () => {
   void loadResultTables().catch(() => {});
   void loadMultiSmartsFilter().catch(() => {});
@@ -178,6 +182,12 @@ function describeUpstreamHttpError(status, statusText = '', bodyHint = '', kind 
 
 
 export function Simulation({ active = true }) {
+  const { user } = useAuth();
+  const resultViewOwnerKey = useMemo(() => {
+    const username = String(user?.username || user?.email || '').trim();
+    const companyId = String(user?.companyId || '').trim();
+    return username || companyId ? `${companyId}::${username}` : '';
+  }, [user?.username, user?.email, user?.companyId]);
   // Popup state for clipboard copy
   const [showClipboardPopup, setShowClipboardPopup] = useState(false);
   // State for toggling simulation inputs
@@ -204,13 +214,56 @@ export function Simulation({ active = true }) {
   const [smartsResult, setSmartsResult] = useState(null);
   const [smartsFiltering, setSmartsFiltering] = useState(false);
   const smartsFilterPausedRef = useRef(false);
-  useEffect(() => { smartsFilterPausedRef.current = smartsFiltering; }, [smartsFiltering]);
   // A completed local check belongs to one exact loaded-row snapshot. A new
   // query/page must never inherit another snapshot's matches or row indices.
   const smartsSnapshot = smartsResult?.rows === topMolecules ? smartsResult : null;
   const visibleSmartsIndices = useMemo(() => smartsVisibleIndices(topMolecules, smartsSnapshot), [topMolecules, smartsSnapshot]);
   const visibleSmartsIndexSet = useMemo(() => new Set(visibleSmartsIndices), [visibleSmartsIndices]);
   const isSmartsRowVisible = (index) => visibleSmartsIndexSet.has(index);
+  // Local numeric/collection filters and sort from ResultTables, strictly bound
+  // to the exact (topMolecules, visibleSmartsIndices) snapshot so stale indices
+  // can never leak across searches, clears, or SMARTS filter changes.
+  const [resultViewState, setResultViewState] = useState(null);
+  const handleFilteredIndicesChange = useCallback((indices, meta) => {
+    setResultViewState((previous) => {
+      const nextHasFilter = Boolean(meta?.hasActiveFilter);
+      const nextHasSort = Boolean(meta?.hasActiveSort);
+      if (
+        previous
+        && previous.rows === meta?.rows
+        && previous.baseIndices === meta?.baseIndices
+        && previous.hasActiveFilter === nextHasFilter
+        && previous.hasActiveSort === nextHasSort
+        && previous.indices.length === indices.length
+        && previous.indices.every((value, i) => value === indices[i])
+      ) {
+        return previous;
+      }
+      return {
+        rows: meta?.rows,
+        baseIndices: meta?.baseIndices,
+        indices,
+        hasActiveFilter: nextHasFilter,
+        hasActiveSort: nextHasSort,
+      };
+    });
+  }, []);
+  useEffect(() => {
+    if (topMolecules.length === 0) {
+      setResultViewState((previous) => (previous === null ? previous : null));
+    }
+  }, [topMolecules.length]);
+  const activeResultView = resultViewState
+    && resultViewState.rows === topMolecules
+    && resultViewState.baseIndices === visibleSmartsIndices
+    ? resultViewState
+    : null;
+  const displayedIndices = activeResultView ? activeResultView.indices : visibleSmartsIndices;
+  const localViewFiltered = Boolean(activeResultView?.hasActiveFilter);
+  const localViewSorted = Boolean(activeResultView?.hasActiveSort);
+  useEffect(() => {
+    smartsFilterPausedRef.current = smartsFiltering || localViewFiltered;
+  }, [smartsFiltering, localViewFiltered]);
   const [topLoading, setTopLoading] = useState(false);
   const [topError, setTopError] = useState("");
 
@@ -264,6 +317,14 @@ export function Simulation({ active = true }) {
   const [lastFromId, setLastFromId] = useState(0); // Track last fromId for pagination
   const [isSearchActive, setIsSearchActive] = useState(false); // Track if search is active
   const [lastSearchQuery, setLastSearchQuery] = useState(""); // Track last search query
+  // The search that returned the visible rows (form edits never change it), the
+  // frozen draft being saved, and a saved set being run and reopened.
+  const [resultQuery, setResultQuery] = useState(null);
+  const [saveDraft, setSaveDraft] = useState(null);
+  const [reopen, setReopen] = useState(null);
+  const [ownedStatusRetry, setOwnedStatusRetry] = useState(0);
+  const lastOpenMethodRef = useRef(null);
+  const restoredOpenUseAiRef = useRef(null);
 
   const [cart, setCart] = useState([]);
   
@@ -297,6 +358,7 @@ export function Simulation({ active = true }) {
     if (!active) {
       setShowClipboardPopup(false);
       setMessage('');
+      setSaveDraft(null);
     }
   }, [active]);
   
@@ -514,7 +576,7 @@ export function Simulation({ active = true }) {
       if (error.name !== 'AbortError') setOwnedSearchStatus((previous) => ({ ...previous, [source]: { state: 'unavailable', available: false, reason: error.message } }));
     });
     return () => controller.abort();
-  }, [searchSource]);
+  }, [searchSource, ownedStatusRetry]);
 
   useEffect(() => {
     openMaxResultsRef.current = openMaxResults;
@@ -724,9 +786,11 @@ export function Simulation({ active = true }) {
           maxResults: data.maxResults,
           minThreshold: data.minThreshold,
         });
-        // Prefer AI when the server says the tool loop is actually enabled.
-        if (data.ai?.enabled) setOpenUseAi(true);
+        // Prefer AI when the server says the tool loop is actually enabled,
+        // unless a restored search chose its mode while this check was pending.
+        if (data.ai?.enabled) setOpenUseAi(restoredOpenUseAiRef.current ?? true);
         else setOpenUseAi(false);
+        restoredOpenUseAiRef.current = null;
       } else {
         setOpenStatus({ state: 'unavailable', reason: data?.reason || 'Open compounds search is not available.' });
       }
@@ -864,6 +928,7 @@ export function Simulation({ active = true }) {
     searchSourceRef.current = nextSource;
     ownedSearchRequestRef.current = null;
     setOwnedSearchSummary(null);
+    setResultQuery(null);
     browseControllerRef.current?.abort();
     searchControllerRef.current?.abort();
     searchControllerRef.current = null;
@@ -1131,6 +1196,7 @@ export function Simulation({ active = true }) {
       return false;
     }
     const rows = openResultsFromPayload(payload);
+    if (!append) lastOpenMethodRef.current = { openUseAi: false, openMaxResults: activeMaxResults };
     if (append) {
       setTopMolecules(prev => [...prev, ...rows]);
     } else {
@@ -1234,6 +1300,7 @@ export function Simulation({ active = true }) {
 
     const allRows = openResultsFromPayload(payload);
     openRankedCacheRef.current = allRows;
+    lastOpenMethodRef.current = { openUseAi: true, openMaxResults: activeMaxResults, ...(instruction ? { openInstruction: instruction } : {}) };
     const pageSize = pageSizeRef.current;
     const pageRows = allRows.slice(0, pageSize);
     setTopMolecules(pageRows);
@@ -1290,17 +1357,20 @@ export function Simulation({ active = true }) {
   // distinct collection + type + queries); a failed save never affects the search.
   const rememberSearch = (source, mode, queries) => {
     if (source === 'asinex' || !queries?.length) return;
+    const settings = {
+      threshold: similarityThresholdRef.current,
+      ...(source === 'stock' ? { fingerprint: stockFingerprintTypeRef.current, metric: stockSimilarityMetricRef.current } : {}),
+      ...(MACROCYCLE_SOURCES[source] ? { metric: macrocycleSimilarityMetricRef.current } : {}),
+    };
     recordCompoundSearch({
       source,
       mode,
       queries,
-      settings: {
-        threshold: similarityThresholdRef.current,
-        ...(source === 'stock' ? { fingerprint: stockFingerprintTypeRef.current, metric: stockSimilarityMetricRef.current } : {}),
-        ...(MACROCYCLE_SOURCES[source] ? { metric: macrocycleSimilarityMetricRef.current } : {}),
-        ...(source === 'open' ? { openUseAi: openUseAiRef.current } : {}),
-      },
+      settings: { ...settings, ...(source === 'open' ? { openUseAi: openUseAiRef.current } : {}) },
     });
+    // Named sets also keep how an open search actually ran, so it can be rerun.
+    const openMethod = source === 'open' && mode === 'similarity' && queries.length === 1 ? lastOpenMethodRef.current : null;
+    setResultQuery({ source, mode, queries, settings: { ...settings, ...openMethod } });
   };
 
   // Refill the form from a saved search; the researcher reviews it and presses Search.
@@ -1323,6 +1393,9 @@ export function Simulation({ active = true }) {
       handleMacrocycleMethodChange(settings.metric);
     } else if (entry.source === 'open' && typeof settings.openUseAi === 'boolean') {
       setOpenUseAi(settings.openUseAi);
+      restoredOpenUseAiRef.current = openStatusRef.current?.state === 'available' ? null : settings.openUseAi;
+      if (Number.isInteger(settings.openMaxResults)) setOpenMaxResults(settings.openMaxResults);
+      setOpenInstruction(typeof settings.openInstruction === 'string' ? settings.openInstruction : '');
     }
     showMessage('Saved search loaded. Press Search to run it again.');
   };
@@ -1332,6 +1405,31 @@ export function Simulation({ active = true }) {
     if (!active) return;
     const queued = takeQueuedSavedSearch();
     if (queued) restoreSavedSearch(queued);
+  }, [active]);
+
+  // "Run and reopen" for a named set: fill the form as above, then let the
+  // reopen effect run it once and select the saved rows that came back.
+  useEffect(() => {
+    if (!active) return;
+    const set = takeQueuedSetReopen();
+    if (!set) return;
+    const { source } = set.query;
+    const sameSource = searchSourceRef.current === source;
+    restoreSavedSearch(set.query);
+    // Changing collection starts fresh availability checks; staying on one that
+    // was down when last checked needs an explicit recheck.
+    if (sameSource) {
+      if (source === 'stock' && stockStatusRef.current?.state === 'unavailable') fetchStockStatus();
+      if (source === 'open' && openStatusRef.current?.state === 'unavailable') fetchOpenStatus();
+      if (MACROCYCLE_SOURCES[source] && macrocycleStatusRef.current?.[source]?.state === 'unavailable') fetchMacrocycleStatus(source);
+      if (ownedSearchStatusRef.current?.[source]?.state === 'unavailable') setOwnedStatusRetry((value) => value + 1);
+    }
+    // Fewer requests when saved rows sit deeper than the current page size.
+    const nextPageSize = set.query.loaded > pageSizeRef.current ? REOPEN_PAGE_SIZE : pageSizeRef.current;
+    pageSizeRef.current = nextPageSize;
+    setPageSize(nextPageSize);
+    setReopen({ set, phase: 'preparing', requestId: searchRequestIdRef.current, pageSize: nextPageSize, pages: 0 });
+    showMessage(`Running “${set.name}”…`);
   }, [active]);
 
   const handleSearch = async () => {
@@ -1357,6 +1455,7 @@ export function Simulation({ active = true }) {
     setSearchResult(null);
     ownedSearchRequestRef.current = null;
     setOwnedSearchSummary(null);
+    setResultQuery(null);
     
     // Reset pagination when searching
     setCurrentPage(0);
@@ -2167,6 +2266,49 @@ export function Simulation({ active = true }) {
     ));
   };
 
+  // Filtered select-all from ResultTables: toggles only the currently filtered
+  // indices while preserving hidden SMARTS/numeric selections and row identities.
+  const handleSelectIndices = useCallback((indices, isChecked) => {
+    setSelectedMolecules((previous) => selectVisibleSmartsRows(
+      topMolecules, indices, previous, moleculeSelectionId, isChecked,
+    ));
+  }, [topMolecules]);
+
+  // Clear executed-query metadata when a reset clears the active search results.
+  useEffect(() => {
+    if (!isSearchActive && topMolecules.length === 0) {
+      setResultQuery((previous) => (previous === null ? previous : null));
+    }
+  }, [isSearchActive, topMolecules.length]);
+
+  // Report & baseline provenance always reflects the executed search that
+  // produced the visible rows, never unsent form edits.
+  const executedProvenance = useMemo(() => {
+    const executed = isSearchActive && resultQuery && resultQuery.source === searchSource && resultQuery.mode === searchType
+      ? resultQuery
+      : null;
+    if (executed) {
+      const queries = Array.isArray(executed.queries) ? executed.queries.filter(Boolean) : [];
+      return {
+        query: queries.join('; '),
+        queries,
+        similarityThreshold: executed.mode === 'similarity' && Number.isFinite(executed.settings?.threshold)
+          ? executed.settings.threshold
+          : null,
+        openUseAi: typeof executed.settings?.openUseAi === 'boolean' ? executed.settings.openUseAi : null,
+        openInstruction: executed.settings?.openInstruction || '',
+      };
+    }
+    if (isSearchActive && lastSearchQuery) {
+      return {
+        query: lastSearchQuery,
+        queries: [lastSearchQuery],
+        similarityThreshold: searchType === 'similarity' ? similarityThreshold : null,
+      };
+    }
+    return null;
+  }, [isSearchActive, resultQuery, searchSource, searchType, lastSearchQuery, similarityThreshold]);
+
   const effectiveRenderedOwnedCount = useMemo(
     () => clampRenderedCount(renderedOwnedCount, visibleSmartsIndices.length, OWNED_RENDER_INITIAL_BATCH),
     [renderedOwnedCount, visibleSmartsIndices.length],
@@ -2312,11 +2454,51 @@ export function Simulation({ active = true }) {
 
   const searchDisabled = searchLoading || !searchCode.trim() || sourceSearchDisabled;
 
-  // Shown rows (after any SMARTS filter) with RDKit attributes, as a CSV file.
-  const downloadResultsCsv = async () => {
-    const indices = visibleSmartsIndices;
+  const singleSearchStatus = searchSource === 'stock' ? stockStatus : searchSource === 'open' ? openStatus : activeMacrocycleStatus;
+  const sourceStatus = usesOwnedSearch ? activeOwnedStatus : singleSearchStatus;
+  useEffect(() => {
+    // Hidden Home neither starts nor pages a search; it continues when shown.
+    if (!active || !reopen) return;
+    const { query } = reopen.set;
+    const { settings = {} } = query;
+    const step = nextReopenStep(reopen, {
+      requestId: searchRequestIdRef.current,
+      pageSize,
+      availability: !sourceStatus?.state || sourceStatus.state === 'loading' ? 'loading' : sourceSearchDisabled ? 'unavailable' : 'available',
+      unavailableReason: sourceStatus?.state === 'unavailable' ? sourceStatus.reason : 'This collection does not currently support the saved search method.',
+      formMatches: searchSource === query.source && searchType === query.mode && searchCode === query.queries.join('\n')
+        && (query.mode !== 'similarity' || (
+          (settings.threshold === undefined || settings.threshold === similarityThreshold)
+          && (searchSource !== 'stock' || ((settings.fingerprint || stockFingerprintType) === stockFingerprintType && (settings.metric || stockSimilarityMetric) === stockSimilarityMetric))
+          && (!MACROCYCLE_SOURCES[searchSource] || (settings.metric || macrocycleSimilarityMetric) === macrocycleSimilarityMetric)
+          && (searchSource !== 'open' || (settings.openUseAi ?? openUseAi) === openUseAi)
+        )),
+      searchLoading, topLoading, searchActive: isSearchActive, searchError, rows: topMolecules, hasMore,
+    });
+    // Another set may have been queued in this same commit; never overwrite it
+    // with a step computed for the previous one.
+    const advance = (next) => setReopen((current) => (current === reopen ? next : current));
+    if (step.action === 'cancel') advance(null);
+    else if (step.action === 'prepare') advance({ ...reopen, phase: 'waiting' });
+    else if (step.action === 'fail') advance({ ...reopen, phase: 'failed', reason: step.reason });
+    else if (step.action === 'run') {
+      handleSearch();
+      advance({ ...reopen, phase: 'running', requestId: searchRequestIdRef.current, pages: 1 });
+    } else if (step.action === 'more') {
+      loadMoreSearchResults();
+      advance({ ...reopen, pages: reopen.pages + 1 });
+    } else if (step.action === 'finish') {
+      setSelectedMolecules(new Set(step.foundIndices.map((index) => moleculeSelectionId(topMolecules[index], index))));
+      advance({ ...reopen, phase: 'done', report: step });
+    }
+  }, [active, reopen, pageSize, sourceStatus, sourceSearchDisabled, searchSource, searchType, searchCode, similarityThreshold, stockFingerprintType, stockSimilarityMetric, macrocycleSimilarityMetric, openUseAi, searchLoading, topLoading, isSearchActive, searchError, topMolecules, hasMore]);
+
+  // Shown rows (after SMARTS and local numeric/collection filters, in current
+  // sort order) with RDKit attributes, as a CSV file.
+  const downloadResultsCsv = useCallback(async () => {
+    const indices = displayedIndices.filter((index) => Boolean(topMolecules[index]));
     const rows = indices.map((index) => topMolecules[index]);
-    if (!rows.length) return;
+    if (!rows.length || resultsExporting) return;
     setResultsExporting(true);
     try {
       const [{ loadCompoundDescriptors }, { buildResultsCsv }] = await Promise.all([
@@ -2332,12 +2514,13 @@ export function Simulation({ active = true }) {
       });
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
       const source = isMultiSource(searchSource) ? collectionsForSource(searchSource).join('+') : searchSource;
+      const suffix = (localViewFiltered || localViewSorted) ? '-filtered' : '';
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const link = document.createElement('a');
       link.href = url;
       // Descriptor provenance: the browser RDKit build that produced the values.
       const rdkitVersion = typeof window.rdkitModule?.version === 'function' ? window.rdkitModule.version() : '';
-      link.download = `pyxis-${source}-results-${stamp}${rdkitVersion ? `-rdkit${rdkitVersion}` : ''}.csv`;
+      link.download = `pyxis-${source}${suffix}-results-${stamp}${rdkitVersion ? `-rdkit${rdkitVersion}` : ''}.csv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -2347,7 +2530,7 @@ export function Simulation({ active = true }) {
     } finally {
       setResultsExporting(false);
     }
-  };
+  }, [displayedIndices, topMolecules, resultsExporting, searchType, searchSource, localViewFiltered, localViewSorted, showMessage]);
 
   const handleCopySmiles = async () => {
     if (ketcherIframeRef.current) {
@@ -2954,12 +3137,20 @@ export function Simulation({ active = true }) {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-baseline gap-3">
             <h2 id="results-heading" className="text-lg font-semibold text-slate-900 dark:text-slate-50">Results</h2>
-            <span className="text-sm text-slate-500 dark:text-slate-400">{visibleSmartsIndices.length} shown{smartsFiltering ? ` of ${topMolecules.length} loaded` : ''}{hasMore && (searchSource === 'asinex' || isSearchActive) ? ' · more available' : ''}</span>
+            <span className="text-sm text-slate-500 dark:text-slate-400">{displayedIndices.length} shown{(smartsFiltering || localViewFiltered) ? ` of ${topMolecules.length} loaded` : ''}{localViewSorted ? ' · sorted' : ''}{hasMore && (searchSource === 'asinex' || isSearchActive) ? ' · more available' : ''}</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+          {isSearchActive && resultQuery && searchSource !== 'asinex' && (
+            <button type="button" disabled={searchLoading}
+              title="Save the checked compounds and this search, or only the search, under a name"
+              onClick={() => setSaveDraft(buildSetDraft(resultQuery, topMolecules, (row, index) => selectedMolecules.has(moleculeSelectionId(row, index))))}
+              className={`${SECONDARY_BUTTON} h-8 !py-0 text-xs`}>
+              {selectedMolecules.size ? `Save set (${selectedMolecules.size})` : 'Save search'}
+            </button>
+          )}
           {topMolecules.length > 0 && searchSource !== 'asinex' && (
-            <button type="button" onClick={downloadResultsCsv} disabled={resultsExporting || visibleSmartsIndices.length === 0}
-              title="Shown rows with ID, SMILES, score, TPSA, MW, formula, cLogP, H-bond donors/acceptors, rotatable bonds and snapshot fields, calculated with RDKit"
+            <button type="button" onClick={downloadResultsCsv} disabled={resultsExporting || displayedIndices.length === 0}
+              title="Shown rows (in current filtered and sorted order) with ID, SMILES, score, TPSA, MW, formula, cLogP, H-bond donors/acceptors, rotatable bonds and snapshot fields, calculated with RDKit"
               className={`${SECONDARY_BUTTON} h-8 !py-0 text-xs`}>
               <ArrowDownTrayIcon className="h-4 w-4" aria-hidden="true" />
               {resultsExporting ? 'Preparing CSV…' : 'Download CSV'}
@@ -3015,6 +3206,7 @@ export function Simulation({ active = true }) {
         {smartsSnapshot && smartsFiltering && selectedMolecules.size > 0 && (
           <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">{hiddenSelectedCount} selected rows are hidden by this filter and remain included in docking/orders.</p>
         )}
+        <ReopenReport reopen={reopen} onDismiss={() => setReopen(null)} />
         <div id="results" className="w-full">
           {ownedSearchSummary && (
             <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700" role="status">
@@ -3079,6 +3271,14 @@ export function Simulation({ active = true }) {
                 onRevealMore={revealMoreOwnedRows}
                 scrollResetKey={ownedScrollResetKey}
                 moleculeSelectionId={moleculeSelectionId}
+                ownerKey={resultViewOwnerKey}
+                searchQuery={executedProvenance?.query || ''}
+                similarityThreshold={executedProvenance?.similarityThreshold ?? null}
+                provenance={executedProvenance}
+                onFilteredIndicesChange={handleFilteredIndicesChange}
+                onSelectIndices={handleSelectIndices}
+                onExportCsv={searchSource !== 'asinex' ? downloadResultsCsv : null}
+                exportingCsv={resultsExporting}
               />
             </Suspense>
           )}
@@ -3100,7 +3300,7 @@ export function Simulation({ active = true }) {
           {!hasMore && topMolecules.length > 0 && !topLoading && (
             <div className="text-center py-4 mb-4">
               <p className="text-sm text-slate-600 dark:text-slate-300">
-                No more results to load. {topMolecules.length} results loaded · {visibleSmartsIndices.length} visible.
+                No more results to load. {topMolecules.length} results loaded · {displayedIndices.length} visible.
               </p>
             </div>
           )}
@@ -3137,6 +3337,12 @@ export function Simulation({ active = true }) {
         </div>
       </section>
       </div>
+      {active && saveDraft && (
+        <Suspense fallback={null}>
+          <LazySaveSetDialog draft={saveDraft} onClose={() => setSaveDraft(null)}
+            onSaved={(set) => { setSaveDraft(null); showMessage(`Saved “${set.name}”. Find it in History.`); }} />
+        </Suspense>
+      )}
       {active && showClipboardPopup && (
         <Alert color="green" className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-fit px-6 py-3 text-center">
           SMILES copied and placed in the query

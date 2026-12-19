@@ -14,6 +14,7 @@ import {
   setOpenSidenav,
 } from "@/context";
 import { useThemeMode } from "@/context/theme";
+import { useAuth } from "@/context/auth";
 import { useState, useEffect, useRef } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { withAppBase, IS_STAGING_BUILD } from "@/utils/appEnv";
@@ -54,6 +55,7 @@ export function DashboardNavbar() {
   const [controller, dispatch] = useMaterialTailwindController();
   const { openSidenav } = controller;
   const { isDark, toggleTheme } = useThemeMode();
+  const { logout: clearAuthSession } = useAuth();
   const { pathname } = useLocation();
   const routeSegments = pathname.split("/").filter(Boolean);
   const page = routeSegments.length === 0 || (routeSegments.length === 1 && routeSegments[0] === "dashboard")
@@ -391,9 +393,7 @@ Please contact the customer at ${userEmail} to process this order.
   };
 
   const logout = () => {
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("auth_token");
-    localStorage.removeItem("user_info");
+    clearAuthSession();
     localStorage.removeItem("moleculeCart");
     navigate("/auth/sign-in", { replace: true });
   };

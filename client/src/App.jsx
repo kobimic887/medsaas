@@ -42,9 +42,17 @@ function RequireAuth({ children }) {
   return children;
 }
 
-function App() {
-  const isAuthenticated = hasValidToken();
+function GuestOnly({ children }) {
+  // Evaluate live token state on every route entry; reading hasValidToken() once
+  // in App() left a stale true value after Sign Out and bounced /auth/sign-in
+  // back to /dashboard/simulation in a loop.
+  if (hasValidToken()) {
+    return <Navigate to="/dashboard/simulation" replace />;
+  }
+  return children;
+}
 
+function App() {
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
@@ -58,7 +66,11 @@ function App() {
         />
         <Route
           path="/auth/*"
-          element={isAuthenticated ? <Navigate to="/dashboard/simulation" replace /> : <Auth />}
+          element={
+            <GuestOnly>
+              <Auth />
+            </GuestOnly>
+          }
         />
         <Route path="/main/*" element={<MainPage />} />
         {/* Marketing landing lives in this repo (`/main/*`). Public is pyxis-web on

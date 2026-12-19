@@ -173,8 +173,24 @@ when a path or trap moves.
   Only legacy catalog pricing uses an IP lookup.
   Owned results omit Formula/MW/SMILES columns but retain exact identifier previews.
   Every owned/open result table shows TPSA (browser RDKit, exact SMILES; Ertl N/O
-  default), and "Download CSV" exports the shown rows (after any SMARTS filter)
-  with RDKit attributes; unparseable structures leave empty cells, never guesses.
+  default), and "Download CSV" exports the shown rows (after SMARTS and local
+  numeric/collection filters, in the current sort order) with RDKit attributes;
+  unparseable structures leave empty cells, never guesses.
+  Home result views (`ResultTables.jsx`, `ResultToolbar.jsx`, `ResultCharts.jsx`,
+  `ResultReportModal.jsx`, `resultTableColumns.js`, `resultAnalytics.js`,
+  `resultReport.js`) add sortable/configurable columns (owned tables strictly
+  omit Formula/MW/SMILES), local numeric/collection filters across all loaded
+  rows (missing values sort last and stay excluded unless opted in), lazy SVG
+  charts/cohort comparisons, and standalone script-free annotated reports
+  (Print/HTML/Markdown/JSON) carrying provenance from the executed query rather
+  than unsent form edits. Main counts, filtered select-all, and the single
+  "Download CSV" action follow filtered/sorted indices bound to the exact
+  `(topMolecules, visibleSmartsIndices)` snapshot while preserving original row
+  identities for SMARTS, docking, orders, and saved sets. Report drafts stay
+  in memory only (reset on new search/source/account); pinned comparison
+  baselines in `sessionStorage` are owner-scoped, cleared on sign-out/401/account
+  switch (`client/src/utils/resultViewStorage.js`), and isolated under `/staging/`
+  by `Storage.prototype` namespacing (`getItem`/`setItem`/`removeItem` only).
   Successful Home searches are saved to Atlas `compound_searches`
   (`server/utils/compoundSearchStore.js`): one entry per user AND company and
   distinct collection + search type + queries; re-runs update recency, not
@@ -182,6 +198,15 @@ when a path or trap moves.
   choosing one opens Home with it filled in. Restoring refills the form and never runs a search by itself.
   Include `server/routes/compoundSearches.js` and `server/utils/compoundSearchStore.js`
   in server releases; `server/index.js` imports them at startup.
+  Projects and named saved sets (`/api/workspace`, Atlas `workspace_projects` and
+  `workspace_sets`) are private to one user AND company and stay until deleted.
+  A set keeps its search and up to 500 checked row identities, never prices, offers
+  or scores. Every row also keeps a check of its code and structure: "Run and reopen"
+  selects a row only when that check matches, because index row IDs are reassigned on
+  a rebuild. Anything that does not fit is refused before saving, never cut. Include
+  `server/routes/workspace.js`, `server/utils/workspace.js`,
+  `server/utils/workspaceStore.js` and `server/utils/workspaceDemoStore.js` in server
+  releases (`server/index.js` and `server/routes/stagingDemo.js` import them at startup).
   Selected pack additions are atomic and open `/dashboard/review-order`, with
   server-quoted structures, quantities and approval CSV. Home retains its visited
   workspace until the authenticated layout unmounts; hidden Home must not paginate
@@ -349,6 +374,9 @@ bun run test:macrocycle-index # macrocycle index contract: RDKit parity, format-
 bun run test:count-morgan    # count-Morgan support parity vs RDKit + count Tanimoto/Dice math
 bun --cwd=server run test:folding-history # normal-app history, privacy and restart durability
 bun --cwd=server run test:compound-searches # Home search history: uniqueness, ownership, 400/503
+bun --cwd=server run test:workspace # projects and saved sets: ownership, limits, project deletion
+bun run test:workspace-ui    # saved-set payloads against the server validator, reselection, reopen steps
+bun run test:result-views    # Home sort/filter/columns, charts/comparisons, annotated reports & privacy
 bun --cwd=server run test:owned-search # owned ID/exact/substructure/batch merge + precompressed assets
 ```
 

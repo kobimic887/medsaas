@@ -31,6 +31,12 @@ Check the shared and Home budgets. Keep the dashboard shell independent of
 Material Tailwind. Smoke-test menu keyboard focus, Escape and cart quantity.
 For Home check normal Enter adds a line, Ctrl/Command+Enter runs only enabled
 searches, and saved-search list/delete failures can be retried.
+For projects or saved sets run `test:workspace-ui` and `bun --cwd=server run test:workspace`;
+the contract is in [search-and-checkout.md](references/search-and-checkout.md#projects-and-saved-sets).
+For Home result sorting, configurable columns, numeric/collection filters, charts,
+comparisons, or annotated reports run `bun run test:result-views` (and
+`npm run test:result-views:node`); the contract is in
+[search-and-checkout.md](references/search-and-checkout.md#interactive-result-views-charts-and-annotated-reports).
 Check direct Home entry, signed-out sign-in and History in a browser. Only Home
 entry should request the simulation chunk. For result rows verify pack choices
 and keyboard previews survive selection, including equal IDs across collections.
