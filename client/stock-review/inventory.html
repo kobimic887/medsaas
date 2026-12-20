@@ -3,76 +3,143 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Inventory desk · Local demo</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#19263b;font:16px/1.5 system-ui,sans-serif}
-main{max-width:800px;margin:4vh auto;padding:20px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
-header{border-bottom:1px solid #d4d9e1;padding-bottom:16px}small{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#5753a3}
-section{border:1px solid #dce1eb;border-radius:16px;padding:22px;background:#fff;margin:18px 0}
-h1{margin:20px 0 4px;font-size:30px;letter-spacing:-.035em}h2{font-size:18px;margin:0}
-p{margin:8px 0;color:#536078}button,input,a{font:inherit}button,a{font-weight:600;font-size:14px;color:#423395;background:#f1efff;border:0;padding:11px 15px;border-radius:9px;cursor:pointer;text-decoration:none}
-button:hover,a:hover{outline:2px solid #aaa1db}button:disabled{cursor:default;color:#647286;background:#edf0f5;outline:none}
-.primary{background:#5042a3;color:#fff}.fields{display:flex;gap:18px;margin:18px 0;flex-wrap:wrap}
-label{flex:1;min-width:130px;font-size:14px;font-weight:600}input{display:block;width:100%;padding:10px 12px;border:1px solid #adb6c5;border-radius:8px;font-size:20px;margin-top:6px}
-output,b{font-size:23px;font-variant-numeric:tabular-nums}#state{border-radius:9px;padding:13px;background:#e3f5ed;color:#115b45;margin:15px 0}
-#state.wait{background:#fff2d3;color:#765008}#feedback{font-size:14px}code{font-size:16px;font-weight:bold}footer{font-size:14px;color:#586780}
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#17273c;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1040px;margin:auto;padding:24px}
+header,.line,.actions,.packs{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #d6dce7;padding-bottom:16px}header strong{font-size:19px;letter-spacing:-.04em}
+small{font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#5753a3}
+h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:-.035em}h2{font-size:18px;letter-spacing:-.02em}
+p,footer,time{color:#546379;font-size:14px}p{margin-top:6px}
+.intro{margin:20px 0}.grid,.strip{display:grid;gap:16px;grid-template-columns:1fr 1fr}
+.strip{grid-template-columns:repeat(3,1fr);gap:1px;background:#dce1eb;border-radius:14px;overflow:hidden;border:1px solid #dce1eb;margin-bottom:16px}
+.strip div,section,details{background:white;padding:20px;min-width:0}
+section,details{border-radius:14px;border:1px solid #dce1eb}
+.strip b{display:block;font-size:26px;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.strip span{font-size:13px;color:#52627b}
+button,input,a{font:inherit}button,a{font-weight:600;font-size:14px;color:#443694;background:#efedff;border:0;padding:11px 15px;border-radius:9px;cursor:pointer;text-decoration:none}
+button:hover,a:hover{outline:2px solid #aaa1db}button:disabled{cursor:default;color:#667285;background:#edf0f5;outline:none}
+.primary{background:#5042a3;color:white}.fields{display:flex;gap:14px;margin:16px 0}
+label{flex:1;font-size:13px;font-weight:600}input{display:block;width:100%;padding:10px;border:1px solid #adb6c5;border-radius:8px;font-size:20px;margin-top:5px}
+output{font-size:20px;font-weight:650}.actions,.packs{justify-content:flex-start;gap:6px;margin:12px 0}
+.actions button,.packs span{font-size:13px;padding:6px 10px;border-radius:7px}
+.packs span{background:#e7f5ee;color:#0a6549;font-weight:600}
+#state{border-radius:9px;padding:12px 14px;background:#e7f5ee;color:#115b45;margin:14px 0;font-size:14px}
+#state.wait{background:#fff3d8;color:#714a06}#state.fail,#error{background:#ffede9;color:#8e341f}
+#error:not(:empty){padding:10px;margin-top:10px;border-radius:8px}
+details,footer{margin-top:16px}summary{font-weight:650;cursor:pointer}
+ol{list-style:none;padding:0;margin:10px 0 0}li{display:flex;gap:14px;border-top:1px solid #e5eaf2;padding:8px 0;font-size:14px}time{font-variant-numeric:tabular-nums;white-space:nowrap}
+code{font-size:16px;font-weight:bold}#test{margin-top:12px}#load{padding:6px 9px;font-size:12px}
+@media(max-width:700px){main{padding:12px}.grid{grid-template-columns:1fr}.strip div{padding:10px 7px}.strip b{font-size:18px}.strip span,small{font-size:11px;letter-spacing:0}section,details{padding:15px}.intro{margin:14px 0}h1{font-size:24px}}
 </style></head>
 <body><main>
-<header><strong>Inventory desk</strong><small>External simulator · Test data</small></header>
-<h1>TST 000001</h1>
-<p>This page stands in for the inventory owner's system. It only changes a temporary sample database.</p>
-<section>
-<div class="row"><h2>Source inventory</h2><button id="reset">Restore 5 mg</button></div>
+<header><strong>Inventory desk</strong><small>External simulator · Synthetic data</small></header>
+<div class="line intro"><div><h1>TST 000001</h1><p>Save a change here, let it sync, then search <code>CCO</code> under Stock in Pyxis Home.</p></div>
+<a href="http://127.0.0.1:4219/dashboard/simulation" target="_blank" rel="noopener">Open Pyxis Home ↗</a></div>
+<div class="strip">
+<div><small>01 · Saved</small><b id="saved">—</b><span>Source inventory</span></div>
+<div><small>02 · Published</small><b id="published">—</b><span id="revision"></span></div>
+<div><small>03 · Last search</small><b id="last">—</b><span id="when">No search yet</span></div>
+</div>
+<div class="grid">
+<section><div class="line"><h2>Edit source vials</h2><button id="load">Reload saved</button></div>
 <form id="edit">
 <div class="fields"><label>Vial 101 · mg<input id="a" required type="number" min="0" max="100" step="0.01"></label>
 <label>Vial 102 · mg<input id="b" required type="number" min="0" max="100" step="0.01"></label></div>
-<div class="row"><output id="total"></output><button class="primary" id="save">Save inventory</button></div>
-<p id="feedback" role="status"></p></form>
-</section>
-<section>
-<div class="row"><h2>Published to local Pyxis</h2><b id="published">—</b></div>
-<div id="state"></div>
-<div class="row"><button id="sync" disabled>Run sync now</button><a href="http://127.0.0.1:4219/dashboard/simulation" target="_blank" rel="noopener">Open Pyxis Home ↗</a></div>
-</section>
-<p>Try changing vial 101 to <strong>1 mg</strong>. Save, then wait for the sync or run it now. In Pyxis Home search <code>CCO</code> under Stock again. Look under the compound ID and open the pack menu. The total falls to 3 mg and the 5 mg pack disappears.</p>
-<footer>The 15-second delay is for demonstration. The real refresh schedule depends on the data owner. The open results page keeps its previous values until you search again.</footer>
+<div class="actions" id="presets">
+<button type="button" data-vials="3,2">Start · 5 mg</button>
+<button type="button" data-vials="1,2">Low · 3 mg</button>
+<button type="button" data-vials="0,0">Empty</button>
+<button type="button" data-vials="10,10">Restock · 20 mg</button>
+</div>
+<div class="line"><output id="total"></output><button class="primary" id="save" disabled>Save inventory</button></div>
+<p id="impact"></p><div role="alert" id="error"></div></form></section>
+<section><div class="line"><h2>Stock sync</h2><button id="sync" disabled>Run sync now</button></div>
+<div id="state">Connecting to the sample database…</div>
+<small>Available on the next search</small>
+<div class="packs" id="packs"></div>
+<p>Home keeps existing results until you search again. Check the amount below the compound ID and the pack menu.</p></section>
+</div>
+<details open><summary>Activity · newest first</summary><ol id="events"></ol></details>
+<details><summary>Test a rejected import</summary>
+<p>Read a separate test batch with one missing vial. The published quantity stays available. Retry with the complete saved inventory to recover.</p>
+<button id="test">Test incomplete batch</button></details>
+<footer>Local example only. The 15-second delay simulates a scheduled refresh. The actual source, frequency and access method need the inventory owner's approval. No connection to Instant JChem or production.</footer>
 </main>
 <script>
 const el=id=>document.getElementById(id);
 const fields=[el('a'),el('b')];
 const values=()=>fields.map(field=>field.valueAsNumber);
 const mg=n=>Number(n.toFixed(2))+' mg';
-function displayTotal(){
-  const [a,b]=values();
-  el('total').textContent=el('edit').checkValidity()?mg(a+b)+' total':'Check amounts';
+const time=at=>new Date(at).toLocaleTimeString();
+let current,version,posting=false,sequence=0;
+function fill(vials){
+  fields.forEach((field,i)=>field.value=vials[i]);
+  draft();
 }
-let busy=false,sequence=0;
+function draft(){
+  if(!current)return;
+  const v=values(), valid=el('edit').checkValidity();
+  const total=Number((v[0]+v[1]).toFixed(2));
+  const changed=v.some((n,i)=>n!==current.values[i]);
+  el('save').disabled=posting || !valid || !changed || version!==current.version;
+  el('total').textContent=valid?mg(total)+(changed?' draft':' saved'):'Check amounts';
+  const diff=current.packs.filter(n=>(n<=total)!==(n<=current.published));
+  el('impact').textContent=version!==current.version?'Another tab saved changes. Reload saved values before editing.':
+    !valid?'Use 0 to 100 mg per vial, up to two decimal places.':
+    diff.length?(total>current.published?'Adds ':'Removes ')+diff.map(mg).join(', ')+' after sync.':
+    changed?'Pack sizes stay the same.':'Choose a preset or enter new amounts. Presets only change the draft.';
+}
+function render(data,reset){
+  const first=!current;
+  current=data;
+  if(first||reset){version=data.version;fill(data.values)}
+  draft();
+  el('saved').textContent=mg(data.values[0]+data.values[1]);
+  el('published').textContent=mg(data.published);
+  el('revision').textContent='Snapshot '+data.revision;
+  const last=data.lastSearch;
+  el('last').textContent=last?mg(last.mg):'—';
+  el('when').textContent=last?'Snapshot '+last.revision+' · '+time(last.at):'Search CCO in Home';
+  const wait=data.seconds!==null;
+  el('sync').disabled=posting||(!wait&&!data.failure);
+  el('sync').textContent=data.failure?'Retry sync':'Run sync now';
+  el('test').disabled=posting||wait||!!data.failure;
+  el('state').className=data.failure?'fail':wait?'wait':'';
+  el('state').textContent=data.failure?data.failure+' Kept '+mg(data.published)+'.':
+    wait?'Saved. Publishing in '+data.seconds+' s. Home still reads '+mg(data.published)+'.':
+    !last?'Ready for the first Home search.':
+    last.revision!==data.revision?'Published. Search CCO again to see the new snapshot.':'The last Home search used the current snapshot.';
+  const packs=data.packs.filter(n=>n<=data.published);
+  el('packs').replaceChildren(...(packs.length?packs.map(mg):['No purchase offer']).map(label=>{
+    const span=document.createElement('span');span.textContent=label;return span;
+  }));
+  el('events').replaceChildren(...data.events.map(event=>{
+    const li=document.createElement('li'),stamp=document.createElement('time');
+    stamp.textContent=time(event.at);li.append(stamp,event.message);return li;
+  }));
+}
 async function request(path,body){
-  if(busy)return;
+  if(posting)return;
   const id=++sequence;
   const post=path!=='state';
-  if(post)busy=true;
+  if(post){posting=true;el('error').textContent=''}
   try{
-    const res=await fetch('/'+path,post?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-    if(id!==sequence)return;
+    const res=await fetch('/'+path,{signal:AbortSignal.timeout(4000),...(post?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
     const data=await res.json();
-    if(!res.ok)throw Error(data.error);
-    if(id===1 || path==='save'){
-      fields.forEach((field,i)=>field.value=data.values[i]);
-      displayTotal();
-    }
-    el('feedback').textContent='Saved in inventory · '+mg(data.values[0]+data.values[1]);
-    el('published').textContent=mg(data.published);
-    const waiting=data.seconds!==null;
-    el('state').className=waiting?'wait':'';
-    el('state').textContent=waiting?'Saved. Next demo sync in '+data.seconds+' s.':'Snapshot '+data.revision+' is ready. Search CCO again in Pyxis Home.';
-    el('sync').disabled=!waiting;
+    if(id!==sequence)return;
+    if(!res.ok){el('error').textContent=data.error;return}
+    posting=false;
+    render(data,path==='save');
   }catch{
-    if(id===sequence)el('state').textContent='Cannot confirm the sync. Check the local server.';
-  }finally{if(post)busy=false}
+    if(id===sequence){el('state').className='fail';el('state').textContent='Connection lost. Displayed values may be stale.'}
+  }finally{if(post)posting=false}
 }
-el('edit').oninput=displayTotal;
-el('edit').onsubmit=e=>{e.preventDefault();request('save',values())};
-el('reset').onclick=()=>request('save',[3,2]);
+el('edit').oninput=draft;
+el('edit').onsubmit=e=>{e.preventDefault();request('save',{values:values(),version})};
+el('load').onclick=()=>{if(current){version=current.version;el('error').textContent='';fill(current.values)}};
+el('presets').onclick=e=>{if(e.target.dataset.vials)fill(e.target.dataset.vials.split(',').map(Number))};
 el('sync').onclick=()=>request('sync',{});
+el('test').onclick=()=>request('incomplete',{});
 request('state');
 setInterval(()=>request('state'),1000);
 </script></body></html>

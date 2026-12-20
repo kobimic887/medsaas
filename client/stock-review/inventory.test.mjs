@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInventory } from './inventory.mjs';
+
+test('external inventory, published stock and the last search advance separately', t => {
+  let now = 100;
+  const dir = mkdtempSync(join(tmpdir(), 'inventory-check-'));
+  const desk = createInventory(join(dir,'sample.sqlite'), [3,2], () => now);
+  t.after(() => {
+    desk.close();
+    rmSync(dir,{recursive:true,force:true});
+  });
+  desk.searched(desk.state());
+  assert.match(desk.save({values:[-1,2],version:1}), /Enter/);
+  assert.equal(desk.save({values:[1,2],version:1}), null);
+  assert.match(desk.save({values:[0,0],version:1}), /another tab/);
+  now += 14999;
+  desk.tick();
+  assert.equal(desk.state().published, 5);
+  now++;
+  desk.tick();
+  assert.equal(desk.state().published, 3);
+  assert.equal(desk.state().lastSearch.mg, 5);
+  desk.sync(true);
+  assert.match(desk.state().failure, /Incomplete/);
+  assert.equal(desk.state().revision, 2);
+  assert.equal(desk.state().published, 3);
+  desk.sync();
+  assert.equal(desk.state().failure, null);
+  assert.equal(desk.save({values:[0,0],version:2}), null);
+  desk.sync();
+  assert.equal(desk.state().published, 0);
+  assert.equal(desk.state().seconds, null);
+  assert.equal(desk.save({values:[0.1,0.2],version:3}), null);
+  desk.sync();
+  assert.equal(desk.state().published, 0.3);
+});

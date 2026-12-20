@@ -107,7 +107,16 @@ Stop with Ctrl+C to discard the temporary database and build.
    Only mass is exercised. The demo does not model micromoles.
 3. Search again on Home. The total changes from 5 to 3 mg and the 5 mg
    pack disappears. Setting both vials to zero removes the offer.
-   Restore 5 mg, sync and search again to reset.
+   Choose Start · 5 mg, save, sync and search again to reset.
+4. The external desk shows the saved total, published snapshot and the last
+   CCO search served by this process (across tabs). Presets change drafts only.
+   Test incomplete batch reads a separate fixture with a missing vial. The
+   published snapshot remains available. Retry reads the complete source.
+   Reload saved resolves a conflict if another tab updated inventory.
+
+Run `node --test client/stock-review/inventory.test.mjs` for the timing,
+conflict and recovery checks. Set `DEMO_VIALS='[100,2]'` before launching
+to seed two different starting amounts (each 0–100 mg, two decimal places).
 
 This does not connect to Instant JChem or change the production refresh timer.
 A future owner-operated export or approved read-only view would supply the
