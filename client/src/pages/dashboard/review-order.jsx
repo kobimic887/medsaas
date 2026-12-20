@@ -33,9 +33,9 @@ export default function ReviewOrder() {
     }).then(async (response) => {
       if (!response.ok) return;
       const saved = await response.json();
-      if (!controller.signal.aborted && !edited.current && saved.billing && saved.shipping) {
+      if (!controller.signal.aborted && !edited.current && (saved.billing || saved.shipping)) {
         setPrefilled(true);
-        setAddresses({ billing: saved.billing, shipping: saved.shipping });
+        setAddresses({ billing: saved.billing || {}, shipping: saved.shipping || {} });
       }
     }).catch(() => { /* A missing profile never prevents manual entry. */ });
     return () => controller.abort();

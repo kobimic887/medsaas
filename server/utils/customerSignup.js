@@ -92,7 +92,7 @@ export function validateOrganizationInput(raw) {
   return { organization: name };
 }
 
-function validateOptionalText(raw, fieldLabel, maxLength) {
+export function validateOptionalText(raw, fieldLabel, maxLength) {
   if (raw === undefined || raw === null || raw === '') return { value: null };
   if (typeof raw !== 'string' || hasControlChars(raw)) {
     return { error: `${fieldLabel} must be a valid string` };

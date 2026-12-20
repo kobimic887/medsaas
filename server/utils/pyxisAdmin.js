@@ -413,6 +413,10 @@ function serializeStaffOrderItem(item) {
   return out;
 }
 
+export function contactVersion(...values) {
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+}
+
 /**
  * Strict allowlist serializer for staff order views.
  * Never exposes payment internals (Stripe session/checkout IDs, checkoutParams,
@@ -427,6 +431,7 @@ export function serializeStaffOrder(order, accountSummary = null) {
 
   const serialized = {
     orderId: String(order._id),
+    addressVersion: contactVersion(order._id, order.customer, order.shipping),
     status: typeof order.status === 'string' ? order.status : 'awaiting_payment',
     fulfillmentStatus: typeof order.fulfillmentStatus === 'string' ? order.fulfillmentStatus : 'pending',
     fulfillmentUpdatedAt: order.fulfillmentUpdatedAt || null,
@@ -486,7 +491,7 @@ export function serializeStaffAccount({
     username: user.username,
     contact: {
       email: user.email || null,
-      fullName: user.contactName || user.fullName || null,
+      fullName: (user.contactName ?? user.fullName) || null,
       phone: user.phone || null,
     },
     company: companyId || companyName
@@ -624,7 +629,7 @@ export function evaluateManualOrderTarget({ actorUserId, targetUser, adminUserId
     return { allowed: false, status: 409, code: 'ACCOUNT_HAS_NO_USERNAME', error: 'This account cannot own orders.' };
   }
   if (targetUser.active === false) {
-    return { allowed: false, status: 409, code: 'ACCOUNT_INACTIVE', error: 'Enable this account before recording an order.' };
+    return { allowed: false, status: 409, code: 'ACCOUNT_INACTIVE', error: 'Enable this account before making changes.' };
   }
   return { allowed: true };
 }

@@ -1,10 +1,11 @@
 import express from 'express';
 import { ObjectId } from 'mongodb';
 import { COMPOUND_ORDER_ID, compoundOrderId, manualOrderContacts } from '../utils/compoundShopOrders.js';
-import { validateOrderAddresses } from '../utils/orderAddresses.js';
-import { escapeRegexLiteral } from '../utils/customerSignup.js';
+import { serializeOrderAddresses, validateAddressDefaults, validateOrderAddresses } from '../utils/orderAddresses.js';
+import { CONTACT_NAME_MAX_LENGTH, PHONE_MAX_LENGTH, escapeRegexLiteral, validateOptionalText } from '../utils/customerSignup.js';
 import {
   buildPaginationMeta,
+  contactVersion,
   evaluateAccountStatusTarget,
   evaluateManualOrderTarget,
   isAuthorizedPyxisAdmin,
@@ -24,6 +25,10 @@ import {
   StaffManualOrderError,
   staffManualOrderRequestHash,
 } from '../utils/pyxisAdmin.js';
+
+const profileProjection = { ...STAFF_USER_PROJECTION, orderAddresses: 1 };
+const profileVersion = (user) => contactVersion(user._id, user.contactName, user.fullName, user.phone, user.orderAddresses);
+const conflict = (res) => res.status(409).json({ error: 'These details have changed. Refresh the account before saving again.' });
 
 function buildAccountOrdersFilter(user) {
   const userId = user._id.toString();
@@ -255,6 +260,7 @@ export function createPyxisAdminRouter({
       const doc = {
         scope: 'pyxis_admin',
         action: entry.action,
+        ...(entry.orderId && { orderId: entry.orderId }),
         status: entry.status,
         code: entry.code || null,
         actorUserId: req.dbUser._id.toString(),
@@ -397,7 +403,7 @@ export function createPyxisAdminRouter({
       }
 
       const targetObjectId = new ObjectId(rawUserId);
-      const user = await getUsers().findOne({ _id: targetObjectId }, { projection: STAFF_USER_PROJECTION });
+      const user = await getUsers().findOne({ _id: targetObjectId }, { projection: profileProjection });
       if (!user) {
         return res.status(404).json({ error: 'Account not found', code: 'ACCOUNT_NOT_FOUND' });
       }
@@ -420,7 +426,10 @@ export function createPyxisAdminRouter({
           .skip(orderSkip)
           .limit(ordersQuery.pageSize)
           .toArray(),
-        getStaffAuditLogs().find({ targetUserId: user._id.toString() })
+        getStaffAuditLogs().find({
+          targetUserId: user._id.toString(),
+          action: { $in: ['pyxis_admin.account.activate', 'pyxis_admin.account.deactivate'] },
+        })
           .sort({ timestamp: -1, _id: -1 })
           .limit(10)
           .toArray(),
@@ -437,8 +446,11 @@ export function createPyxisAdminRouter({
         demoUsername: getDemoUsername(),
       });
 
+      res.set('Cache-Control', 'private, no-store');
       res.json({
         account,
+        orderAddresses: serializeOrderAddresses(user.orderAddresses),
+        profileVersion: profileVersion(user),
         orderSummary,
         orders: orderDocs.map((order) => serializeStaffOrder(order)),
         ordersPagination: buildPaginationMeta({
@@ -451,6 +463,93 @@ export function createPyxisAdminRouter({
     } catch (error) {
       console.error('[pyxis-admin] account detail failed:', error.message);
       res.status(500).json({ error: 'Unable to load account details.' });
+    }
+  });
+
+  function editableCustomer(req, res, user) {
+    const guard = evaluateManualOrderTarget({
+      actorUserId: req.pyxisAdminUserId, targetUser: user,
+      adminUserIds: resolveAdminUserIds(), demoUsername: getDemoUsername(),
+    });
+    if (!guard.allowed) res.status(guard.status).json({ error: guard.error, code: guard.code });
+    return guard.allowed;
+  }
+
+  function auditEdit(req, user, action, orderId) {
+    return recordStaffAudit(req, {
+      action, orderId, status: 'success', changed: true, targetUserId: String(user._id),
+      targetUsername: user.username, targetCompanyId: user.companyId,
+    });
+  }
+
+  router.patch('/accounts/:userId/profile', ...middleware, requirePyxisAdmin, writeRateLimit, async (req, res) => {
+    const { userId } = req.params;
+    const body = req.body || {};
+    if (!isCanonicalObjectId(userId) ||
+        !['profileVersion', 'contactName', 'phone', 'billing', 'shipping'].every(key => Object.hasOwn(body, key))) {
+      return res.status(400).json({ error: 'Expected a customer ID and complete contact form.' });
+    }
+    const name = validateOptionalText(body.contactName, 'Contact name', CONTACT_NAME_MAX_LENGTH);
+    const phone = validateOptionalText(body.phone, 'Phone', PHONE_MAX_LENGTH);
+    if (name.error || phone.error) return res.status(400).json({ error: name.error || phone.error });
+    let defaults;
+    try { defaults = validateAddressDefaults(body); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
+    try {
+      const users = getUsers();
+      const user = await users.findOne({ _id: new ObjectId(userId) }, { projection: profileProjection });
+      if (!editableCustomer(req, res, user)) return;
+      if (body.profileVersion !== profileVersion(user)) return conflict(res);
+      const now = new Date();
+      // Match the fields read above as well as the browser version to guard concurrent saves.
+      const result = await users.updateOne({
+        _id: user._id, active: { $ne: false }, contactName: user.contactName ?? null,
+        phone: user.phone ?? null, fullName: user.fullName ?? null, orderAddresses: user.orderAddresses ?? null,
+      }, { $set: {
+        contactName: name.value || '', phone: phone.value,
+        orderAddresses: { ...defaults, updatedAt: now }, updatedAt: now,
+      } });
+      if (!result.matchedCount) return conflict(res);
+      await auditEdit(req, user, 'pyxis_admin.account.profile');
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Unable to update customer details.' });
+    }
+  });
+
+  router.patch('/orders/:orderId/addresses', ...middleware, requirePyxisAdmin, writeRateLimit, async (req, res) => {
+    const { orderId } = req.params;
+    if (!COMPOUND_ORDER_ID.test(orderId)) return res.status(400).json({ error: 'Invalid order ID.' });
+    let contacts;
+    try { contacts = manualOrderContacts(validateOrderAddresses(req.body || {})); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
+    try {
+      const orders = getOrders();
+      const saved = await orders.findOne({ _id: orderId }, { projection: STAFF_ORDER_PROJECTION });
+      if (!saved) return res.status(404).json({ error: 'Order not found.' });
+      if (saved.status !== 'paid' && !(saved.status === 'submitted' && saved.orderMethod === 'manual')) {
+        return res.status(409).json({ error: 'Only submitted manual orders and paid orders can be edited.' });
+      }
+      if (!saved.username || (saved.userId && !isCanonicalObjectId(saved.userId))) {
+        return res.status(409).json({ error: 'Order ownership cannot be verified.' });
+      }
+      const owner = { username: saved.username, companyId: saved.companyId ?? '' };
+      if (saved.userId) owner._id = new ObjectId(saved.userId);
+      const user = await getUsers().findOne(owner, { projection: STAFF_USER_PROJECTION });
+      if (!editableCustomer(req, res, user)) return;
+      if (req.body.addressVersion !== contactVersion(orderId, saved.customer, saved.shipping)) return conflict(res);
+      const updated = await orders.findOneAndUpdate({
+        _id: orderId, status: saved.status, customer: saved.customer ?? null, shipping: saved.shipping ?? null,
+        username: saved.username, companyId: saved.companyId ?? null, userId: saved.userId ?? null,
+      }, { $set: {
+        customer: { ...saved.customer, ...contacts.customer },
+        shipping: { ...saved.shipping, ...contacts.shipping }, updatedAt: new Date(),
+      } }, { returnDocument: 'after', projection: STAFF_ORDER_PROJECTION });
+      if (!updated) return conflict(res);
+      await auditEdit(req, user, 'pyxis_admin.order.addresses', orderId);
+      res.json({ order: serializeStaffOrder(updated) });
+    } catch {
+      res.status(500).json({ error: 'Unable to update order addresses.' });
     }
   });
 

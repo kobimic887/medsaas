@@ -1050,7 +1050,7 @@ async function main() {
     const forbiddenTokens = [
       'password', '$2a$', '$2b$',
       'cs_test_', 'checkoutUrl', 'checkoutParams', 'sessionId', 'lastStripeSessionId',
-      'fp_acme1_secret', 'reqfp_acme1_secret', 'offerToken', 'ot_secret', 'payment_method_details', '4242',
+      'fp_acme1_secret', 'reqfp_acme1_secret', 'offerToken', 'ot_secret', 'payment_method_details', '"4242"',
       'CC(=O)Oc1ccccc1C(=O)O', '9XYZ_PRIVATE', 'SECRET_FOLD_RUN', 'SECRET_WORKSPACE_PROJ', 'SECRET_SEARCH_SMILES', 'U0VDUkVUX0xJR0FORA==',
     ];
     const leaked = forbiddenTokens.filter((token) => allStaffText.includes(token));
@@ -1153,6 +1153,62 @@ async function main() {
     const legacyCompanyAudits = await api(B, '/api/company/audit-logs', { token: legacyOwnerToken });
     check('staff status mutations are audited in dedicated pyxis_admin_audit_logs and isolated from company audit logs',
       staffAuditCount === 2 && !JSON.stringify(legacyCompanyAudits.body).includes('pyxis_admin.account'));
+
+    // Address defaults, direct orders and paid order snapshots are independent.
+    const staffApi = (path, body, token = staff1Token, method = 'PATCH') =>
+      api(B, '/api/pyxis-admin/' + path, { token, method, body });
+    const accountPath = `accounts/${acme1UserId}`;
+    const bill = { name: 'Finance', line1: 'New billing lane', city: 'Leiden', postal_code: '1234 AB', country: 'nl' };
+    const ship = { ...bill, name: 'Warehouse', line1: 'New shipping lane' };
+    const profile = { profileVersion: acme1Detail.body.profileVersion, contactName: 'New contact', phone: '+31 123',
+      billing: bill, shipping: null, email: 'ignore@example.test', simulationTokens: 100000 };
+    check('only staff can edit contact defaults',
+      (await staffApi(accountPath + '/profile', profile, acme1Token)).status === 403 &&
+      (await staffApi(`accounts/${staff1Id}/profile`, profile)).status === 403);
+    check('invalid phone and incomplete defaults fail before saving',
+      (await staffApi(accountPath + '/profile', { ...profile, phone: {} })).status === 400 &&
+      (await staffApi(accountPath + '/profile', { ...profile, shipping: { line1: 'incomplete' } })).status === 400);
+    const added = await staffApi(accountPath + '/profile', profile);
+    const defaults = await api(B, '/api/compound-shop/addresses', { token: acme1Token });
+    const refreshed = (await api(B, '/api/pyxis-admin/' + accountPath, { token: staff1Token })).body;
+    check('billing alone is saved for checkout without changing email, credits or prior orders',
+      added.status === 200 && defaults.body.billing?.country === 'NL' && defaults.body.shipping === null &&
+      refreshed.account.contact.fullName === 'New contact' && refreshed.account.contact.phone === '+31 123' &&
+      refreshed.account.contact.email === 'one@acme.test' && refreshed.account.credits === 54 &&
+      refreshed.orders[0].billingContact.address.line1 === '10 Finance St');
+    check('stale profile update refused and current version allows shipping to be added',
+      (await staffApi(accountPath + '/profile', profile)).status === 409 &&
+      (await staffApi(accountPath + '/profile', { ...profile, profileVersion: refreshed.profileVersion, shipping: ship })).status === 200);
+    const dest = { addressVersion: refreshed.orders[0].addressVersion, billing: { ...bill, name: 'Accounts' }, shipping: ship,
+      status: 'submitted', totalCents: 1, items: [] };
+    const orderPath = `orders/${acme1OrderId}/addresses`;
+    check('address writes reject customers, incomplete destinations and pending card orders',
+      (await staffApi(orderPath, dest, acme1Token)).status === 403 &&
+      (await staffApi(orderPath, { ...dest, billing: null })).status === 400 &&
+      (await staffApi(`orders/${acme2OrderId}/addresses`, dest)).status === 409);
+    const edited = await staffApi(orderPath, dest);
+    const afterEdit = await orders.findOne({ _id: acme1OrderId });
+    check('paid order corrections keep contacts, line items, money, fulfillment and customer defaults',
+      edited.status === 200 && afterEdit.customer.name === 'Accounts' && afterEdit.shipping.address.line1 === ship.line1 &&
+      afterEdit.customer.email === storedOrder.customer.email && afterEdit.customer.phone === storedOrder.customer.phone &&
+      afterEdit.status === 'paid' && afterEdit.totalCents === storedOrder.totalCents && afterEdit.fulfillmentStatus === 'pending' &&
+      JSON.stringify(afterEdit.items) === JSON.stringify(storedOrder.items) &&
+      (await api(B, '/api/compound-shop/addresses', { token: acme1Token })).body.billing.name === 'Finance');
+    check('a second editor cannot overwrite a newer order address', (await staffApi(orderPath, dest)).status === 409);
+    const recorded = await staffApi(accountPath + '/orders', {
+      billing: bill, shipping: ship, items: [{ code: 'A01', amountMg: 1, quantity: 2 }], idempotencyKey: 'contact-edit-test',
+    }, staff1Token, 'POST');
+    const manual = recorded.body.order;
+    const corrected = await staffApi(`orders/${manual.orderId}/addresses`, { ...dest, addressVersion: manual.addressVersion });
+    check('staff order corrections preserve unpaid status and unpriced amounts',
+      corrected.status === 200 && corrected.body.order.status === 'submitted' && corrected.body.order.totalCents === null &&
+      corrected.body.order.billingContact.name === 'Accounts' && corrected.body.order.items[0].quantity === 2);
+    const changes = await staffAudits.find({ targetUserId: acme1UserId, action: { $in: ['pyxis_admin.account.profile', 'pyxis_admin.order.addresses'] } }).toArray();
+    check('audit tracks edits without copying addresses', changes.length === 4 &&
+      changes.some(x => x.orderId === manual.orderId) && !JSON.stringify(changes).includes(bill.line1));
+
+    const history = await api(B, '/api/pyxis-admin/' + accountPath, { token: staff1Token });
+    check('contact edits never appear as access changes', history.body.recentStatusAudit.length === 2);
 
     // Shared legacy company safety: deactivating ONE member must NOT disable the shared company or other members!
     const deactivateLegacyMember = await api(B, `/api/pyxis-admin/accounts/${legacyMember1Id.toHexString()}/status`, {

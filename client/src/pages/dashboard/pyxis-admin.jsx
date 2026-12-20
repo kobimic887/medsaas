@@ -13,6 +13,7 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { PyxisAdminManualOrder } from "@/components/PyxisAdminManualOrder";
+import { PyxisAdminCustomerProfile, PyxisAdminOrderAddresses } from "@/components/PyxisAdminAddressEditors";
 import { useAuth } from "@/context/auth";
 import { usePyxisAdmin } from "@/context/pyxisAdmin";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
@@ -251,7 +252,8 @@ function ConfirmStatusModal({ account, targetActive, saving, error, onConfirm, o
   );
 }
 
-function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismissError }) {
+function AdminOrderCard({ order, account, isSaving, error, onToggleFulfillment, onDismissError, onAddressesSaved, onReload, onAccessRevoked }) {
+  const [addressesSaving, setAddressesSaving] = useState(false);
   const checkboxId = useId();
   const errorId = useId();
   const blockedId = useId();
@@ -312,7 +314,7 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
             id={checkboxId}
             type="checkbox"
             checked={isCompleted}
-            disabled={isSaving || Boolean(blockReason)}
+            disabled={isSaving || addressesSaving || Boolean(blockReason)}
             aria-describedby={error ? errorId : blockReason ? blockedId : undefined}
             onChange={(event) => onToggleFulfillment(order, event.target.checked)}
             className="h-4 w-4 rounded border-slate-400 text-teal-600 accent-teal-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
@@ -408,6 +410,15 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
         <AddressBlock title="Billing address" address={order.billing} />
         <AddressBlock title="Shipping address" address={order.shipping} />
       </div>
+      <PyxisAdminOrderAddresses
+        order={order}
+        account={account}
+        disabled={isSaving}
+        onSavingChange={setAddressesSaving}
+        onSaved={onAddressesSaved}
+        onReload={onReload}
+        onAccessRevoked={onAccessRevoked}
+      />
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm dark:border-slate-800">
         <div className="text-xs text-slate-600 dark:text-slate-300">
@@ -463,6 +474,7 @@ export function PyxisAdmin() {
 
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [selectedAccount, setSelectedAccount] = useState(null);
+  const [customerProfile, setCustomerProfile] = useState(null); // private defaults of the loaded account
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [detailReloadNonce, setDetailReloadNonce] = useState(0);
@@ -527,6 +539,7 @@ export function PyxisAdmin() {
     setAccountsError("");
     setSelectedAccountId("");
     setSelectedAccount(null);
+    setCustomerProfile(null);
     setDetailLoading(false);
     setDetailError("");
     setOrders([]);
@@ -653,7 +666,7 @@ export function PyxisAdmin() {
 
     setDetailLoading(true);
     setDetailError("");
-    setOrders([]);
+    // Keep keyed order editors mounted during a refresh of the same account and page.
     setOrderErrors({});
     setSavingOrders({});
     setConfirmState(null);
@@ -665,7 +678,7 @@ export function PyxisAdmin() {
       signal: detailController.signal,
       buildApiUrl: API_CONFIG.buildApiUrl,
     })
-      .then(({ account, orders: loadedOrders, ordersPagination: loadedPagination, auditTrail: loadedAudit }) => {
+      .then(({ account, orders: loadedOrders, ordersPagination: loadedPagination, auditTrail: loadedAudit, customerProfile: loadedProfile }) => {
         if (
           selectedAccountIdRef.current !== targetId
           || !canCommitPyxisAdminResponse({
@@ -681,6 +694,7 @@ export function PyxisAdmin() {
           return;
         }
         setSelectedAccount(account);
+        setCustomerProfile(loadedProfile);
         setOrders(loadedOrders);
         setOrdersPagination(loadedPagination);
         setAuditTrail(loadedAudit);
@@ -727,6 +741,8 @@ export function PyxisAdmin() {
     ? selectedAccount
     : selectedSummary;
 
+  const activeProfile = customerProfile?.accountId === selectedAccountId ? customerProfile : null;
+
   const statusProtectionReason = useMemo(
     () => (activeAccount ? getAccountStatusProtectionReason(activeAccount, authUser) : null),
     [activeAccount, authUser]
@@ -753,6 +769,8 @@ export function PyxisAdmin() {
     setOrdersPage(1);
     setOrdersPagination(EMPTY_PAGINATION);
     setAuditTrail([]);
+    setCustomerProfile(null);
+    setOrders([]);
     setSelectedAccountId(account.id);
     setSelectedAccount(account);
   };
@@ -950,6 +968,14 @@ export function PyxisAdmin() {
         });
       }
     }
+  };
+
+  const reloadDetail = () => setDetailReloadNonce((value) => value + 1);
+
+  const handleOrderAddressesSaved = (updatedOrder) => {
+    setOrders((previous) =>
+      previous.map((item) => (item.orderId === updatedOrder.orderId ? updatedOrder : item))
+    );
   };
 
   const handleDismissOrderError = useCallback((orderId) => {
@@ -1571,6 +1597,16 @@ export function PyxisAdmin() {
                   </div>
                 </div>
 
+                <PyxisAdminCustomerProfile
+                  key={activeAccount.id}
+                  account={activeAccount}
+                  profile={activeProfile}
+                  disabled={detailLoading}
+                  onSaved={reloadDetail}
+                  onReload={reloadDetail}
+                  onAccessRevoked={markDenied}
+                />
+
                 {/* Audited Enable / Disable control */}
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/50">
                   <div className="min-w-0 flex-1">
@@ -1666,6 +1702,7 @@ export function PyxisAdmin() {
                 <PyxisAdminManualOrder
                   key={activeAccount.id}
                   account={activeAccount}
+                  defaultAddresses={activeProfile?.orderAddresses}
                   disabled={detailLoading}
                   onAccessRevoked={markDenied}
                   onCreated={() => {
@@ -1693,10 +1730,14 @@ export function PyxisAdmin() {
                     <AdminOrderCard
                       key={order.orderId}
                       order={order}
-                      isSaving={Boolean(savingOrders[order.orderId])}
+                      account={activeAccount}
+                      isSaving={detailLoading || Boolean(savingOrders[order.orderId])}
                       error={orderErrors[order.orderId] || ""}
                       onToggleFulfillment={handleToggleFulfillment}
                       onDismissError={handleDismissOrderError}
+                      onAddressesSaved={handleOrderAddressesSaved}
+                      onReload={reloadDetail}
+                      onAccessRevoked={markDenied}
                     />
                   ))}
                 </div>
@@ -1711,7 +1752,10 @@ export function PyxisAdmin() {
                         key={label}
                         type="button"
                         disabled={detailLoading || !enabled}
-                        onClick={() => setOrdersPage(ordersPagination.page + step)}
+                        onClick={() => {
+                          setOrders([]);
+                          setOrdersPage(ordersPagination.page + step);
+                        }}
                         className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         {label} orders

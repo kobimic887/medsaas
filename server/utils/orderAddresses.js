@@ -79,10 +79,17 @@ export function validateOptionalOrderAddresses(input) {
   return validateOrderAddresses(input);
 }
 
+// Staff can save just one default. Checkout still requires the full pair.
+export function validateAddressDefaults({ billing, shipping }) {
+  return {
+    billing: isBlankContact(billing) ? null : validateContact(billing, 'billing'),
+    shipping: isBlankContact(shipping) ? null : validateContact(shipping, 'shipping'),
+  };
+}
+
 export function serializeOrderAddresses(stored) {
-  if (!isPlainObject(stored) || !isPlainObject(stored.billing) || !isPlainObject(stored.shipping)) {
-    return { billing: null, shipping: null };
-  }
-  const pick = (contact) => Object.fromEntries(ORDER_ADDRESS_FIELDS.map((f) => [f, typeof contact[f] === 'string' ? contact[f] : '']));
-  return { billing: pick(stored.billing), shipping: pick(stored.shipping) };
+  const pick = (contact) => isPlainObject(contact)
+    ? Object.fromEntries(ORDER_ADDRESS_FIELDS.map((f) => [f, typeof contact[f] === 'string' ? contact[f] : '']))
+    : null;
+  return { billing: pick(stored?.billing), shipping: pick(stored?.shipping) };
 }

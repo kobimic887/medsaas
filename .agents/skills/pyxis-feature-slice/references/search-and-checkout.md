@@ -242,6 +242,14 @@ must not block compute. Demo fixtures retain their explicit provider restriction
 
 ## Offers and checkout
 
+Pyxis Admin account detail returns private `orderAddresses` and `profileVersion`.
+PATCH `/api/pyxis-admin/accounts/:userId/profile` with that version, contactName,
+phone and both default fields (each independently nullable). Prefill only untouched
+forms. PATCH `/api/pyxis-admin/orders/:orderId/addresses` with the staff order's
+`addressVersion` and both complete addresses for a submitted manual or paid order.
+A stale version returns 409. Keep the two edit scopes independent, preserve
+payment and line items, and keep contact values out of audit logs.
+
 Review order posts to `/api/compound-shop/checkout/manual` with the signed cart,
 reviewed total and version, UUID and both addresses. Optional signup defaults
 come from owner-only `GET /api/compound-shop/addresses`. Never store addresses

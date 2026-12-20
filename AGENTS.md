@@ -193,6 +193,12 @@ when a path or trap moves.
   currency and each order allows at most three distinct compounds. Shipping is
   included. Review order submits to `/api/compound-shop/checkout/manual`.
   Signup addresses are optional private defaults from `/api/compound-shop/addresses`.
+  Pyxis Admin can PATCH `/api/pyxis-admin/accounts/:userId/profile` with
+  `profileVersion` to change customer contact details and either address default.
+  PATCH `/api/pyxis-admin/orders/:orderId/addresses` requires `addressVersion`
+  and both addresses for one submitted manual or paid order. Keep these writes
+  separate and exclude them from access history. Ship `server/routes/pyxisAdmin.js`
+  and `server/utils/{customerSignup,orderAddresses,pyxisAdmin}.js` together.
   Manual orders keep both addresses and amounts with status `submitted`, never
   paid. Staff can also record unpriced orders under Pyxis Admin → account → Orders.
   Preserve existing Stripe checkout for card clients. Ship `server/utils/orderAddresses.js`.

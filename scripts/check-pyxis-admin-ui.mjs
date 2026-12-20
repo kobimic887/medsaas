@@ -26,14 +26,20 @@ import {
   formatAdminMoney,
   formatPaymentStatus,
   getAccountStatusProtectionReason,
+  getCustomerEditBlockReason,
   getFulfillmentBlockReason,
+  getOrderAddressBlockReason,
   getPyxisAdminAccount,
   isAdminAccessRevokedError,
   listPyxisAdminAccounts,
   normalizeAccount,
   normalizeAdminOrder,
+  orderAddressesOf,
   setPyxisAdminAccountActive,
   setPyxisAdminOrderFulfillment,
+  updatePyxisAdminOrderAddresses,
+  updatePyxisAdminProfile,
+  validateAddressPair,
 } from '../client/src/utils/pyxisAdminApi.js';
 import { accountIdentityOf } from '../client/src/utils/authSession.js';
 import {
@@ -475,10 +481,76 @@ console.log('\n[pyxis-admin-ui] 5. Staff manual orders (submitted, unpriced)');
   const form = read('client/src/components/PyxisAdminManualOrder.jsx');
   const pageSrc = read('client/src/pages/dashboard/pyxis-admin.jsx');
   check('manual order form uses the shared OrderAddresses contract and carries no price/payment inputs',
-    /import \{[^}]*\bOrderAddresses\b[^}]*\} from "@\/components\/OrderAddresses"/.test(form) && form.includes('value={addresses}') && form.includes('onChange={setAddresses}')
+    /import \{[^}]*\bOrderAddresses\b[^}]*\} from "@\/components\/OrderAddresses"/.test(form) && form.includes('value={addresses}') && form.includes('onChange={setAddressDraft}')
       && !/<input[^>]*(price|currency|total|amountCents)/i.test(form));
   check('Pyxis Admin page mounts the manual order form per account',
     pageSrc.includes('<PyxisAdminManualOrder') && pageSrc.includes('key={activeAccount.id}'));
+}
+
+console.log('\n[pyxis-admin-ui] 6. Customer details and order addresses');
+{
+  const contact = (name) => ({ name, line1: 'Science Park 1', line2: '', city: 'Amsterdam', state: '', postal_code: '1098 XG', country: 'NL' });
+  const userId = 'c'.repeat(24);
+  const load = (extra) => getPyxisAdminAccount(userId, request({
+    account: serialize(alice), orderSummary: { totalOrders: 0 }, orders: [], ordersPagination: {}, ...extra,
+  }));
+  const loaded = await load({ profileVersion: 'v1', orderAddresses: { billing: contact('Acme AP'), shipping: null } });
+  const bare = await load({});
+  check('account detail exposes defaults and version apart from the listed account',
+    loaded.customerProfile.accountId === userId && loaded.customerProfile.profileVersion === 'v1'
+      && loaded.customerProfile.orderAddresses.billing.postal_code === '1098 XG'
+      && Object.values(loaded.customerProfile.orderAddresses.shipping).every((value) => value === '')
+      && !Object.hasOwn(loaded.account, 'orderAddresses') && bare.customerProfile.profileVersion === '');
+
+  const calls = [];
+  await updatePyxisAdminProfile(userId, {
+    profileVersion: 'v1', contactName: ' Alice ', phone: '', billing: { ...contact('Acme AP'), email: 'x@y.z' }, shipping: {}, credits: 9,
+  }, request({ ok: true }, calls));
+  check('profile save sends only the contract fields, with a blank address as null',
+    calls[0].method === 'PATCH' && calls[0].url === `/staging/api/pyxis-admin/accounts/${userId}/profile`
+      && JSON.stringify(calls[0].body) === JSON.stringify({ profileVersion: 'v1', contactName: 'Alice', phone: '', billing: contact('Acme AP'), shipping: null }));
+  const badProfile = await updatePyxisAdminProfile(userId, {}, request({})).catch((error) => error);
+  check('profile save without ok:true is an error', badProfile?.code === 'INVALID_RESPONSE');
+
+  const versioned = (extra) => normalizeAdminOrder({ ...serverOrder(extra), addressVersion: 'a1' });
+  const paid = versioned();
+  const flat = orderAddressesOf(paid);
+  check('order contacts convert to the flat editable shape',
+    flat.billing.postal_code === '1098 XG' && flat.shipping.name === 'Acme Receiving Dock' && !Object.hasOwn(flat.billing, 'email'));
+  const saved = await updatePyxisAdminOrderAddresses(ORDER_ID, { addressVersion: 'a1', billing: contact('A'), shipping: contact('B'), status: 'paid' },
+    request({ order: { ...serverOrder(), addressVersion: 'a2' } }, calls));
+  check('order address save sends version and both contacts only and returns the new version',
+    calls[1].method === 'PATCH' && calls[1].url === `/staging/api/pyxis-admin/orders/${ORDER_ID}/addresses`
+      && JSON.stringify(calls[1].body) === JSON.stringify({ addressVersion: 'a1', billing: contact('A'), shipping: contact('B') })
+      && saved.addressVersion === 'a2' && saved.totalCents === 45000);
+
+  const customer = normalizeAccount(serialize(alice));
+  const manual = versioned({ status: 'submitted', orderMethod: 'manual' });
+  check('only paid or submitted manual orders with a version are editable',
+    getOrderAddressBlockReason(paid, customer) === null && getOrderAddressBlockReason(manual, customer) === null
+      && ['awaiting_payment', 'payment_failed', 'expired'].every((status) => getOrderAddressBlockReason(versioned({ status }), customer) !== null)
+      && getOrderAddressBlockReason(versioned({ status: 'submitted' }), customer) !== null
+      && getOrderAddressBlockReason({ ...paid, addressVersion: '' }, customer) !== null);
+  check('disabled, staff and demo accounts are read-only',
+    getCustomerEditBlockReason(customer) === null
+      && [{ ...alice, active: false }, userDoc('b', 'ops2'), userDoc('d', 'demo')].every((user) => {
+        const account = normalizeAccount(serialize(user));
+        return getCustomerEditBlockReason(account) !== null && getOrderAddressBlockReason(paid, account) !== null;
+      }));
+  check('defaults may be blank independently, order addresses may not, and partial ones are refused',
+    validateAddressPair({ billing: {}, shipping: contact('B') }, { optional: true }) === null
+      && validateAddressPair({}, { optional: true }) === null
+      && validateAddressPair({ billing: contact('A'), shipping: {} })?.startsWith('Shipping')
+      && validateAddressPair({ billing: { name: 'A' } }, { optional: true })?.startsWith('Billing')
+      && validateAddressPair({ billing: { ...contact('A'), country: 'N1' }, shipping: contact('B') })?.includes('2-letter'));
+
+  const editors = read('client/src/components/PyxisAdminAddressEditors.jsx');
+  const page = read('client/src/pages/dashboard/pyxis-admin.jsx');
+  check('both editors use shared OrderAddresses, state their scope, and the manual order gets the defaults',
+    (editors.match(/<OrderAddresses\b/g) || []).length === 2
+      && editors.includes('Saved orders keep their own addresses') && editors.includes('Changes this order only')
+      && page.includes('<PyxisAdminCustomerProfile') && page.includes('<PyxisAdminOrderAddresses')
+      && page.includes('defaultAddresses={activeProfile?.orderAddresses}'));
 }
 
 console.log(`\n[pyxis-admin-ui] ${passed} passed, ${failed} failed`);

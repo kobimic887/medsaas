@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
-import { EMPTY_ORDER_CONTACT, OrderAddresses } from "@/components/OrderAddresses";
+import { OrderAddresses, isOrderAddressesBlank } from "@/components/OrderAddresses";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import {
   createPyxisAdminManualOrder,
@@ -23,10 +23,12 @@ function newIdempotencyKey() {
 const INPUT_CLASS =
   "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
 
-export function PyxisAdminManualOrder({ account, disabled = false, onCreated, onAccessRevoked }) {
+export function PyxisAdminManualOrder({ account, defaultAddresses = null, disabled = false, onCreated, onAccessRevoked }) {
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState(() => [newLine()]);
-  const [addresses, setAddresses] = useState({ billing: { ...EMPTY_ORDER_CONTACT }, shipping: { ...EMPTY_ORDER_CONTACT } });
+  // null until staff edit an address, so the customer's saved defaults show through.
+  const [addressDraft, setAddressDraft] = useState(null);
+  const addresses = addressDraft || defaultAddresses || {};
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -65,8 +67,8 @@ export function PyxisAdminManualOrder({ account, disabled = false, onCreated, on
             amountMg: Number(line.amountMg),
             quantity: Number(line.quantity),
           })),
-          billing: addresses.billing,
-          shipping: addresses.shipping,
+          billing: addresses.billing || {},
+          shipping: addresses.shipping || {},
         },
         { token, buildApiUrl: API_CONFIG.buildApiUrl },
       );
@@ -77,7 +79,7 @@ export function PyxisAdminManualOrder({ account, disabled = false, onCreated, on
       );
       keyRef.current = newIdempotencyKey();
       setLines([newLine()]);
-      setAddresses({ billing: { ...EMPTY_ORDER_CONTACT }, shipping: { ...EMPTY_ORDER_CONTACT } });
+      setAddressDraft(null);
       setOpen(false);
       onCreated?.(order);
     } catch (submitError) {
@@ -185,7 +187,14 @@ export function PyxisAdminManualOrder({ account, disabled = false, onCreated, on
             </button>
           </fieldset>
 
-          <OrderAddresses value={addresses} onChange={setAddresses} />
+          <p className="m-0 text-xs text-slate-600 dark:text-slate-300">
+            {isOrderAddressesBlank(defaultAddresses)
+              ? "This customer has no saved address defaults. "
+              : "Prefilled from this customer's saved defaults. "}
+            Changes here apply to this order only.
+          </p>
+          {/* Remount when defaults reload: "same as billing" is decided on mount. */}
+          <OrderAddresses key={JSON.stringify(defaultAddresses)} value={addresses} onChange={setAddressDraft} />
 
           {error && (
             <p role="alert" className="m-0 text-sm font-medium text-red-700 dark:text-red-300">

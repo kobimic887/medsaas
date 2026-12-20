@@ -3,6 +3,8 @@
 //   GET   /api/pyxis-admin/accounts?q&page&pageSize&active&accountType
 //   GET   /api/pyxis-admin/accounts/:id?ordersPage   -> account + its orders + audit
 //   PATCH /api/pyxis-admin/accounts/:id/status          { active }
+//   PATCH /api/pyxis-admin/accounts/:id/profile         { profileVersion, contactName, phone, billing, shipping }
+//   PATCH /api/pyxis-admin/orders/:id/addresses         { addressVersion, billing, shipping }
 //   PATCH /api/pyxis-admin/orders/:id/fulfillment       { fulfillmentStatus }
 //   POST  /api/pyxis-admin/accounts/:id/orders          { idempotencyKey, items, billing, shipping }
 //
@@ -25,6 +27,12 @@ export const PYXIS_ADMIN_ENDPOINTS = Object.freeze({
   },
   accountStatus(accountId) {
     return `/pyxis-admin/accounts/${encodeURIComponent(String(accountId))}/status`;
+  },
+  accountProfile(accountId) {
+    return `/pyxis-admin/accounts/${encodeURIComponent(String(accountId))}/profile`;
+  },
+  orderAddresses(orderId) {
+    return `/pyxis-admin/orders/${encodeURIComponent(String(orderId))}/addresses`;
   },
   accountOrders(accountId) {
     return `/pyxis-admin/accounts/${encodeURIComponent(String(accountId))}/orders`;
@@ -137,6 +145,44 @@ export function formatAddressLines(normalized) {
   ].filter(Boolean);
 }
 
+const ORDER_CONTACT_FIELDS = Object.freeze([
+  { key: 'name', label: 'full name', required: true },
+  { key: 'line1', label: 'address line 1', required: true },
+  { key: 'line2', label: 'address line 2' },
+  { key: 'city', label: 'city', required: true },
+  { key: 'state', label: 'state / region' },
+  { key: 'postal_code', label: 'postal code', required: true },
+  { key: 'country', label: 'country', required: true },
+]);
+
+/** Flat { name, line1, …, postal_code, country } contact with every other field dropped. */
+export function toOrderContact(raw) {
+  return Object.fromEntries(ORDER_CONTACT_FIELDS.map(({ key }) => [key, trimString(raw?.[key])]));
+}
+
+/** Editable { billing, shipping } for an already normalized order. */
+export function orderAddressesOf(order) {
+  const flat = (address) => toOrderContact(address && { ...address, postal_code: address.postalCode });
+  return { billing: flat(order?.billing), shipping: flat(order?.shipping) };
+}
+
+/**
+ * Client-side address check mirroring the server rules; the server stays authoritative.
+ * With `optional`, each address may be left entirely blank on its own.
+ */
+export function validateAddressPair(addresses, { optional = false } = {}) {
+  for (const [kind, label] of [['billing', 'Billing'], ['shipping', 'Shipping']]) {
+    const contact = toOrderContact(addresses?.[kind]);
+    if (optional && !Object.values(contact).some(Boolean)) continue;
+    const missing = ORDER_CONTACT_FIELDS.find(({ key, required }) => required && !contact[key]);
+    if (missing) {
+      return `${label} address: enter the ${missing.label}${optional ? ', or clear the whole address' : ''}.`;
+    }
+    if (!/^[A-Za-z]{2}$/.test(contact.country)) return `${label} address: country must be a 2-letter code, such as NL.`;
+  }
+  return null;
+}
+
 /** Flatten a serializeStaffAccount() record for the screen. */
 export function normalizeAccount(raw) {
   const id = trimString(raw?.userId);
@@ -216,7 +262,28 @@ export function normalizeAdminOrder(raw) {
     paidAt: raw.paidAt || null,
     fulfillmentUpdatedAt: raw.fulfillmentUpdatedAt || null,
     shippingNote: trimString(raw.shippingNote),
+    addressVersion: trimString(raw.addressVersion),
   };
+}
+
+/** Why customer details on this account are read-only here, or null (mirrors the server). */
+export function getCustomerEditBlockReason(account) {
+  if (!account) return 'Select an account first.';
+  if (account.isPyxisAdmin) return 'Staff account details cannot be changed here.';
+  if (account.isDemoAccount) return 'Demo account details cannot be changed here.';
+  if (!account.active) return 'Enable this account before changing its details.';
+  return null;
+}
+
+/** Why this order's addresses are read-only here, or null (mirrors the server). */
+export function getOrderAddressBlockReason(order, account) {
+  const accountReason = getCustomerEditBlockReason(account);
+  if (accountReason) return accountReason;
+  const editable = order.paymentStatus === 'paid'
+    || (order.paymentStatus === 'submitted' && order.orderMethod === 'manual');
+  if (!editable) return 'Addresses can be changed on paid or submitted manual orders only.';
+  if (!order.addressVersion) return 'Address editing is not available for this order.';
+  return null;
 }
 
 /** Why the Completed checkbox is unavailable (mirrors the server's 409 rule), or null. */
@@ -347,6 +414,15 @@ export async function getPyxisAdminAccount(accountId, { ordersPage = 1, ...reque
     account,
     orders: data.orders.map(normalizeAdminOrder).filter(Boolean),
     ordersPagination: normalizePagination(data.ordersPagination),
+    // Kept off `account` so private addresses never enter the accounts list state.
+    customerProfile: {
+      accountId: account.id,
+      profileVersion: trimString(data.profileVersion),
+      orderAddresses: {
+        billing: toOrderContact(data.orderAddresses?.billing),
+        shipping: toOrderContact(data.orderAddresses?.shipping),
+      },
+    },
     auditTrail: Array.isArray(data.recentStatusAudit) ? data.recentStatusAudit : [],
   };
 }
@@ -406,6 +482,38 @@ export async function setPyxisAdminOrderFulfillment(orderId, fulfillmentStatus, 
     ...request,
     method: 'PATCH',
     body: { fulfillmentStatus },
+  });
+  const order = normalizeAdminOrder(data?.order);
+  if (!order) throw invalidResponse();
+  return order;
+}
+
+/** Save contact details and order defaults. The caller reloads the account afterwards. */
+export async function updatePyxisAdminProfile(accountId, { profileVersion, contactName, phone, billing, shipping }, request) {
+  const orNull = (contact) => {
+    const flat = toOrderContact(contact);
+    return Object.values(flat).some(Boolean) ? flat : null;
+  };
+  const data = await pyxisAdminRequest(PYXIS_ADMIN_ENDPOINTS.accountProfile(accountId), {
+    ...request,
+    method: 'PATCH',
+    body: {
+      profileVersion,
+      contactName: trimString(contactName),
+      phone: trimString(phone),
+      billing: orNull(billing),
+      shipping: orNull(shipping),
+    },
+  });
+  if (data?.ok !== true) throw invalidResponse();
+}
+
+/** Change one order's addresses only. */
+export async function updatePyxisAdminOrderAddresses(orderId, { addressVersion, billing, shipping }, request) {
+  const data = await pyxisAdminRequest(PYXIS_ADMIN_ENDPOINTS.orderAddresses(orderId), {
+    ...request,
+    method: 'PATCH',
+    body: { addressVersion, billing: toOrderContact(billing), shipping: toOrderContact(shipping) },
   });
   const order = normalizeAdminOrder(data?.order);
   if (!order) throw invalidResponse();

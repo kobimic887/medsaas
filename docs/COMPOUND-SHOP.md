@@ -27,6 +27,16 @@
 Staff can record an offline order in **Pyxis Admin → customer → Orders** with
 compound codes, milligrams per pack, quantities and both addresses. These records
 have no quoted price. An absent price must never be presented as zero.
+
+In **Pyxis Admin**, select an active customer to add or change their contact
+name, phone and default billing or shipping address. Either default can be
+left blank. New orders can use these defaults. Existing orders stay unchanged.
+
+To correct a submitted manual order or a paid order, edit the addresses on
+that order and save both addresses. This changes only that order and preserves
+its amounts, payment and fulfillment state. If someone else has edited the
+addresses, reopen the record and review their changes before saving again.
+
 The Stripe checkout API remains available to existing clients. Its payment and
 webhook rules below apply only to card orders.
 
