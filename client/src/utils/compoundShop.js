@@ -84,7 +84,8 @@ export function checkoutAttempt(storage, signature, randomId) {
 // after a server-owned order reaches a paid/authorized state. A changed basket
 // (new token, quantity or pack) must survive a delayed payment return.
 export function cartAfterConfirmedOrder(items, order, checkoutSnapshot = []) {
-  if (!['paid', 'payment_authorized'].includes(order?.status)) return items;
+  const submitted = order?.orderMethod === 'manual' && order.status === 'submitted';
+  if (!submitted && !['paid', 'payment_authorized'].includes(order?.status)) return items;
   return items.filter((item) => !isOwnedCartItem(item) || !checkoutSnapshot.some((line) =>
     line.entryId === item.entryId && line.offerToken === item.offerToken && line.amountMg === item.amountMg && line.quantity === item.quantity &&
     order.items?.some((purchased) => (purchased.source || purchased.catalogSource) === item.catalogSource && String(purchased.rowId) === String(item.rowId) && Number(purchased.amountMg) === item.amountMg && Number(purchased.quantity) === item.quantity)));

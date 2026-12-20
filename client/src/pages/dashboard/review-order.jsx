@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { OrderAddresses } from '@/components/OrderAddresses';
 import CompoundStructure from '@/components/CompoundStructure';
 import { API_CONFIG, getAuthToken } from '@/utils/constants';
 import { IS_STAGING_BUILD } from '@/utils/appEnv';
@@ -22,6 +23,23 @@ export default function ReviewOrder() {
   const requestIdRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [addresses, setAddresses] = useState(null);
+  const edited = useRef(false);
+  const [prefilled, setPrefilled] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(API_CONFIG.buildApiUrl('/compound-shop/addresses'), {
+      signal: controller.signal, headers: { Authorization: `Bearer ${getAuthToken()}` },
+    }).then(async (response) => {
+      if (!response.ok) return;
+      const saved = await response.json();
+      if (!controller.signal.aborted && !edited.current && saved.billing && saved.shipping) {
+        setPrefilled(true);
+        setAddresses({ billing: saved.billing, shipping: saved.shipping });
+      }
+    }).catch(() => { /* A missing profile never prevents manual entry. */ });
+    return () => controller.abort();
+  }, []);
   const signature = cartSignature(cart);
   const quote = activeReviewedQuote(reviewed, signature);
   const quoteSummary = summarizeQuoteQuantities(quote);
@@ -39,7 +57,7 @@ export default function ReviewOrder() {
     setBusy(true);
     setMessage('');
     try {
-      const result = await requestCompoundCheckout({ storage: localStorage, reviewed: reviewedRef.current, reviewOnly, signal: controller.signal, buildApiUrl: API_CONFIG.buildApiUrl, authToken: getAuthToken() });
+      const result = await requestCompoundCheckout({ storage: localStorage, manualAddresses: addresses ?? {}, reviewed: reviewedRef.current, reviewOnly, signal: controller.signal, buildApiUrl: API_CONFIG.buildApiUrl, authToken: getAuthToken() });
       if (requestId !== requestIdRef.current) return;
       if (result.kind === 'review' || result.kind === 'prices_changed') {
         if (!activeReviewedQuote(result.reviewed, signature)) {
@@ -52,7 +70,7 @@ export default function ReviewOrder() {
         }
         reviewedRef.current = result.reviewed;
         setReviewed(result.reviewed);
-        if (result.kind === 'prices_changed') setMessage('Prices changed. Review the new total, then select Continue to Stripe to accept it.');
+        if (result.kind === 'prices_changed') setMessage('Prices changed. Review the new total, then select Submit order to accept it.');
       } else if (result.kind === 'expired') {
         reviewedRef.current = null;
         setReviewed(null);
@@ -110,7 +128,7 @@ export default function ReviewOrder() {
   };
 
   return <div className="mx-auto max-w-6xl space-y-6 py-6 text-slate-900 dark:text-slate-100">
-    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-3xl font-bold">Review order</h1><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Check the structures, packs, quoted quantities and server-verified prices before payment.</p></div><Link to="/dashboard/simulation" className="rounded-lg border border-teal-600 px-4 py-2">Find compounds</Link></header>
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-3xl font-bold">Review order</h1><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Check the structures, packs, quoted quantities and server-verified prices before submitting.</p></div><Link to="/dashboard/simulation" className="rounded-lg border border-teal-600 px-4 py-2">Find compounds</Link></header>
     {message && <p role="alert" className="rounded-lg border border-amber-400 p-4">{message}</p>}
     {busy && <p role="status">Checking your order…</p>}
     {!cart.length ? <p>Your cart is empty. Add a pack from Home to get started.</p> : <>
@@ -133,12 +151,25 @@ export default function ReviewOrder() {
         </aside>
         <p className="text-lg font-bold">Order total: {shopMoney(quote.totalCents, quote.currency)} {quote.currency === 'eur' ? 'EUR' : 'USD'}</p>
         <p>{quote.shippingNote || quote.config?.shippingNote || 'Shipping is included in the listed price.'}</p>
-        <p>Your card will be charged when you pay in Stripe. Fulfillment is confirmed separately.</p>
+
         <button type="button" disabled={busy} onClick={downloadQuote} className="rounded-lg border border-teal-600 px-4 py-2">Download quote CSV</button>
         <p className="text-xs text-slate-600 dark:text-slate-300">For approval before checkout. Offers expire 24 hours after search; prices and snapshot availability are rechecked at checkout. Spreadsheet-sensitive fields receive a leading apostrophe in the CSV; remove that guard when reading raw SMILES.</p>
       </section>}
-      <div className="flex flex-wrap gap-3"><button type="button" disabled={busy || cart.some((item) => !isOwnedCartItem(item))} onClick={() => loadQuoteOrCheckout(true)} className="rounded-lg border border-teal-600 px-4 py-2">Refresh quote</button><button type="button" disabled={busy || !quote} onClick={() => loadQuoteOrCheckout()} className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Continue to Stripe</button></div>
-      <p className="text-sm">Up to 3 distinct compounds per order. Payment happens only after you continue to Stripe and complete checkout.</p>
+      <form className="space-y-4" onSubmit={(event) => {
+        event.preventDefault();
+        if (quote && !busy) loadQuoteOrCheckout();
+      }}>
+        <fieldset disabled={busy} className="min-w-0 rounded-xl border border-slate-300 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
+          <legend className="px-2 font-semibold">Order addresses</legend>
+          <OrderAddresses key={prefilled ? 'saved' : 'new'} value={addresses} onChange={(next) => { edited.current = true; setAddresses(next); }} />
+        </fieldset>
+        <p className="text-sm">Submit this order directly to Pyxis. No card is required and no payment will be taken. You can find the record under Compound orders.</p>
+        {message && <p className="font-medium text-red-700 dark:text-red-300">{message}</p>}
+        <div className="flex flex-wrap gap-3">
+          <button type="button" disabled={busy || cart.some((item) => !isOwnedCartItem(item))} onClick={() => loadQuoteOrCheckout(true)} className="rounded-lg border border-teal-600 px-4 py-2">Refresh quote</button>
+          <button type="submit" disabled={busy || !quote} className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Submit order</button>
+        </div>
+      </form>
     </>}
   </div>;
 }

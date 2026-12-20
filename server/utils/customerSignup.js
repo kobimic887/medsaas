@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { ObjectId } from 'mongodb';
+import { validateOptionalOrderAddresses } from './orderAddresses.js';
 
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 64;
@@ -134,6 +135,13 @@ export function validatePublicSignupBody(body, passwordPolicy) {
   const phoneCheck = validateOptionalText(body.phone, 'Phone', PHONE_MAX_LENGTH);
   if (phoneCheck.error) return { error: phoneCheck.error };
 
+  let orderAddresses = null;
+  try {
+    orderAddresses = validateOptionalOrderAddresses(body.addresses);
+  } catch (error) {
+    return { error: error.message };
+  }
+
   return {
     username: userCheck.username,
     usernameLower: userCheck.usernameLower,
@@ -143,6 +151,7 @@ export function validatePublicSignupBody(body, passwordPolicy) {
     organization: orgCheck.organization,
     contactName: contactNameCheck.value,
     phone: phoneCheck.value,
+    orderAddresses,
   };
 }
 
@@ -186,6 +195,7 @@ export function buildIsolatedCustomerRecords({
   organization,
   contactName = null,
   phone = null,
+  orderAddresses = null,
   defaultUsagePolicy,
   monthKey,
   now = new Date(),
@@ -239,6 +249,8 @@ export function buildIsolatedCustomerRecords({
   };
   if (contactName) userDoc.contactName = contactName;
   if (phone) userDoc.phone = phone;
+  // Private: never returned by auth/session responses (see GET /api/compound-shop/addresses).
+  if (orderAddresses) userDoc.orderAddresses = { ...orderAddresses, updatedAt: now };
 
   return { companyObjectId, userObjectId, companyId, companyDoc, userDoc };
 }

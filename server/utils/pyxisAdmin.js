@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { SHIPPING_NOTE } from './compoundShopOrders.js';
 
 export const OBJECT_ID_HEX = /^[a-fA-F0-9]{24}$/;
@@ -18,7 +19,7 @@ const ALLOWED_ACCOUNT_SORTS = Object.freeze({
   credits_desc: { simulationTokens: -1, _id: -1 },
   credits_asc: { simulationTokens: 1, _id: 1 },
 });
-const ALLOWED_ORDER_STATUSES = new Set(['all', 'awaiting_payment', 'paid', 'expired', 'payment_failed']);
+const ALLOWED_ORDER_STATUSES = new Set(['all', 'submitted', 'awaiting_payment', 'paid', 'expired', 'payment_failed']);
 const ALLOWED_FULFILLMENT_STATUSES = new Set(['all', 'pending', 'processing', 'shipped', 'delivered', 'cancelled', 'completed']);
 const ALLOWED_ORDER_CURRENCIES = new Set(['all', 'usd', 'eur']);
 
@@ -67,6 +68,8 @@ export const STAFF_ORDER_PROJECTION = Object.freeze({
   fulfillmentUpdatedBy: 1,
   currency: 1,
   totalCents: 1,
+  orderMethod: 1,
+  createdByStaffUserId: 1,
   priceBookVersion: 1,
   items: 1,
   customer: 1,
@@ -386,16 +389,23 @@ function serializeShippingContact(shipping) {
   };
 }
 
+// Number(null) is 0: unpriced manual orders must stay null, never a fabricated 0.
+function finiteOrNull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 function serializeStaffOrderItem(item) {
   if (!item || typeof item !== 'object') return null;
   const out = {
     rowId: typeof item.rowId === 'string' || Number.isSafeInteger(item.rowId) ? String(item.rowId) : null,
     source: typeof item.source === 'string' ? item.source : null,
     code: typeof item.code === 'string' ? item.code : null,
-    amountMg: Number.isFinite(Number(item.amountMg)) ? Number(item.amountMg) : null,
-    quantity: Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : null,
-    unitAmountCents: Number.isFinite(Number(item.unitAmountCents)) ? Number(item.unitAmountCents) : null,
-    lineTotalCents: Number.isFinite(Number(item.lineTotalCents)) ? Number(item.lineTotalCents) : null,
+    amountMg: finiteOrNull(item.amountMg),
+    quantity: finiteOrNull(item.quantity),
+    unitAmountCents: finiteOrNull(item.unitAmountCents),
+    lineTotalCents: finiteOrNull(item.lineTotalCents),
   };
   if (typeof item.leadTime === 'string' && item.leadTime) {
     out.leadTime = item.leadTime;
@@ -421,14 +431,17 @@ export function serializeStaffOrder(order, accountSummary = null) {
     fulfillmentStatus: typeof order.fulfillmentStatus === 'string' ? order.fulfillmentStatus : 'pending',
     fulfillmentUpdatedAt: order.fulfillmentUpdatedAt || null,
     fulfillmentUpdatedBy: order.fulfillmentUpdatedBy || null,
-    currency: typeof order.currency === 'string' ? order.currency : 'usd',
-    totalCents: Number.isFinite(Number(order.totalCents)) ? Number(order.totalCents) : 0,
+    orderMethod: typeof order.orderMethod === 'string' ? order.orderMethod : null,
+    recordedByStaff: typeof order.createdByStaffUserId === 'string' && order.createdByStaffUserId !== '',
+    // Manual orders may carry no price (totalCents/currency null); never invent one.
+    currency: typeof order.currency === 'string' ? order.currency : (order.orderMethod === 'manual' ? null : 'usd'),
+    totalCents: finiteOrNull(order.totalCents) ?? (order.orderMethod === 'manual' ? null : 0),
     lineCount: items.length,
     itemCount,
     totalMg,
     items,
     priceBookVersion: typeof order.priceBookVersion === 'string' ? order.priceBookVersion : null,
-    shippingNote: SHIPPING_NOTE,
+    shippingNote: finiteOrNull(order.totalCents) === null && order.orderMethod === 'manual' ? null : SHIPPING_NOTE,
     billingContact: serializeBillingContact(order.customer),
     shippingContact: serializeShippingContact(order.shipping),
     createdAt: order.createdAt || null,
@@ -520,4 +533,98 @@ export function serializeStaffAuditEntry(entry) {
     reason: entry.reason || null,
     timestamp: entry.timestamp || null,
   };
+}
+
+
+export const STAFF_MANUAL_ORDER_MAX_LINES = 25;
+export const STAFF_MANUAL_ORDER_MAX_QUANTITY = 1000;
+export const STAFF_MANUAL_ORDER_MAX_AMOUNT_MG = 100000;
+const MANUAL_ORDER_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/;
+// Compound display codes only: no control characters or markup.
+const MANUAL_ORDER_CODE = /^[A-Za-z0-9][A-Za-z0-9 ._:/#+()-]{0,63}$/;
+
+export class StaffManualOrderError extends Error {
+  constructor(code, message, status = 400) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/**
+ * Validate a staff manual order body. Prices, totals, currency and payment
+ * fields in the body are ignored: staff orders are never priced or paid here.
+ * `validateOrderAddresses({billing,shipping})` returns normalized flat contacts
+ * or throws; both are injected so this stays pure and testable.
+ */
+export function parseStaffManualOrderBody(body, { validateOrderAddresses } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new StaffManualOrderError('INVALID_BODY', 'Expected a JSON object.');
+  }
+  const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+  if (!MANUAL_ORDER_KEY.test(idempotencyKey)) {
+    throw new StaffManualOrderError('INVALID_IDEMPOTENCY_KEY', 'idempotencyKey must be 8-120 letters, digits or . _ : -.');
+  }
+  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > STAFF_MANUAL_ORDER_MAX_LINES) {
+    throw new StaffManualOrderError('INVALID_ITEMS', `Add between 1 and ${STAFF_MANUAL_ORDER_MAX_LINES} order lines.`);
+  }
+  const seen = new Set();
+  const items = body.items.map((raw, index) => {
+    const line = `Line ${index + 1}`;
+    if (!raw || typeof raw !== 'object') throw new StaffManualOrderError('INVALID_ITEMS', `${line}: invalid entry.`);
+    const code = typeof raw.code === 'string' ? raw.code.trim() : '';
+    if (!MANUAL_ORDER_CODE.test(code)) {
+      throw new StaffManualOrderError('INVALID_CODE', `${line}: enter a compound code (up to 64 characters).`);
+    }
+    const amountMg = typeof raw.amountMg === 'number' ? raw.amountMg : (typeof raw.amountMg === 'string' && raw.amountMg.trim() ? Number(raw.amountMg) : NaN);
+    if (!Number.isFinite(amountMg) || amountMg <= 0 || amountMg > STAFF_MANUAL_ORDER_MAX_AMOUNT_MG) {
+      throw new StaffManualOrderError('INVALID_AMOUNT', `${line}: amount must be greater than 0 mg and at most ${STAFF_MANUAL_ORDER_MAX_AMOUNT_MG} mg.`);
+    }
+    const quantity = typeof raw.quantity === 'number' ? raw.quantity : (typeof raw.quantity === 'string' && raw.quantity.trim() ? Number(raw.quantity) : NaN);
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > STAFF_MANUAL_ORDER_MAX_QUANTITY) {
+      throw new StaffManualOrderError('INVALID_QUANTITY', `${line}: quantity must be a whole number from 1 to ${STAFF_MANUAL_ORDER_MAX_QUANTITY}.`);
+    }
+    const rounded = Number(amountMg.toFixed(6));
+    if (rounded <= 0) throw new StaffManualOrderError('INVALID_AMOUNT', `${line}: amount is too small.`);
+    const duplicateKey = `${code}\u0000${rounded}`;
+    if (seen.has(duplicateKey)) {
+      throw new StaffManualOrderError('DUPLICATE_LINE', `${line}: same code and amount already listed; raise its quantity instead.`);
+    }
+    seen.add(duplicateKey);
+    return { code, amountMg: rounded, quantity };
+  });
+
+  let contacts;
+  try {
+    contacts = validateOrderAddresses({ billing: body.billing, shipping: body.shipping });
+  } catch (error) {
+    throw new StaffManualOrderError('INVALID_ADDRESS', error?.message || 'Billing and shipping details are invalid.');
+  }
+  if (!contacts?.billing || !contacts?.shipping) {
+    throw new StaffManualOrderError('INVALID_ADDRESS', 'Billing and shipping details are required.');
+  }
+  return { idempotencyKey, items, billing: contacts.billing, shipping: contacts.shipping, normalized: contacts };
+}
+
+/** Stable hash of what the staff member submitted, to tell a retry from a conflicting reuse of a key. */
+export function staffManualOrderRequestHash({ items, billing, shipping }) {
+  return createHash('sha256').update(JSON.stringify({ items, billing, shipping })).digest('hex');
+}
+
+/**
+ * Account guard for staff-recorded orders: an existing, active, non-demo,
+ * non-staff account (never the actor's own) that has a username to own the order.
+ */
+export function evaluateManualOrderTarget({ actorUserId, targetUser, adminUserIds, demoUsername = '' }) {
+  const guard = evaluateAccountStatusTarget({ actorUserId, targetUser, adminUserIds, demoUsername });
+  if (!guard.allowed) {
+    return { ...guard, error: guard.status === 404 ? guard.error : 'Orders cannot be recorded on this account (own, staff or demo account).' };
+  }
+  if (!targetUser.username || typeof targetUser.username !== 'string') {
+    return { allowed: false, status: 409, code: 'ACCOUNT_HAS_NO_USERNAME', error: 'This account cannot own orders.' };
+  }
+  if (targetUser.active === false) {
+    return { allowed: false, status: 409, code: 'ACCOUNT_INACTIVE', error: 'Enable this account before recording an order.' };
+  }
+  return { allowed: true };
 }

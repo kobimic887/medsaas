@@ -20,6 +20,8 @@ import {
 import {
   PYXIS_ADMIN_ENDPOINTS,
   PyxisAdminApiError,
+  createPyxisAdminManualOrder,
+  validateManualOrderLines,
   formatAddressLines,
   formatAdminMoney,
   formatPaymentStatus,
@@ -420,6 +422,63 @@ console.log('\n[pyxis-admin-ui] 4. Navigation gating, signup model & screen inva
       && !pyxisPage.includes('window.confirm')
       && !/Refund order|Capture payment|Charge card|Continue to Stripe|Pay now/i.test(pyxisPage)
   );
+}
+
+console.log('\n[pyxis-admin-ui] 5. Staff manual orders (submitted, unpriced)');
+{
+  const manualDoc = orderDoc({
+    _id: `pc_${'2'.repeat(64)}`, status: 'submitted', orderMethod: 'manual', currency: null, totalCents: null,
+    createdByStaffUserId: STAFF_ID, paidAt: undefined,
+    items: [{ source: 'manual', code: 'ABC-1', amountMg: 2.5, quantity: 3, unitAmountCents: null, lineTotalCents: null }],
+  });
+  const wire = JSON.parse(JSON.stringify(serializeStaffOrder(manualDoc)));
+  const manual = normalizeAdminOrder(wire);
+  check('staff serializer keeps unpriced manual order null, not 0/usd',
+    wire.totalCents === null && wire.currency === null && wire.items[0].lineTotalCents === null && wire.items[0].unitAmountCents === null && wire.orderMethod === 'manual' && wire.recordedByStaff === true);
+  check('adapter keeps manual order unpriced and labels submitted status',
+    manual.totalCents === null && manual.currency === null && manual.isPriced === false
+      && manual.items[0].lineTotalCents === null && formatPaymentStatus(manual.paymentStatus).label.startsWith('Submitted'));
+  check('submitted orders stay blocked from fulfillment (paid-only policy)',
+    getFulfillmentBlockReason(manual) === 'Available once the order is paid.');
+  check('legacy paid order still serializes with its price and currency',
+    serverOrder().totalCents === 45000 && serverOrder().currency === 'eur'
+      && normalizeAdminOrder(serverOrder()).isPriced === true);
+  check('legacy order without currency still defaults to usd/0',
+    serializeStaffOrder(orderDoc({ currency: undefined, totalCents: undefined })).currency === 'usd');
+  check('customer-placed manual order (submitted, nested contacts) shows both addresses',
+    (() => {
+      const o = normalizeAdminOrder(JSON.parse(JSON.stringify(serializeStaffOrder(orderDoc({ status: 'submitted', orderMethod: 'manual' })))));
+      return formatAddressLines(o.billing).includes('Science Park 1') && formatAddressLines(o.shipping).includes('Lab Lane 4') && o.recordedByStaff === false;
+    })());
+  check('line validation mirrors server rules',
+    validateManualOrderLines([]) !== null
+      && validateManualOrderLines([{ code: '', amountMg: '1', quantity: '1' }]) !== null
+      && validateManualOrderLines([{ code: 'A', amountMg: '0', quantity: '1' }]) !== null
+      && validateManualOrderLines([{ code: 'A', amountMg: '1', quantity: '1.5' }]) !== null
+      && validateManualOrderLines([{ code: 'A', amountMg: '1', quantity: '2' }]) === null);
+
+  const calls = [];
+  const posted = await createPyxisAdminManualOrder(
+    'c'.repeat(24),
+    { idempotencyKey: 'staff-key-12345', items: [{ code: 'ABC-1', amountMg: 2.5, quantity: 3, price: 99, totalCents: 1 }], billing: { name: 'A' }, shipping: { name: 'B' }, totalCents: 5 },
+    request({ order: wire, idempotent: false }, calls, 201),
+  );
+  check('create posts only code/amount/quantity plus contacts and key (no price fields)',
+    calls[0].method === 'POST' && calls[0].url.endsWith('/pyxis-admin/accounts/' + 'c'.repeat(24) + '/orders')
+      && JSON.stringify(Object.keys(calls[0].body).sort()) === JSON.stringify(['billing', 'idempotencyKey', 'items', 'shipping'])
+      && JSON.stringify(Object.keys(calls[0].body.items[0]).sort()) === JSON.stringify(['amountMg', 'code', 'quantity'])
+      && posted.order.paymentStatus === 'submitted' && posted.idempotent === false);
+  const rejected = await createPyxisAdminManualOrder('c'.repeat(24), { idempotencyKey: 'k', items: [], billing: {}, shipping: {} },
+    request({ error: 'bad', code: 'INVALID_ITEMS' }, [], 400)).catch((e) => e);
+  check('create surfaces server validation errors', rejected instanceof PyxisAdminApiError && rejected.status === 400 && rejected.code === 'INVALID_ITEMS');
+
+  const form = read('client/src/components/PyxisAdminManualOrder.jsx');
+  const pageSrc = read('client/src/pages/dashboard/pyxis-admin.jsx');
+  check('manual order form uses the shared OrderAddresses contract and carries no price/payment inputs',
+    /import \{[^}]*\bOrderAddresses\b[^}]*\} from "@\/components\/OrderAddresses"/.test(form) && form.includes('value={addresses}') && form.includes('onChange={setAddresses}')
+      && !/<input[^>]*(price|currency|total|amountCents)/i.test(form));
+  check('Pyxis Admin page mounts the manual order form per account',
+    pageSrc.includes('<PyxisAdminManualOrder') && pageSrc.includes('key={activeAccount.id}'));
 }
 
 console.log(`\n[pyxis-admin-ui] ${passed} passed, ${failed} failed`);

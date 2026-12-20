@@ -1,15 +1,18 @@
 import express from 'express';
 import { ObjectId } from 'mongodb';
-import { COMPOUND_ORDER_ID } from '../utils/compoundShopOrders.js';
+import { COMPOUND_ORDER_ID, compoundOrderId, manualOrderContacts } from '../utils/compoundShopOrders.js';
+import { validateOrderAddresses } from '../utils/orderAddresses.js';
 import { escapeRegexLiteral } from '../utils/customerSignup.js';
 import {
   buildPaginationMeta,
   evaluateAccountStatusTarget,
+  evaluateManualOrderTarget,
   isAuthorizedPyxisAdmin,
   isCanonicalObjectId,
   parseAccountsListQuery,
   parseOrdersListQuery,
   parsePyxisAdminUserIds,
+  parseStaffManualOrderBody,
   parseStatusUpdateBody,
   PYXIS_ADMIN_DEFAULT_ORDERS_PAGE_SIZE,
   serializeStaffAccount,
@@ -18,6 +21,8 @@ import {
   STAFF_COMPANY_PROJECTION,
   STAFF_ORDER_PROJECTION,
   STAFF_USER_PROJECTION,
+  StaffManualOrderError,
+  staffManualOrderRequestHash,
 } from '../utils/pyxisAdmin.js';
 
 function buildAccountOrdersFilter(user) {
@@ -52,6 +57,9 @@ export function createPyxisAdminRouter({
   getDemoUsername = () => process.env.DEMO_USERNAME || '',
   getClientIp = (req) => req?.ip || null,
   demoMode = false,
+  // Injectable for tests; the defaults are the shared order-address contract.
+  validateAddresses = validateOrderAddresses,
+  toManualContacts = manualOrderContacts,
 }) {
   const router = express.Router();
 
@@ -443,6 +451,97 @@ export function createPyxisAdminRouter({
     } catch (error) {
       console.error('[pyxis-admin] account detail failed:', error.message);
       res.status(500).json({ error: 'Unable to load account details.' });
+    }
+  });
+
+  // Staff-recorded manual order for a customer account (e.g. taken by email).
+  // Unpriced and unpaid by design: status 'submitted', orderMethod 'manual',
+  // totalCents/currency/lineTotalCents null. Never touches Stripe or credits.
+  // Idempotent per (account, idempotencyKey): the order _id is derived from both.
+  router.post('/accounts/:userId/orders', ...middleware, requirePyxisAdmin, writeRateLimit, async (req, res) => {
+    try {
+      const rawUserId = typeof req.params.userId === 'string' ? req.params.userId.trim() : '';
+      if (!isCanonicalObjectId(rawUserId)) {
+        return res.status(400).json({ error: 'Invalid user ID', code: 'INVALID_USER_ID' });
+      }
+      let parsed;
+      try {
+        parsed = parseStaffManualOrderBody(req.body, { validateOrderAddresses: validateAddresses });
+      } catch (error) {
+        if (error instanceof StaffManualOrderError) {
+          return res.status(error.status).json({ error: error.message, code: error.code });
+        }
+        throw error;
+      }
+
+      const targetUser = await getUsers().findOne(
+        { _id: new ObjectId(rawUserId) },
+        { projection: STAFF_USER_PROJECTION },
+      );
+      const guard = evaluateManualOrderTarget({
+        actorUserId: req.pyxisAdminUserId,
+        targetUser,
+        adminUserIds: resolveAdminUserIds(),
+        demoUsername: getDemoUsername(),
+      });
+      if (!guard.allowed) {
+        return res.status(guard.status).json({ error: guard.error, code: guard.code });
+      }
+
+      const owner = { username: String(targetUser.username), companyId: String(targetUser.companyId || '') };
+      const orderId = compoundOrderId(owner, `staff-manual:${parsed.idempotencyKey}`);
+      const requestHash = staffManualOrderRequestHash(parsed);
+      const contacts = toManualContacts(parsed.normalized);
+      // Nested { name, address:{line1,line2,city,state,postal_code,country} } for both.
+      const customer = contacts?.customer || contacts?.billing;
+      const shipping = contacts?.shipping;
+      if (!customer || !shipping) throw new Error('manualOrderContacts returned no billing/shipping contacts');
+      const now = new Date();
+      const doc = {
+        _id: orderId,
+        username: owner.username,
+        companyId: owner.companyId,
+        userId: targetUser._id.toString(),
+        status: 'submitted',
+        orderMethod: 'manual',
+        fulfillmentStatus: 'pending',
+        currency: null,
+        totalCents: null,
+        items: parsed.items.map((item, index) => ({
+          key: `manual-${index + 1}`,
+          source: 'manual',
+          code: item.code,
+          amountMg: item.amountMg,
+          quantity: item.quantity,
+          unitAmountCents: null,
+          lineTotalCents: null,
+        })),
+        customer,
+        shipping,
+        createdByStaffUserId: req.pyxisAdminUserId,
+        staffRequestHash: requestHash,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const orders = getOrders();
+      try {
+        await orders.insertOne(doc);
+      } catch (error) {
+        if (error?.code !== 11000) throw error;
+        const existing = await orders.findOne({ _id: orderId }, { projection: { ...STAFF_ORDER_PROJECTION, staffRequestHash: 1 } });
+        if (!existing || existing.staffRequestHash !== requestHash) {
+          return res.status(409).json({
+            error: 'This idempotency key was already used for a different order.',
+            code: 'IDEMPOTENCY_CONFLICT',
+          });
+        }
+        return res.status(200).json({ order: serializeStaffOrder(existing), idempotent: true });
+      }
+      res.status(201).json({ order: serializeStaffOrder(doc), idempotent: false });
+    } catch (error) {
+      console.error('[pyxis-admin] manual order failed:', error.message);
+      res.status(500).json({ error: 'Unable to record the order.' });
     }
   });
 

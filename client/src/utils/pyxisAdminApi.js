@@ -4,6 +4,7 @@
 //   GET   /api/pyxis-admin/accounts/:id?ordersPage   -> account + its orders + audit
 //   PATCH /api/pyxis-admin/accounts/:id/status          { active }
 //   PATCH /api/pyxis-admin/orders/:id/fulfillment       { fulfillmentStatus }
+//   POST  /api/pyxis-admin/accounts/:id/orders          { idempotencyKey, items, billing, shipping }
 //
 // Pure ES module (no React or Vite-only imports) so it is directly testable in
 // Bun/Node. scripts/check-pyxis-admin-ui.mjs feeds it the server's own serializers.
@@ -24,6 +25,9 @@ export const PYXIS_ADMIN_ENDPOINTS = Object.freeze({
   },
   accountStatus(accountId) {
     return `/pyxis-admin/accounts/${encodeURIComponent(String(accountId))}/status`;
+  },
+  accountOrders(accountId) {
+    return `/pyxis-admin/accounts/${encodeURIComponent(String(accountId))}/orders`;
   },
   orderFulfillment(orderId) {
     return `/pyxis-admin/orders/${encodeURIComponent(String(orderId))}/fulfillment`;
@@ -46,6 +50,7 @@ const TARGET_PROTECTION_CODES = new Set([
 ]);
 
 export const PAYMENT_STATUS_META = Object.freeze({
+  submitted: { label: 'Submitted (unpaid, manual)', tone: 'violet' },
   paid: { label: 'Paid', tone: 'emerald' },
   awaiting_payment: { label: 'Awaiting payment', tone: 'amber' },
   payment_failed: { label: 'Payment failed', tone: 'rose' },
@@ -196,8 +201,12 @@ export function normalizeAdminOrder(raw) {
     orderId,
     paymentStatus: trimString(raw.status) || 'awaiting_payment',
     fulfillmentStatus: trimString(raw.fulfillmentStatus) || 'pending',
-    currency: trimString(raw.currency) || 'usd',
+    // Manual (unpriced) orders carry null currency/total; keep them null, never default to usd.
+    currency: trimString(raw.currency) || (raw.orderMethod === 'manual' ? null : 'usd'),
     totalCents: toOptionalFiniteNumber(raw.totalCents),
+    orderMethod: trimString(raw.orderMethod),
+    recordedByStaff: raw.recordedByStaff === true,
+    isPriced: toOptionalFiniteNumber(raw.totalCents) !== null,
     items: Array.isArray(raw.items) ? raw.items.map(normalizeOrderItem) : [],
     totalPacks: toOptionalFiniteNumber(raw.itemCount) ?? 0,
     totalMg: toOptionalFiniteNumber(raw.totalMg),
@@ -354,6 +363,42 @@ export async function setPyxisAdminAccountActive(accountId, active, request) {
   // The PATCH response carries no order summary, so leave the known count alone.
   delete account.orderCount;
   return { account, audit: data.audit || null };
+}
+
+/**
+ * Record an unpriced, unpaid manual order for an account. Reuse the same
+ * `idempotencyKey` when retrying the same order after a network failure.
+ * No price, currency, payment or credit field is ever sent.
+ */
+export async function createPyxisAdminManualOrder(accountId, { idempotencyKey, items, billing, shipping }, request) {
+  const data = await pyxisAdminRequest(PYXIS_ADMIN_ENDPOINTS.accountOrders(accountId), {
+    ...request,
+    method: 'POST',
+    body: {
+      idempotencyKey,
+      items: items.map(({ code, amountMg, quantity }) => ({ code, amountMg, quantity })),
+      billing,
+      shipping,
+    },
+  });
+  const order = normalizeAdminOrder(data?.order);
+  if (!order) throw invalidResponse();
+  return { order, idempotent: data.idempotent === true };
+}
+
+/** Client-side line check mirroring the server rules; the server stays authoritative. */
+export function validateManualOrderLines(lines) {
+  if (!Array.isArray(lines) || lines.length === 0) return 'Add at least one compound line.';
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] || {};
+    const label = `Line ${index + 1}`;
+    if (!trimString(line.code)) return `${label}: enter a compound code.`;
+    const mg = Number(line.amountMg);
+    if (!trimString(String(line.amountMg ?? '')) || !Number.isFinite(mg) || mg <= 0) return `${label}: amount (mg) must be greater than 0.`;
+    const quantity = Number(line.quantity);
+    if (!trimString(String(line.quantity ?? '')) || !Number.isInteger(quantity) || quantity < 1) return `${label}: quantity must be a whole number of 1 or more.`;
+  }
+  return null;
 }
 
 export async function setPyxisAdminOrderFulfillment(orderId, fulfillmentStatus, request) {

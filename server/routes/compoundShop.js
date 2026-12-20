@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
+import { validateOrderAddresses } from '../utils/orderAddresses.js';
 import express from 'express';
 import { quoteCompoundCart } from '../utils/compoundShopOffers.js';
 import { assertStockOffersAvailable } from '../utils/stockAvailability.js';
 import { MADE_TO_ORDER_SOURCES, PRICE_BOOK_VERSION, SHOP_CURRENCIES } from '../../shared/compoundPriceBook.js';
 import {
   CHECKOUT_SESSION_ID, COMPOUND_ORDER_ID, CompoundOrderError, SHIPPING_NOTE,
-  compoundOrderId, handleCompoundShopSession, orderItem, orderOwner, publicCompoundOrder,
+  compoundOrderId, handleCompoundShopSession, manualOrderContacts, orderItem, orderOwner, publicCompoundOrder,
 } from '../utils/compoundShopOrders.js';
 
 // Stripe SDK 18.3 ShippingAddressCollection.AllowedCountry, excluding its
@@ -55,7 +56,8 @@ function sendError(res, error) {
 export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl, quoteCart = quoteCompoundCart, stockAvailability = null }) {
   const router = express.Router();
   const config = () => ({
-    enabled: Boolean(stripe), paymentMode: 'automatic', currency: 'usd', currencies: SHOP_CURRENCIES,
+    enabled: true, defaultOrderMethod: 'manual', cardCheckoutEnabled: Boolean(stripe),
+    paymentMode: 'automatic', currency: 'usd', currencies: SHOP_CURRENCIES,
     priceBookVersion: PRICE_BOOK_VERSION, shippingNote: SHIPPING_NOTE, maxCompounds: 3,
   });
   // Older clients send no currency and keep paying USD.
@@ -78,25 +80,39 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
     try { res.json({ ...await quote(req.body?.items, requestedCurrency(req.body)), config: config() }); }
     catch (error) { sendError(res, error); }
   });
-  router.post('/checkout', async (req, res) => {
+  // Both paths share the checkout limiter, signed offers and the same key space.
+  const checkout = (manual) => async (req, res) => {
     try {
-      if (!stripe) throw new CompoundOrderError(503, 'SHOP_UNAVAILABLE', 'Checkout is not configured.');
+      let contacts;
+      if (manual) {
+        try { contacts = manualOrderContacts(validateOrderAddresses(req.body)); }
+        catch (error) { throw new CompoundOrderError(400, 'SHOP_INVALID_ADDRESS', error.message); }
+      } else if (!stripe) throw new CompoundOrderError(503, 'SHOP_UNAVAILABLE', 'Checkout is not configured.');
       const owner = orderOwner(req.user);
       const currency = requestedCurrency(req.body);
       const key = req.body?.idempotencyKey;
       if (typeof key !== 'string' || !UUID.test(key)) throw new CompoundOrderError(400, 'SHOP_INVALID_REQUEST', 'A UUID checkout key is required.');
       const orders = await getOrders();
       const id = compoundOrderId(owner, key.toLowerCase());
+      const requestedItems = Array.isArray(req.body?.items)
+        ? req.body.items.map((item) => ({ offerToken: item?.offerToken, amountMg: item?.amountMg, quantity: item?.quantity }))
+        : null;
       const requestFingerprint = createHash('sha256').update(JSON.stringify(
-        Array.isArray(req.body?.items) ? req.body.items.map((item) => ({ offerToken: item?.offerToken, amountMg: item?.amountMg, quantity: item?.quantity })) : null
+        manual ? { requestedItems, contacts } : requestedItems
       )).digest('hex');
+      const checkAttempt = (saved) => {
+        if (saved && (saved.currency || 'usd') !== currency) {
+          throw new CompoundOrderError(409, 'SHOP_CHECKOUT_KEY_REUSED', 'This checkout key belongs to a checkout in another currency. Start a new checkout.');
+        }
+        if (saved && ((saved.orderMethod === 'manual') !== manual ||
+            (saved.requestFingerprint && saved.requestFingerprint !== requestFingerprint))) {
+          throw new CompoundOrderError(409, 'SHOP_CHECKOUT_KEY_REUSED', 'This attempt already exists with different details. Check Compound orders before placing another order.');
+        }
+      };
+      const submitted = (saved) => res.json({ orderId: saved._id, status: saved.status });
       let order = await orders.findOne({ _id: id });
-      if (order && (order.currency || 'usd') !== currency) {
-        throw new CompoundOrderError(409, 'SHOP_CHECKOUT_KEY_REUSED', 'This checkout key belongs to a checkout in another currency. Start a new checkout.');
-      }
-      if (order?.requestFingerprint && order.requestFingerprint !== requestFingerprint) {
-        throw new CompoundOrderError(409, 'SHOP_CHECKOUT_KEY_REUSED', 'This checkout key belongs to a different cart. Start a new checkout.');
-      }
+      checkAttempt(order);
+      if (manual && order) return submitted(order);
       const respondToExistingSession = async (saved) => {
         const session = await stripe.checkout.sessions.retrieve(saved.sessionId);
         if (session.metadata?.orderId !== saved._id || session.metadata?.purchaseType !== 'pyxis_compounds') {
@@ -140,7 +156,8 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
         };
         // Persist the exact Stripe request: retries remain identical even across
         // application deploys, changed app URLs or a concurrent request.
-        candidate.checkoutParams = checkoutParams(candidate, getAppUrl(req));
+        if (manual) Object.assign(candidate, contacts, { orderMethod: 'manual', status: 'submitted' });
+        else candidate.checkoutParams = checkoutParams(candidate, getAppUrl(req));
         try { await orders.insertOne(candidate); order = candidate; }
         catch (error) {
           if (error.code !== 11000) throw error;
@@ -148,6 +165,8 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
           if (!order) throw error;
         }
       }
+      checkAttempt(order);
+      if (manual) return submitted(order);
       if (order.fingerprint !== fingerprint) throw new CompoundOrderError(409, 'SHOP_CHECKOUT_KEY_REUSED', 'This checkout key belongs to a different cart. Start a new checkout.');
       if (order.sessionId) return await respondToExistingSession(order);
       // Stripe may evict idempotency records after 24 hours. Never retry session
@@ -163,7 +182,9 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
       if (!attached.matchedCount) throw new Error('Conflicting Stripe session for order');
       return res.json({ url: session.url, sessionId: session.id, orderId: id });
     } catch (error) { return sendError(res, error); }
-  });
+  };
+  router.post('/checkout', checkout(false));
+  router.post('/checkout/manual', checkout(true));
   router.get('/orders', async (req, res) => {
     try {
       const orders = await getOrders();
@@ -183,6 +204,7 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
         if (typeof sessionId !== 'string' || !CHECKOUT_SESSION_ID.test(sessionId) || (order.sessionId && order.sessionId !== sessionId)) {
           throw new CompoundOrderError(409, 'SHOP_SESSION_MISMATCH', 'Payment session does not match the order.');
         }
+        if (order.orderMethod === 'manual') throw new CompoundOrderError(409, 'SHOP_SESSION_MISMATCH', 'Manual orders have no payment session.');
         if (!stripe) throw new CompoundOrderError(503, 'SHOP_UNAVAILABLE', 'Payment lookup is unavailable.');
         const session = await stripe.checkout.sessions.retrieve(sessionId);
         if (session.metadata?.orderId !== order._id || session.metadata?.purchaseType !== 'pyxis_compounds') {

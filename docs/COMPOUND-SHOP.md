@@ -15,12 +15,20 @@
    exports ID, SMILES, source, pack size, quantity, EUR and charged prices for approval
    before payment; signed offer tokens are excluded. Spreadsheet-sensitive values
    receive a leading apostrophe; raw chemical-file consumers must remove that guard.
-4. Continue to Stripe, enter billing and delivery information, and pay by card.
-   **The card is charged immediately, in EUR for EU visitors and USD otherwise. Shipping is included in listed prices.**
-5. Return to **Compound orders** for payment status, structure drawings, the billing
-   and shipping addresses recorded at payment, and a CSV of the saved line items.
-   Only verified payment clears the purchased basket entries. A failed or canceled
-   checkout preserves the cart. Open compounds/ChEMBL is discovery-only.
+4. Enter billing and shipping addresses, or edit the private defaults saved at
+   signup. Choose **Submit order**. No card or payment is required. The app
+   rechecks offers, availability and prices, and stores the addresses with the
+   compound list, pack sizes and quantities. A confirmed submission clears only
+   matching cart lines. Changing the order does not update the signup defaults.
+5. Open **Compound orders** for saved orders and line-item CSV.
+   Submitted orders remain unpaid. Only verified card orders are marked paid.
+   Open compounds/ChEMBL is discovery-only.
+
+Staff can record an offline order in **Pyxis Admin → customer → Orders** with
+compound codes, milligrams per pack, quantities and both addresses. These records
+have no quoted price. An absent price must never be presented as zero.
+The Stripe checkout API remains available to existing clients. Its payment and
+webhook rules below apply only to card orders.
 
 Old supplier basket entries cannot be purchased; remove them and search the owned
 catalog again. Offers last 24 hours; expired offers require a new search. Orders
@@ -50,9 +58,9 @@ and the offline weekly availability snapshot.
 ## Orders and fulfillment
 
 The application stores `compound_orders` in its existing Mongo database, separately
-from credit purchases. Each order preserves canonical item/source/row/SMILES/pack,
-quantity, EUR pack price, charged currency and cents, FX version, Stripe IDs, billing and shipping
-contact information, and payment timestamps. The browser only reads orders owned
+from credit purchases. Orders preserve codes, pack sizes, quantities and contacts.
+Catalog orders also preserve the source, row, structure, price and exchange-rate
+version. Stripe IDs and payment timestamps apply only to card orders. The browser only reads orders owned
 by its username and company; tenant owner roles do not grant global shop access.
 
 Verified Stripe Checkout events or an authenticated server-side Stripe retrieval

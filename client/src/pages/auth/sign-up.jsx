@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AuthShell } from "@/components/AuthShell";
+import { EMPTY_ORDER_CONTACT, OrderAddresses, isOrderAddressesBlank } from "@/components/OrderAddresses";
 import { useAuth } from "@/context/auth";
 import { useBranding } from "@/hooks/useBranding";
 import { API_CONFIG } from "@/utils/constants";
@@ -19,6 +20,7 @@ export function SignUp() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [organization, setOrganization] = useState("");
+  const [addresses, setAddresses] = useState({ billing: { ...EMPTY_ORDER_CONTACT }, shipping: { ...EMPTY_ORDER_CONTACT } });
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -65,6 +67,8 @@ export function SignUp() {
           password,
           email: email.trim(),
           organization: organizationName,
+          // Optional: omitted entirely unless the user filled something in.
+          ...(isOrderAddressesBlank(addresses) ? {} : { addresses }),
         }),
         signal: controller.signal,
       });
@@ -171,6 +175,14 @@ export function SignUp() {
             Used for your business profile on orders and invoices. Each signup creates one personal login.
           </p>
         </div>
+
+        <details className="cb-auth-field">
+          <summary className="cb-auth-label cursor-pointer">Billing &amp; shipping addresses (optional)</summary>
+          <p className="mt-1 mb-3 text-xs text-gray-500">
+            Saved privately to prefill compound orders. You can also enter them at checkout.
+          </p>
+          <OrderAddresses value={addresses} onChange={setAddresses} required={false} />
+        </details>
 
         {error && <div className="cb-auth-error" role="alert">{error}</div>}
         {success && (

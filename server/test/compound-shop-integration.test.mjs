@@ -162,6 +162,21 @@ try {
   check((await request(`/api/compound-shop/orders/${placed.body.orderId}`, undefined, peer)).status === 404, 'addresses stay private to the buyer');
   const document = JSON.stringify(await db.collection('compound_orders').findOne({ _id: placed.body.orderId }));
   check(!document.includes('4242') && !document.includes('payment_method_details'), 'payment-card details are never stored');
+  const manual = { ...checkoutBody, idempotencyKey: crypto.randomUUID(),
+    billing: { ...billing, name: 'Accounts' }, shipping: { ...delivery, name: 'Reception' },
+    status: 'paid', totalCents: 1, username: peer.username };
+  const manualPath = '/api/compound-shop/checkout/manual';
+  check((await request(manualPath, { ...manual, shipping: null })).status === 400, 'manual submission requires both addresses');
+  const [first, retry] = await Promise.all([request(manualPath, manual), request(manualPath, manual)]);
+  check(first.status === 200 && first.body.orderId && retry.body.orderId === first.body.orderId, 'concurrent manual submissions return one order');
+  const saved = await db.collection('compound_orders').findOne({ _id: first.body.orderId });
+  check(saved.status === 'submitted' && !saved.sessionId && !saved.checkoutParams && saved.username === user.username && saved.totalCents === cartQuote.totalCents, 'server owns manual totals, status and identity without a Stripe session');
+  const detail = (await request('/api/compound-shop/orders/' + saved._id)).body.order;
+  assert.deepEqual(detail.items, fetched.items);
+  check(detail.orderMethod === 'manual' && detail.customer.address.line1 === billing.line1 && detail.shipping.address.line1 === delivery.line1, 'manual history stores separate addresses, compounds and quantities');
+  check((await request(manualPath, { ...manual, shipping: manual.billing })).status === 409, 'retry cannot silently change the destination');
+  check((await submit('/checkout', manual)).status === 409, 'manual order cannot start a card payment');
+  check((await request('/api/compound-shop/orders/' + saved._id, undefined, peer)).status === 404, 'manual order is private');
   console.log(`Compound shop integration: ${checks} checks passed`);
 } catch (error) {
   console.error(serverLog.slice(-2500)); throw error;

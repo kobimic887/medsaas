@@ -83,6 +83,7 @@ app.use((req, _res, next) => {
 app.use('/api/compound-shop', createCompoundShopRouter({ stripe, getOrders: () => orders, getAppUrl: () => 'https://app.example/staging', secret: 'test', quoteCart }));
 // Same Stripe fixture and order store, but the real server-side quote and price book.
 app.use('/api/compound-shop-priced', createCompoundShopRouter({ stripe, getOrders: () => orders, getAppUrl: () => 'https://app.example/staging', secret: PRICED_SECRET }));
+app.use('/api/compound-shop-offline', createCompoundShopRouter({ getOrders: () => orders, secret: 'test', quoteCart }));
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
 const base = `http://127.0.0.1:${server.address().port}/api/compound-shop`;
@@ -240,6 +241,11 @@ try {
     await handleCompoundShopSession(done, { orders, eventType: 'checkout.session.completed' });
     ok(records.get(order._id).status === 'paid', `${label} ${currency} payment settles only in the charged currency`);
   }
+  const offline = await request('-offline/config');
+  ok(offline.body.enabled && offline.body.defaultOrderMethod === 'manual' && !offline.body.cardCheckoutEnabled, 'order entry stays available without Stripe');
+  const contact = { name: 'Test', line1: '4 Road', city: 'Leiden', country: 'NL', postal_code: '1234 AB' };
+  const direct = await request('-offline/checkout/manual', basket({ billing: contact, shipping: contact }));
+  ok(direct.status === 200 && records.get(direct.body.orderId)?.status === 'submitted', 'records the order with no payment SDK or redirect');
   const malformedId = await request('/orders/not-an-order');
   ok(malformedId.status === 400, 'malformed order IDs cannot reach database lookup');
   console.log(`compound shop orders: ${assertions} checks passed`);

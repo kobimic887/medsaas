@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mintCompoundOffer, quoteCompoundCart } from '../server/utils/compoundShopOffers.js';
-import { addShopPack, basketSignature, readShopCart, writeShopCart } from '../client/src/utils/compoundShop.js';
+import { addShopPack, basketSignature, cartAfterConfirmedOrder, readShopCart, writeShopCart } from '../client/src/utils/compoundShop.js';
 import { requestCompoundCheckout } from '../client/src/utils/compoundCheckout.js';
 import {
   activeReviewedQuote,
@@ -376,6 +376,32 @@ await test('executable review lifecycle clears stale totals on cart edits and fa
   assert.equal(lastCheckout.url, '/compound-shop/checkout');
   assert.equal(lastCheckout.body.expectedTotalCents, originalTotalCents + 100);
   assert.equal(lastCheckout.body.idempotencyKey, 'retry-key-1', 'checkout retry preserves idempotency key');
+});
+
+await test('manual submission snapshots only cart lines and removes only confirmed entries', async () => {
+  const storage = memoryStorage();
+  const cart = addShopPack([], offer({ source: 'stock', rowId: '42', code: 'BAS 1001', smiles: 'CCO', availableMg: 25 }), 5);
+  writeShopCart(storage, cart);
+  const manualAddresses = { billing: { line1: 'Private billing' }, shipping: { line1: 'Private delivery' } };
+  const orderId = 'pc_' + 'c'.repeat(64);
+  const quote = { currency: 'usd', totalCents: 123, priceBookVersion: 'fixture' };
+  const reviewed = { signature: basketSignature(cart), quote };
+  const result = await requestCompoundCheckout({ storage, reviewed, manualAddresses, currency: 'usd',
+    buildApiUrl: path => path, randomId: () => 'attempt', fetchImpl: async (url, options) => {
+      assert.equal(url, '/compound-shop/checkout/manual');
+      const sent = JSON.parse(options.body);
+      assert.deepEqual(sent.billing, manualAddresses.billing);
+      assert.deepEqual(sent.shipping, manualAddresses.shipping);
+      assert.equal(sent.expectedTotalCents, 123);
+      return { ok: true, json: async () => ({ orderId, status: 'submitted' }) };
+    } });
+  assert.deepEqual(result, { kind: 'order', orderId });
+  const snapshot = JSON.parse(storage.getItem('compoundOrderCart:' + orderId));
+  assert.deepEqual(snapshot, cart);
+  assert.ok(!storage.getItem('compoundCheckoutAttempt').includes('Private'));
+  const order = { status: 'submitted', orderMethod: 'manual', items: [{ source: 'stock', rowId: '42', amountMg: 5, quantity: 1 }] };
+  assert.deepEqual(cartAfterConfirmedOrder(cart, order, snapshot), []);
+  assert.equal(cartAfterConfirmedOrder([{ ...cart[0], quantity: 2 }], order, snapshot).length, 1);
 });
 
 await test('review-order.jsx wires validated quote summary, clears reviewed on refresh/failure, and never totals raw cart', () => {

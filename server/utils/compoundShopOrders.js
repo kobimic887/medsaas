@@ -28,17 +28,23 @@ export function orderItem(item) {
   return Object.fromEntries(fields.filter((field) => item[field] !== undefined).map((field) => [field, item[field]]));
 }
 
+export function manualOrderContacts({ billing, shipping }) {
+  const contact = ({ name, ...address }) => ({ name, address });
+  return { customer: contact(billing), shipping: contact(shipping) };
+}
+
 export function publicCompoundOrder(order) {
   return {
     orderId: order._id,
     status: order.status,
+    orderMethod: order.orderMethod || 'stripe',
     fulfillmentStatus: order.fulfillmentStatus || 'pending',
     items: order.items.map(orderItem),
     currency: order.currency,
     totalCents: order.totalCents,
     priceBookVersion: order.priceBookVersion,
     fx: order.fx,
-    shippingNote: SHIPPING_NOTE,
+    shippingNote: order.totalCents == null ? null : SHIPPING_NOTE,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
     paidAt: order.paidAt || null,
@@ -76,7 +82,7 @@ export async function handleCompoundShopSession(session, { orders, eventType } =
   }
   const order = await orders.findOne({ _id: metadata.orderId });
   if (!order) throw new CompoundOrderError(409, 'SHOP_ORDER_NOT_FOUND', 'Payment order was not found.');
-  if (metadata.username !== order.username || metadata.companyId !== order.companyId ||
+  if (order.orderMethod === 'manual' || metadata.username !== order.username || metadata.companyId !== order.companyId ||
       String(metadata.userId || '') !== String(order.userId || '') ||
       session.client_reference_id !== order._id ||
       (order.sessionId && order.sessionId !== session.id) ||

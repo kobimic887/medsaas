@@ -242,6 +242,15 @@ must not block compute. Demo fixtures retain their explicit provider restriction
 
 ## Offers and checkout
 
+Review order posts to `/api/compound-shop/checkout/manual` with the signed cart,
+reviewed total and version, UUID and both addresses. Optional signup defaults
+come from owner-only `GET /api/compound-shop/addresses`. Never store addresses
+in browser storage. A manual order is submitted without payment. Staff can record
+unpriced orders on a customer account via `POST /api/pyxis-admin/accounts/:userId/orders`.
+Show both destinations and quantities even without a payment. Test both Pyxis Admin
+suites and `bun run test:compound-shop`. Card checkout rules below remain separate.
+
+
 Stock, small-molecule virtual, RPX and VPX search responses mint signed 24-hour offers from trusted engine
 rows. The browser cannot mint offers or supply authoritative prices. ChEMBL stays
 discovery-only. `shared/compoundPriceBook.js` prices stock from Dmitry’s December 2025

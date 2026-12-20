@@ -2,16 +2,18 @@ import { basketSignature, checkoutAttempt, readShopCart, shopCurrency, shopReque
 
 // This boundary creates no payment until an explicitly reviewed, unchanged cart
 // is submitted. Keep it independent of the page so retry/race behavior is tested.
-export async function requestCompoundCheckout({ storage, reviewed, reviewOnly = false, signal, fetchImpl = fetch, buildApiUrl, authToken, randomId = () => crypto.randomUUID(), currency = shopCurrency() }) {
+export async function requestCompoundCheckout({ storage, reviewed, manualAddresses, reviewOnly = false, signal, fetchImpl = fetch, buildApiUrl, authToken, randomId = () => crypto.randomUUID(), currency = shopCurrency() }) {
   const current = readShopCart(storage);
   const items = shopRequestItems(current);
   const signature = basketSignature(current);
   // Pay in the currency the customer reviewed; a new review uses the detected currency.
   const continuing = !reviewOnly && reviewed?.signature === signature && reviewed.quote?.currency === currency;
-  const response = await fetchImpl(buildApiUrl(continuing ? '/compound-shop/checkout' : '/compound-shop/quote'), {
+  const endpoint = manualAddresses ? '/compound-shop/checkout/manual' : '/compound-shop/checkout';
+  const response = await fetchImpl(buildApiUrl(continuing ? endpoint : '/compound-shop/quote'), {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify(continuing ? {
+      ...(manualAddresses && { billing: manualAddresses.billing, shipping: manualAddresses.shipping }),
       items, currency, expectedTotalCents: reviewed.quote.totalCents, priceBookVersion: reviewed.quote.priceBookVersion,
       // USD keeps the original key namespace so in-flight attempts survive this release.
       idempotencyKey: checkoutAttempt(storage, currency === 'usd' ? signature : `${currency}:${signature}`, randomId),
@@ -32,6 +34,13 @@ export async function requestCompoundCheckout({ storage, reviewed, reviewOnly = 
   }
   if (!response.ok) throw new Error(result.error || 'Checkout is unavailable. Your cart is saved.');
   if (!continuing) return { kind: 'review', reviewed: { signature, quote: result } };
+  if (manualAddresses) {
+    if (result.status !== 'submitted' || !/^pc_[a-f0-9]{64}$/.test(result.orderId || '')) {
+      throw new Error('Unable to confirm submission. Check Compound orders before retrying.');
+    }
+    storage.setItem(`compoundOrderCart:${result.orderId}`, JSON.stringify(current));
+    return { kind: 'order', orderId: result.orderId };
+  }
   const url = new URL(result.url);
   if (url.protocol !== 'https:' || url.hostname !== 'checkout.stripe.com') throw new Error('Invalid payment redirect. Your cart is saved.');
   storage.setItem(`compoundOrderCart:${result.orderId}`, JSON.stringify(current));

@@ -12,6 +12,7 @@ import {
   UserCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
+import { PyxisAdminManualOrder } from "@/components/PyxisAdminManualOrder";
 import { useAuth } from "@/context/auth";
 import { usePyxisAdmin } from "@/context/pyxisAdmin";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
@@ -258,7 +259,8 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
   const blockReason = getFulfillmentBlockReason(order);
   const payment = formatPaymentStatus(order.paymentStatus);
   const paymentTone = PAYMENT_TONE_CLASSES[payment.tone] || PAYMENT_TONE_CLASSES.slate;
-  const currencyCode = String(order.currency || "usd").toUpperCase();
+  const isPriced = order.totalCents !== null && Boolean(order.currency);
+  const currencyCode = String(order.currency || "").toUpperCase();
 
   return (
     <article
@@ -290,6 +292,7 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
           </div>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Placed {formatDateTime(order.createdAt)}
+            {order.orderMethod === "manual" ? (order.recordedByStaff ? " · Recorded manually by Pyxis staff" : " · Manual order") : ""}
             {order.paidAt ? ` · Paid ${formatDateTime(order.paidAt)}` : ""}
           </p>
         </div>
@@ -378,10 +381,10 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
                     {formatMg(item.totalMg)}
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-300">
-                    {formatAdminMoney(item.unitAmountCents, order.currency)}
+                    {formatAdminMoney(item.unitAmountCents, order.currency || "usd")}
                   </td>
                   <td className="py-2.5 pl-2 text-right font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatAdminMoney(item.lineTotalCents, order.currency)}
+                    {formatAdminMoney(item.lineTotalCents, order.currency || "usd")}
                   </td>
                 </tr>
               ))
@@ -427,7 +430,7 @@ function AdminOrderCard({ order, isSaving, error, onToggleFulfillment, onDismiss
             Order total
           </span>
           <p className="m-0 text-base font-bold tabular-nums text-slate-900 dark:text-slate-50">
-            {formatAdminMoney(order.totalCents, order.currency)} {currencyCode}
+            {isPriced ? `${formatAdminMoney(order.totalCents, order.currency)} ${currencyCode}` : "Unpriced"}
           </p>
         </div>
       </footer>
@@ -1633,7 +1636,7 @@ export function PyxisAdmin() {
                       Orders ({ordersPagination.total})
                     </h2>
                     <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                      Use the ✓ Completed checkbox to toggle order fulfillment independently of payment status. Payment actions are not available on this screen.
+                      Use the ✓ Completed checkbox to toggle order fulfillment independently of payment status. Payment actions are not available on this screen. Staff entries have no price. Only paid orders can be marked completed.
                     </p>
                   </div>
 
@@ -1659,6 +1662,19 @@ export function PyxisAdmin() {
                     ))}
                   </div>
                 </header>
+
+                <PyxisAdminManualOrder
+                  key={activeAccount.id}
+                  account={activeAccount}
+                  disabled={detailLoading}
+                  onAccessRevoked={markDenied}
+                  onCreated={() => {
+                    setOrdersFilter("all");
+                    setOrdersPage(1);
+                    setDetailReloadNonce((value) => value + 1);
+                    setListReloadNonce((value) => value + 1);
+                  }}
+                />
 
                 {!detailLoading && !detailError && orders.length === 0 && (
                   <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">

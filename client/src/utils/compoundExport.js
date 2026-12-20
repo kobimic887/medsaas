@@ -12,6 +12,10 @@ export function compoundCsvCell(value) {
 export function compoundOrderCsv(order) {
   const code = order.currency === 'eur' ? 'EUR' : 'USD';
   const headers = ['ID', 'SMILES', 'Source', 'Pack size (mg)', 'Quantity', 'Price (EUR)', `Unit price (${code})`, `Line total (${code})`];
+  if (order.orderMethod === 'manual' && order.totalCents == null) {
+    const lines = order.items.map(({ code, amountMg, quantity }) => [code, amountMg, quantity]);
+    return [['ID', 'Pack size (mg)', 'Quantity'], ...lines].map(row => row.map(compoundCsvCell).join(',')).join('\r\n') + '\r\n';
+  }
   const rows = (order.items || []).map((item) => [item.code, item.smiles, item.source || item.catalogSource, item.amountMg, item.quantity, Number.isFinite(item.eur) ? item.eur.toFixed(2) : item.eur, (item.unitAmountCents / 100).toFixed(2), ((item.lineTotalCents ?? item.totalCents ?? item.unitAmountCents * item.quantity) / 100).toFixed(2)]);
   return [headers, ...rows].map((row) => row.map(compoundCsvCell).join(',')).join('\r\n') + '\r\n';
 }

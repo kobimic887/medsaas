@@ -191,7 +191,12 @@ when a path or trap moves.
   use the Pyxis EUR workbook’s 1–3 tier; smallvirtual uses VPX. Convert only
   the other currency at the fixed rate per pack. A checkout key never switches
   currency and each order allows at most three distinct compounds. Shipping is
-  included; Stripe charges immediately.
+  included. Review order submits to `/api/compound-shop/checkout/manual`.
+  Signup addresses are optional private defaults from `/api/compound-shop/addresses`.
+  Manual orders keep both addresses and amounts with status `submitted`, never
+  paid. Staff can also record unpriced orders under Pyxis Admin → account → Orders.
+  Preserve existing Stripe checkout for card clients. Ship `server/utils/orderAddresses.js`.
+  Run `bun run test:compound-shop` and both Pyxis Admin suites.
   Home starts loading alongside the authenticated dashboard only on Home entry.
   Keep Material Tailwind out of History and dashboard UI dependencies out of
   the shared startup bundle. Keep lightweight restore/handoff helpers in

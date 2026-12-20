@@ -116,6 +116,7 @@ import {
   validatePublicSignupBody,
   validateUsernameInput,
 } from './utils/customerSignup.js';
+import { serializeOrderAddresses } from './utils/orderAddresses.js';
 import { isDemoAccount } from './utils/pyxisAdmin.js';
 import { createPyxisAdminRouter } from './routes/pyxisAdmin.js';
 import { safeUpstreamUrl } from './utils/upstreamRetry.js';
@@ -1794,7 +1795,7 @@ async function requireActiveUser(req, res, next) {
       ? { username: req.user.username, companyId: req.user.companyId }
       : { username: req.user.username };
     const dbUser = await usersCollection.findOne(userQuery, {
-      projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 }
+      projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 }
     });
 
     if (!dbUser) {
@@ -2203,6 +2204,20 @@ app.use('/api/link-fragments', ensureMongoConnected, authenticateToken, requireA
 // Owned-catalog checkout uses signed search rows and the shared workbook price
 // book. Keep it separate from retired supplier aliases and credit-pack billing.
 app.use('/api/compound-shop/checkout', checkoutRateLimit);
+// Keep private signup defaults out of the general user and session payloads.
+app.get('/api/compound-shop/addresses', ensureMongoConnected, authenticateToken, requireActiveUser, requirePrivateBillingAccount, async (req, res) => {
+  try {
+    const owner = await usersCollection.findOne(
+      { _id: req.dbUser._id },
+      { projection: { orderAddresses: 1 } }
+    );
+    res.set('Cache-Control', 'private, no-store');
+    res.json(serializeOrderAddresses(owner?.orderAddresses));
+  } catch (error) {
+    console.error('[compound-shop] saved addresses read failed:', error.message);
+    res.status(500).json({ error: 'Unable to load saved addresses.' });
+  }
+});
 app.use('/api/compound-shop', ensureMongoConnected, authenticateToken, requireActiveUser, requirePrivateBillingAccount,
   createCompoundShopRouter({
     stripe,
@@ -2334,6 +2349,7 @@ app.post('/api/signup', authRateLimit, ensureMongoConnected, async (req, res) =>
       organization,
       contactName,
       phone,
+      orderAddresses,
     } = validated;
 
     const existing = await usersCollection.findOne(
@@ -2360,6 +2376,7 @@ app.post('/api/signup', authRateLimit, ensureMongoConnected, async (req, res) =>
       organization,
       contactName,
       phone,
+      orderAddresses,
       defaultUsagePolicy: DEFAULT_USAGE_POLICY,
       monthKey: getCurrentMonthKey(now),
       now,
@@ -3018,7 +3035,7 @@ app.get('/api/test-user/:username', ensureMongoConnected, authenticateToken, req
     // disclose the existence of users in other tenants.
     const user = await usersCollection.findOne(
       { username, companyId: req.user.companyId },
-      { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 } }
+      { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 } }
     );
     
     if (user) {
@@ -3903,7 +3920,7 @@ app.post('/api/validate-token', ensureMongoConnected, async (req, res) => {
     const userQuery = decoded.companyId
       ? { username: decoded.username, companyId: decoded.companyId }
       : { username: decoded.username };
-    const user = await usersCollection.findOne(userQuery, { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 } });
+    const user = await usersCollection.findOne(userQuery, { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 } });
     if (!user) return res.json({ valid: false, error: 'User not found' });
     if (user.active === false) return res.json({ valid: false, error: 'User account is disabled' });
     if (decoded.companyId && user.companyId && decoded.companyId !== user.companyId) {
@@ -4249,7 +4266,7 @@ app.get('/api/company/members', ensureMongoConnected, authenticateToken, require
   try {
     const members = await usersCollection.find(
       { companyId: req.user.companyId },
-      { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0 } }
+      { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 } }
     ).sort({ createdAt: 1 }).toArray();
     res.json({ members });
   } catch (error) {
