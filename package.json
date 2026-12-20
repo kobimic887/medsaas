@@ -89,7 +89,7 @@
     "test:workspace-ui": "bun scripts/check-workspace-ui.mjs",
     "test:workspace-ui:node": "node scripts/check-workspace-ui.mjs",
     "test:multi-smarts": "bun scripts/check-multi-smarts.mjs",
-    "test:stock-availability": "bun scripts/check-stock-availability-snapshot.mjs && bun scripts/check-stock-availability-refresh.mjs && bun scripts/check-compare-stock-materials.mjs"
+    "test:stock-availability": "bun scripts/check-stock-availability-snapshot.mjs && bun scripts/check-instant-jchem-demo.mjs && bun scripts/check-stock-availability-refresh.mjs && bun scripts/check-compare-stock-materials.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.0",

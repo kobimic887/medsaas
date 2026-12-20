@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pyxis Discovery | Instant JChem stock preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7f9;color:#132d44;font:16px/1.52 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:32px 4%}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid #ccd9df;padding-bottom:16px}strong{font-weight:650}
+.tag,small{font:700 12px system-ui;letter-spacing:.09em;text-transform:uppercase;color:#07675c}
+.tag{background:#d9f4e9;border-radius:20px;padding:7px 13px}h1{font-size:clamp(27px,4vw,41px);letter-spacing:-.04em;line-height:1.12;margin:28px 0 12px}
+h2{font-size:20px;margin:4px 0 12px}p{margin:8px 0 16px;color:#425c70}section,details{background:white;border:1px solid #d6e0e6;border-radius:14px;padding:20px;margin:15px 0}
+button{background:#e9eff4;color:#17354f;padding:10px 14px;border:none;border-radius:7px;font:600 14px system-ui;cursor:pointer}
+button:hover{box-shadow:inset 0 0 0 2px #08776b}#run{background:#07675c;color:white}
+textarea,pre{background:#102a40;color:#e7f8ff;width:100%;padding:13px;border:0;border-radius:8px;overflow:auto;font:14px/1.6 monospace;tab-size:18}
+textarea{resize:vertical;margin-bottom:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-bottom:1px solid #e3eaee;padding:9px 5px;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+th{color:#506678;font-size:13px}#status{color:#07675c;font-weight:650}#status.error{color:#a3291c}summary{font-weight:650;cursor:pointer}li{margin:7px 0}
+@media print{body{background:white;font-size:10pt}main{padding:0}button,details:not([open]){display:none}section{break-inside:avoid;padding:12px}textarea,pre{color:black;background:white;font-size:9pt;padding:0}h1{font-size:23pt}}
+</style></head>
+<body><main>
+<header><strong>PYXIS DISCOVERY</strong><span class="tag">Offline demo · Synthetic data</span></header>
+<h1>From Instant JChem to stock totals</h1>
+<p>See how a vial export becomes one availability figure per compound. This file works offline. It has no database connection, asks for no credentials and sends nothing to Pyxis.</p>
+<section>
+<small>01 &nbsp; / &nbsp; Input</small>
+<h2><label for="input">Vial records</label></h2>
+<p>Try <b>Use updated stock</b> to reduce vial 101 from 3 to 1 mg. Then try <b>Duplicate a vial</b> to see why a batch would be refused. You can also edit the tab-separated example and run it again.</p>
+<textarea id="input" rows="6" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+<div class="bar"><button id="run">Run preview</button><button id="update">Use updated stock</button><button id="duplicate">Duplicate a vial</button><button id="reset">Reset example</button></div>
+</section>
+<section aria-live="polite">
+<small>02 &nbsp; / &nbsp; Local calculation</small>
+<h2>Stock by compound</h2>
+<div id="status"></div>
+<div style="overflow:auto"><table id="results"><thead><tr><th>Compound</th><th>Vials</th><th>Total µmol</th><th>Total mg</th><th>At least 5 mg?</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p>The 5 mg check illustrates one pack size. No order is placed, no stock is reserved and no shop records change.</p>
+<details id="csvPanel"><summary>View proposed availability.csv</summary><pre id="csv"></pre></details>
+</section>
+<section>
+<small>03 &nbsp; / &nbsp; Review with the data owner</small>
+<h2>What to verify in the example</h2>
+<p>Vials 101 and 102 start at 3 + 2 = <b>5 mg</b>. The updated example gives 1 + 2 = <b>3 mg</b>, below the example pack size. Repeating ID 101 on line 4 rejects the whole preview and clears the totals. Reset restores all four original vials.</p>
+<h2>How to test on your side</h2>
+<ol>
+<li>Use a test project with synthetic rows. In Instant JChem, an authorized operator can choose <b>Export to file</b> on a Data Tree or view. Check the active query and expected vial count first. Export permissions may be required.</li>
+<li>Choose tab-delimited text with column names. Select only compound code, unique vial ID, current amount in µmol and current net mass in mg, in the example order. Map the headers to the four names shown above. Use plain unquoted fields, decimal points and one row per vial. Skip structures, locations and personal data.</li>
+<li>Paste up to 100 synthetic rows with their header. Run the preview and compare totals with the source. A successful preview cannot detect omitted rows. Check the count independently.</li>
+</ol>
+<p><b>Before automation</b> we would confirm field names, units, vial uniqueness, stock exclusions and refresh frequency with you. If approved, your team could generate the export internally. A separate import would check completeness, compare the previous snapshot and require approval before publication. The existing Pyxis feed uses SDF. This tabular preview does not activate or replace that feed.</p>
+<p>Reference · Chemaxon, “Exporting Data”<br><code style="overflow-wrap:anywhere">https://docs.chemaxon.com/latest/instant-jchem_exporting-data.html</code></p>
+</section>
+<details><summary>Inspect the complete running script</summary><pre id="source"></pre></details>
+</main>
+<script id="logic">
+const header = 'MAIN_BAS\tVIAL\tCURRENT_AMOUNT_UM\tCURRENT_NETTO_MG';
+const example = [header, 'TST 000001\t101\t12\t3', 'TST 000001\t102\t8\t2',
+  'TST 000002\t103\t1.5\t0.5', 'TST 000003\t104\t0\t0'].join('\n');
+
+function preview(text) {
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
+  if (lines.shift() !== header) throw Error('Use exactly the four example headers separated by tabs.');
+  if (!lines.length || lines.length > 100) throw Error('Include 1 to 100 vial rows.');
+  const seen = new Set();
+  const totals = new Map();
+  for (const [index, line] of lines.entries()) {
+    const fields = line.split('\t').map(value => value.trim());
+    const fail = reason => { throw Error('Line ' + (index + 2) + ' — ' + reason); };
+    if (fields.length !== 4) fail('expected four tab-separated values.');
+    const [id, vial, um, mg] = fields;
+    const code = id.toUpperCase().replace(/\s+/g, ' ');
+    if (!/^[A-Z]{3} \d{6,9}$/.test(code)) fail('check the compound code.');
+    if (!/^\d{1,20}$/.test(vial)) fail('use a numeric vial ID.');
+    if (seen.has(vial)) fail('duplicate vial ID. Each vial must appear only once.');
+    seen.add(vial);
+    for (const value of [um, mg]) {
+      if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) || Number(value) > 1e9)
+        fail('check both amounts. Use non-negative numbers with a decimal point if needed.');
+    }
+    const row = totals.get(code) || { code, mg: 0, um: 0, vials: 0 };
+    row.mg += Number(mg);
+    row.um += Number(um);
+    row.vials++;
+    totals.set(code, row);
+  }
+  const round = n => Math.round(n * 10000) / 10000;
+  const rows = [...totals.keys()].sort().map(code => {
+    const row = totals.get(code);
+    return { code, mg: round(row.mg), um: round(row.um), vials: row.vials };
+  });
+  const csv = ['MAIN_BAS,CURRENT_TOT_NETTO_MG,CURRENT_TOT_AMOUNT_UM,VIALS',
+    ...rows.map(r => [r.code, r.mg, r.um, r.vials].join(','))].join('\n') + '\n';
+  return { rows, csv, count: seen.size };
+}
+</script>
+<script id="display">
+const element = id => document.getElementById(id);
+function clearView(message) {
+  element('rows').replaceChildren();
+  element('csv').textContent = '';
+  element('results').hidden = element('csvPanel').hidden = true;
+  element('status').className = '';
+  element('status').textContent = message;
+}
+function run() {
+  clearView('');
+  try {
+    const { rows, csv, count } = preview(element('input').value);
+    for (const row of rows) {
+      const tr = element('rows').insertRow();
+      for (const value of [row.code, row.vials, row.um, row.mg, row.mg >= 5 ? 'Yes' : 'No'])
+        tr.insertCell().textContent = value;
+    }
+    element('csv').textContent = csv;
+    element('results').hidden = element('csvPanel').hidden = false;
+    element('status').textContent = count + ' vial records · ' + rows.length + ' compound totals';
+  } catch (error) {
+    clearView('Batch refused. ' + error.message);
+    element('status').className = 'error';
+  }
+}
+function loadExample(text) {
+  element('input').value = text;
+  run();
+}
+element('input').oninput = () => clearView('Input changed. Run preview to recalculate.');
+element('run').onclick = run;
+element('update').onclick = () => loadExample(example.replace('101\t12\t3', '101\t4\t1'));
+element('duplicate').onclick = () => loadExample(example.replace('103', '101'));
+element('reset').onclick = () => loadExample(example);
+element('source').textContent = element('logic').textContent + element('display').textContent;
+loadExample(example);
+</script>
+</body></html>

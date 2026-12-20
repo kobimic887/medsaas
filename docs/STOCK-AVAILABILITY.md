@@ -91,6 +91,16 @@ a compound that has since run out still shows its snapshot amount until the
 dataset changes. Physical stock can differ from any database (empty or missing
 vials), so a paid order may still need merchant follow-up.
 
+## Instant JChem review before access
+
+Open [the standalone demo](instant-jchem/Pyxis-Stock-Demo.html) locally in a browser.
+It includes the complete script, synthetic vial data and instructions for an owner-run
+tab export. Use updated stock changes the first total from 5 to 3 mg. A duplicate
+vial clears the preview. The demo refuses any invalid row and accepts at most 100.
+No credentials, network, database writes or publication. Run
+`bun scripts/check-instant-jchem-demo.mjs` to compare its CSV with the SDF builder.
+Confirm the actual schema and export scope separately before considering a live feed.
+
 ## Weekly stock availability feed
 
 The stock search dataset takes about 12.5 hours to import (fingerprints for every
