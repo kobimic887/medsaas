@@ -93,7 +93,16 @@ vials), so a paid order may still need merchant follow-up.
 
 ## Instant JChem review before access
 
-Open [the standalone demo](instant-jchem/Pyxis-Stock-Demo.html) locally in a browser.
+For the Pyxis dashboard sandbox, see [the reviewer instructions](../client/stock-review/README.txt).
+Build with Node 24+ from `client/` using
+`node node_modules/vite/bin/vite.js build --config stock-review/vite.config.mjs && node stock-review/build.mjs`.
+Copy `stock-review/dist/Pyxis.html` alongside `stock-review/{demo.mjs,connector.mjs,README.txt}`.
+Supply the optional PDF separately by printing the review screens.
+The isolated configuration substitutes test navigation and identity only in this
+build. Never import the sandbox into the deployed client. The build checks valid
+fixture totals against the SDF importer and uses real offer logic for pack sizes.
+
+For a small tab-separated export test, open [the standalone demo](instant-jchem/Pyxis-Stock-Demo.html) locally in a browser.
 It includes the complete script, synthetic vial data and instructions for an owner-run
 tab export. Use updated stock changes the first total from 5 to 3 mg. A duplicate
 vial clears the preview. The demo refuses any invalid row and accepts at most 100.
