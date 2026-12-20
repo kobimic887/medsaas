@@ -161,7 +161,12 @@ try {
   assert.deepEqual(listed, fetched);
   check((await request(`/api/compound-shop/orders/${placed.body.orderId}`, undefined, peer)).status === 404, 'addresses stay private to the buyer');
   const document = JSON.stringify(await db.collection('compound_orders').findOne({ _id: placed.body.orderId }));
-  check(!document.includes('4242') && !document.includes('payment_method_details'), 'payment-card details are never stored');
+  // Random order IDs, timestamps and fingerprints can contain the digits 4242.
+  // Detect card keys anywhere in the document and the exact fixture value.
+  const containsCard = (json) => /"(?:payment_method_details|card|last4|exp_year|exp_month|cvc)":|:"4242"|:4242[,}]/.test(json);
+  check(!containsCard('{"id":"pc_4242abcd"}') && containsCard(JSON.stringify(paidSession)) &&
+    containsCard('{"nested":{"unexpected":"4242"}}'), 'card check distinguishes generated IDs from payment details');
+  check(!containsCard(document), 'payment-card details are never stored');
   const manual = { ...checkoutBody, idempotencyKey: crypto.randomUUID(),
     billing: { ...billing, name: 'Accounts' }, shipping: { ...delivery, name: 'Reception' },
     status: 'paid', totalCents: 1, username: peer.username };
