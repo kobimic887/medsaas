@@ -91,6 +91,28 @@ a compound that has since run out still shows its snapshot amount until the
 dataset changes. Physical stock can differ from any database (empty or missing
 vials), so a paid order may still need merchant follow-up.
 
+## Two-site stock demonstration
+
+From the repository root with Node 24+ and client dependencies installed, run
+`cd client && node stock-review/home.mjs`. Both sites are loopback-only.
+Stop with Ctrl+C to discard the temporary database and build.
+
+1. Open http://127.0.0.1:4219/dashboard/simulation and search Stock for
+   `CCO`. Home uses its regular UI and the server's stock offer logic for a
+   single synthetic exact match, TST 000001. The catalog response and user
+   session are fixtures. Other services and order submission are offline.
+2. In a separate tab open http://127.0.0.1:4220/ to edit the external inventory.
+   Change vial 101 to 1 mg and save. The 15-second demonstration timer
+   or Run sync now reads the temporary SQLite view via the read-only connector.
+   Only mass is exercised. The demo does not model micromoles.
+3. Search again on Home. The total changes from 5 to 3 mg and the 5 mg
+   pack disappears. Setting both vials to zero removes the offer.
+   Restore 5 mg, sync and search again to reset.
+
+This does not connect to Instant JChem or change the production refresh timer.
+A future owner-operated export or approved read-only view would supply the
+source records. Only validated snapshots should replace the active totals.
+
 ## Instant JChem review before access
 
 For the Pyxis dashboard sandbox, see [the reviewer instructions](../client/stock-review/README.txt).

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventory desk · Local demo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#19263b;font:16px/1.5 system-ui,sans-serif}
+main{max-width:800px;margin:4vh auto;padding:20px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #d4d9e1;padding-bottom:16px}small{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#5753a3}
+section{border:1px solid #dce1eb;border-radius:16px;padding:22px;background:#fff;margin:18px 0}
+h1{margin:20px 0 4px;font-size:30px;letter-spacing:-.035em}h2{font-size:18px;margin:0}
+p{margin:8px 0;color:#536078}button,input,a{font:inherit}button,a{font-weight:600;font-size:14px;color:#423395;background:#f1efff;border:0;padding:11px 15px;border-radius:9px;cursor:pointer;text-decoration:none}
+button:hover,a:hover{outline:2px solid #aaa1db}button:disabled{cursor:default;color:#647286;background:#edf0f5;outline:none}
+.primary{background:#5042a3;color:#fff}.fields{display:flex;gap:18px;margin:18px 0;flex-wrap:wrap}
+label{flex:1;min-width:130px;font-size:14px;font-weight:600}input{display:block;width:100%;padding:10px 12px;border:1px solid #adb6c5;border-radius:8px;font-size:20px;margin-top:6px}
+output,b{font-size:23px;font-variant-numeric:tabular-nums}#state{border-radius:9px;padding:13px;background:#e3f5ed;color:#115b45;margin:15px 0}
+#state.wait{background:#fff2d3;color:#765008}#feedback{font-size:14px}code{font-size:16px;font-weight:bold}footer{font-size:14px;color:#586780}
+</style></head>
+<body><main>
+<header><strong>Inventory desk</strong><small>External simulator · Test data</small></header>
+<h1>TST 000001</h1>
+<p>This page stands in for the inventory owner's system. It only changes a temporary sample database.</p>
+<section>
+<div class="row"><h2>Source inventory</h2><button id="reset">Restore 5 mg</button></div>
+<form id="edit">
+<div class="fields"><label>Vial 101 · mg<input id="a" required type="number" min="0" max="100" step="0.01"></label>
+<label>Vial 102 · mg<input id="b" required type="number" min="0" max="100" step="0.01"></label></div>
+<div class="row"><output id="total"></output><button class="primary" id="save">Save inventory</button></div>
+<p id="feedback" role="status"></p></form>
+</section>
+<section>
+<div class="row"><h2>Published to local Pyxis</h2><b id="published">—</b></div>
+<div id="state"></div>
+<div class="row"><button id="sync" disabled>Run sync now</button><a href="http://127.0.0.1:4219/dashboard/simulation" target="_blank" rel="noopener">Open Pyxis Home ↗</a></div>
+</section>
+<p>Try changing vial 101 to <strong>1 mg</strong>. Save, then wait for the sync or run it now. In Pyxis Home search <code>CCO</code> under Stock again. Look under the compound ID and open the pack menu. The total falls to 3 mg and the 5 mg pack disappears.</p>
+<footer>The 15-second delay is for demonstration. The real refresh schedule depends on the data owner. The open results page keeps its previous values until you search again.</footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const fields=[el('a'),el('b')];
+const values=()=>fields.map(field=>field.valueAsNumber);
+const mg=n=>Number(n.toFixed(2))+' mg';
+function displayTotal(){
+  const [a,b]=values();
+  el('total').textContent=el('edit').checkValidity()?mg(a+b)+' total':'Check amounts';
+}
+let busy=false,sequence=0;
+async function request(path,body){
+  if(busy)return;
+  const id=++sequence;
+  const post=path!=='state';
+  if(post)busy=true;
+  try{
+    const res=await fetch('/'+path,post?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+    if(id!==sequence)return;
+    const data=await res.json();
+    if(!res.ok)throw Error(data.error);
+    if(id===1 || path==='save'){
+      fields.forEach((field,i)=>field.value=data.values[i]);
+      displayTotal();
+    }
+    el('feedback').textContent='Saved in inventory · '+mg(data.values[0]+data.values[1]);
+    el('published').textContent=mg(data.published);
+    const waiting=data.seconds!==null;
+    el('state').className=waiting?'wait':'';
+    el('state').textContent=waiting?'Saved. Next demo sync in '+data.seconds+' s.':'Snapshot '+data.revision+' is ready. Search CCO again in Pyxis Home.';
+    el('sync').disabled=!waiting;
+  }catch{
+    if(id===sequence)el('state').textContent='Cannot confirm the sync. Check the local server.';
+  }finally{if(post)busy=false}
+}
+el('edit').oninput=displayTotal;
+el('edit').onsubmit=e=>{e.preventDefault();request('save',values())};
+el('reset').onclick=()=>request('save',[3,2]);
+el('sync').onclick=()=>request('sync',{});
+request('state');
+setInterval(()=>request('state'),1000);
+</script></body></html>
