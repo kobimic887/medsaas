@@ -30,10 +30,17 @@ details,footer{margin-top:16px}summary{font-weight:650;cursor:pointer}
 ol{list-style:none;padding:0;margin:10px 0 0}li{display:flex;gap:14px;border-top:1px solid #e5eaf2;padding:8px 0;font-size:14px}time{font-variant-numeric:tabular-nums;white-space:nowrap}
 code{font-size:16px;font-weight:bold}#test{margin-top:12px}#load{padding:6px 9px;font-size:12px}
 @media(max-width:700px){main{padding:12px}.grid{grid-template-columns:1fr}.strip div{padding:10px 7px}.strip b{font-size:18px}.strip span,small{font-size:11px;letter-spacing:0}section,details{padding:15px}.intro{margin:14px 0}h1{font-size:24px}}
+#catalog{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:18px}
+#catalog button{display:grid;text-align:left;gap:3px;border:1px solid #d4d9ea;background:white;color:#25334c;padding:12px}
+#catalog button[aria-pressed=true]{border-color:#5042a3;box-shadow:inset 0 0 0 1px #5042a3;background:#efedff}
+#catalog span{font-size:12px;color:#546379}
+#guide p{margin:14px 0}pre{background:#17273c;color:white;padding:14px;border-radius:8px;overflow:auto}
+@media(max-width:700px){#catalog{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head>
 <body><main>
 <header><strong>Inventory desk</strong><small>External simulator · Synthetic data</small></header>
-<div class="line intro"><div><h1>TST 000001</h1><p>Save a change here, let it sync, then search <code>CCO</code> under Stock in Pyxis Home.</p></div>
+<nav id="catalog" aria-label="Compounds and published stock"></nav>
+<div class="line intro"><div><h1 id="title">Select inventory</h1><p>Save a change here, let it sync, then search <code id="query">CCO</code> under Stock in Pyxis Home.</p></div>
 <a href="http://127.0.0.1:4219/dashboard/simulation" target="_blank" rel="noopener">Open Pyxis Home ↗</a></div>
 <div class="strip">
 <div><small>01 · Saved</small><b id="saved">—</b><span>Source inventory</span></div>
@@ -43,8 +50,8 @@ code{font-size:16px;font-weight:bold}#test{margin-top:12px}#load{padding:6px 9px
 <div class="grid">
 <section><div class="line"><h2>Edit source vials</h2><button id="load">Reload saved</button></div>
 <form id="edit">
-<div class="fields"><label>Vial 101 · mg<input id="a" required type="number" min="0" max="100" step="0.01"></label>
-<label>Vial 102 · mg<input id="b" required type="number" min="0" max="100" step="0.01"></label></div>
+<div class="fields"><label><span id="first">Vial 101 · mg</span><input id="a" required type="number" min="0" max="100" step="0.01"></label>
+<label><span id="second">Vial 102 · mg</span><input id="b" required type="number" min="0" max="100" step="0.01"></label></div>
 <div class="actions" id="presets">
 <button type="button" data-vials="3,2">Start · 5 mg</button>
 <button type="button" data-vials="1,2">Low · 3 mg</button>
@@ -52,13 +59,22 @@ code{font-size:16px;font-weight:bold}#test{margin-top:12px}#load{padding:6px 9px
 <button type="button" data-vials="10,10">Restock · 20 mg</button>
 </div>
 <div class="line"><output id="total"></output><button class="primary" id="save" disabled>Save inventory</button></div>
-<p id="impact"></p><div role="alert" id="error"></div></form></section>
+<p id="impact"></p><button type="button" id="undo" hidden>Undo last save</button><div role="alert" id="error"></div></form></section>
 <section><div class="line"><h2>Stock sync</h2><button id="sync" disabled>Run sync now</button></div>
 <div id="state">Connecting to the sample database…</div>
 <small>Available on the next search</small>
 <div class="packs" id="packs"></div>
 <p>Home keeps existing results until you search again. Check the amount below the compound ID and the pack menu.</p></section>
 </div>
+<details id="guide"><summary>How the stock reaches Pyxis · technical walkthrough</summary>
+<p><b>1. The inventory owner saves vial amounts.</b> This separate editor stands in for Instant JChem. It writes only to a temporary SQLite database. Each compound has its own edit version. An older tab cannot overwrite a newer save. Undo restores the previous vial amounts and schedules another sync.</p>
+<p><b>2. A reader imports a complete batch.</b> Fifteen seconds after the latest save, or when you run sync, the connector opens a separate read-only connection and runs this query against a proposed view.</p>
+<pre id="sql"></pre>
+<p>MAIN_BAS links a compound to the catalog. VIAL identifies each container. CURRENT_NETTO_MG is the remaining mass. CURRENT_AMOUNT_UM is a placeholder in this example and does not affect the shop. The real database, field mapping and eligible vials must be confirmed by the owner.</p>
+<p><b>3. Validation protects the last good snapshot.</b> The reader checks all five vial IDs, their compound assignments and non-negative amounts. It sums the mass by compound. All four totals publish together. A missing vial blocks the batch. A vial explicitly containing zero is valid.</p>
+<p><b>4. Home reads the published amount.</b> The demo responds to four literal SMILES queries. It uses Pyxis’s stock offer code to filter pack sizes. For example, 3 mg + 2 mg permits 1, 2 and 5 mg packs. Reducing the first vial to 1 mg leaves 3 mg and removes the 5 mg pack. Existing search results stay unchanged until the next search.</p>
+<p><b>Production proposal.</b> The owner could supply a scheduled export or grant read-only access to an approved view. Agree on timestamps, completeness checks, alerts and frequency before replacing the current weekly file check. This example has no live credentials, checkout or stock reservations.</p>
+</details>
 <details open><summary>Activity · newest first</summary><ol id="events"></ol></details>
 <details><summary>Test a rejected import</summary>
 <p>Read a separate test batch with one missing vial. The published quantity stays available. Retry with the complete saved inventory to recover.</p>
@@ -68,19 +84,30 @@ code{font-size:16px;font-weight:bold}#test{margin-top:12px}#load{padding:6px 9px
 <script>
 const el=id=>document.getElementById(id);
 const fields=[el('a'),el('b')];
-const values=()=>fields.map(field=>field.valueAsNumber);
+const values=()=>fields.slice(0,current.vials.length).map(field=>field.valueAsNumber);
 const mg=n=>Number(n.toFixed(2))+' mg';
 const time=at=>new Date(at).toLocaleTimeString();
-let current,version,posting=false,sequence=0;
+let current,version,posting=false,sequence=0,selected='';
+const drafts=new Map();
+function choose(code){
+  if(posting || code===selected)return;
+  if(current)drafts.set(current.code,{version,values:fields.map(f=>f.value)});
+  selected=code;
+  el('error').textContent='';
+  request('state');
+}
 function fill(vials){
-  fields.forEach((field,i)=>field.value=vials[i]);
+  fields.forEach((field,i)=>field.value=vials[i]??0);
   draft();
 }
 function draft(){
   if(!current)return;
   const v=values(), valid=el('edit').checkValidity();
-  const total=Number((v[0]+v[1]).toFixed(2));
+  const total=Number((v[0]+(v[1]??0)).toFixed(2));
   const changed=v.some((n,i)=>n!==current.values[i]);
+  el('undo').hidden=!current.previous;
+  el('undo').disabled=posting||changed||version!==current.version;
+  if(current.previous)el('undo').textContent='Undo last save · restore '+current.previous.join(' + ')+' mg';
   el('save').disabled=posting || !valid || !changed || version!==current.version;
   el('total').textContent=valid?mg(total)+(changed?' draft':' saved'):'Check amounts';
   const diff=current.packs.filter(n=>(n<=total)!==(n<=current.published));
@@ -90,16 +117,42 @@ function draft(){
     changed?'Pack sizes stay the same.':'Choose a preset or enter new amounts. Presets only change the draft.';
 }
 function render(data,reset){
-  const first=!current;
+  const first=current?.code!==data.code;
+  selected=data.code;
+  if(!el('catalog').children.length){
+    for(const item of data.catalog){
+      const button=document.createElement('button');
+      button.onclick=()=>choose(item.code);
+      button.append(document.createElement('strong'),document.createElement('span'));
+      button.firstChild.textContent=item.name;
+      el('catalog').append(button);
+    }
+  }
+  data.catalog.forEach((item,i)=>{
+    const button=el('catalog').children[i];
+    button.setAttribute('aria-pressed',String(item.code===data.code));
+    button.lastChild.textContent=item.smiles+' · '+mg(item.published);
+  });
+  el('title').textContent=data.name+' · '+data.code;
+  el('query').textContent=data.smiles;
+  el('sql').textContent=data.query;
+  el('first').textContent='Vial '+data.vials[0]+' · mg';
+  fields[1].parentElement.hidden=data.vials.length===1;
+  fields[1].disabled=data.vials.length===1;
+  if(data.vials.length>1)el('second').textContent='Vial '+data.vials[1]+' · mg';
   current=data;
-  if(first||reset){version=data.version;fill(data.values)}
+  if(first||reset){
+    const draft=reset?null:drafts.get(data.code);
+    version=draft?.version??data.version;
+    fill(draft?.values??data.values);
+  }
   draft();
-  el('saved').textContent=mg(data.values[0]+data.values[1]);
+  el('saved').textContent=mg(data.values[0]+(data.values[1]??0));
   el('published').textContent=mg(data.published);
   el('revision').textContent='Snapshot '+data.revision;
   const last=data.lastSearch;
   el('last').textContent=last?mg(last.mg):'—';
-  el('when').textContent=last?'Snapshot '+last.revision+' · '+time(last.at):'Search CCO in Home';
+  el('when').textContent=last?'Snapshot '+last.revision+' · '+time(last.at):'Search '+data.smiles+' in Home';
   const wait=data.seconds!==null;
   el('sync').disabled=posting||(!wait&&!data.failure);
   el('sync').textContent=data.failure?'Retry sync':'Run sync now';
@@ -108,7 +161,7 @@ function render(data,reset){
   el('state').textContent=data.failure?data.failure+' Kept '+mg(data.published)+'.':
     wait?'Saved. Publishing in '+data.seconds+' s. Home still reads '+mg(data.published)+'.':
     !last?'Ready for the first Home search.':
-    last.revision!==data.revision?'Published. Search CCO again to see the new snapshot.':'The last Home search used the current snapshot.';
+    last.revision!==data.revision?'Published. Search '+data.smiles+' again to see the new snapshot.':'The last Home search used the current snapshot.';
   const packs=data.packs.filter(n=>n<=data.published);
   el('packs').replaceChildren(...(packs.length?packs.map(mg):['No purchase offer']).map(label=>{
     const span=document.createElement('span');span.textContent=label;return span;
@@ -119,12 +172,12 @@ function render(data,reset){
   }));
 }
 async function request(path,body){
-  if(posting)return;
+  if(posting || (path!=='state' && current?.code!==selected))return;
   const id=++sequence;
   const post=path!=='state';
   if(post){posting=true;el('error').textContent=''}
   try{
-    const res=await fetch('/'+path,{signal:AbortSignal.timeout(4000),...(post?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+    const res=await fetch('/'+path+(selected?'?code='+encodeURIComponent(selected):''),{signal:AbortSignal.timeout(4000),...(post?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
     const data=await res.json();
     if(id!==sequence)return;
     if(!res.ok){el('error').textContent=data.error;return}
@@ -137,7 +190,12 @@ async function request(path,body){
 el('edit').oninput=draft;
 el('edit').onsubmit=e=>{e.preventDefault();request('save',{values:values(),version})};
 el('load').onclick=()=>{if(current){version=current.version;el('error').textContent='';fill(current.values)}};
-el('presets').onclick=e=>{if(e.target.dataset.vials)fill(e.target.dataset.vials.split(',').map(Number))};
+el('undo').onclick=()=>request('save',{undo:true,version});
+el('presets').onclick=e=>{
+  if(!current||!e.target.dataset.vials)return;
+  const pair=e.target.dataset.vials.split(',').map(Number);
+  fill(current.vials.length===1?[pair[0]+pair[1]]:pair);
+};
 el('sync').onclick=()=>request('sync',{});
 el('test').onclick=()=>request('incomplete',{});
 request('state');

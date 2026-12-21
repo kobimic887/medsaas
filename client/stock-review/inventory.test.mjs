@@ -38,3 +38,28 @@ test('external inventory, published stock and the last search advance separately
   desk.sync();
   assert.equal(desk.state().published, 0.3);
 });
+
+test('one sync publishes independent vial sets and undo affects only one compound', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'inventory-multi-'));
+  const desk = createInventory(join(dir,'sample.sqlite'));
+  t.after(() => { desk.close(); rmSync(dir,{recursive:true,force:true}); });
+  const codes = desk.state().catalog.map(c => c.code);
+  const totals = () => codes.map(code => desk.state(code).published);
+  assert.deepEqual(totals(), [5,10,0,0.5]);
+  const code = codes[1];
+  assert.match(desk.save({code,version:1,values:[2,1]}), /Enter/);
+  assert.equal(desk.save({code,version:1,values:[2]}), null);
+  assert.equal(desk.save({code:codes[2],version:1,values:[20]}), null);
+  desk.sync(true);
+  assert.deepEqual(totals(), [5,10,0,0.5]);
+  desk.sync();
+  assert.deepEqual(totals(), [5,2,20,0.5]);
+  desk.searched(desk.state(code));
+  assert.equal(desk.state(code).lastSearch.mg,2);
+  assert.equal(desk.state().lastSearch,undefined);
+  assert.match(desk.save({code,version:1,undo:true}),/another tab/);
+  assert.equal(desk.save({code,version:2,undo:true}),null);
+  desk.sync();
+  assert.deepEqual(totals(), [5,10,20,0.5]);
+  assert.equal(desk.state(code).previous,undefined);
+});

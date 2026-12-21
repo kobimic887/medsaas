@@ -98,18 +98,22 @@ From the repository root with Node 24+ and client dependencies installed, run
 Stop with Ctrl+C to discard the temporary database and build.
 
 1. Open http://127.0.0.1:4219/dashboard/simulation and search Stock for
-   `CCO`. Home uses its regular UI and the server's stock offer logic for a
-   single synthetic exact match, TST 000001. The catalog response and user
-   session are fixtures. Other services and order submission are offline.
+   `CCO` (ethanol), `CCN` (ethylamine), `CCC` (propane) or `CC(=O)O` (acetic acid).
+   Use one literal query per search. The four synthetic records have fixed
+   matches and a simulated user session. Home uses its regular UI and the
+   server's stock offer logic. No catalog scan, other services or order submission.
 2. In a separate tab open http://127.0.0.1:4220/ to edit the external inventory.
-   Change vial 101 to 1 mg and save. The 15-second demonstration timer
+   Select ethanol. Change vial 101 to 1 mg and save. The 15-second demonstration timer
    or Run sync now reads the temporary SQLite view via the read-only connector.
    Only mass is exercised. The demo does not model micromoles.
 3. Search again on Home. The total changes from 5 to 3 mg and the 5 mg
    pack disappears. Setting both vials to zero removes the offer.
    Choose Start · 5 mg, save, sync and search again to reset.
 4. The external desk shows the saved total, published snapshot and the last
-   CCO search served by this process (across tabs). Presets change drafts only.
+   search for each compound across tabs. Presets change drafts only. Undo
+   restores the last saved vial amounts for one compound and schedules a
+   new batch. A sync publishes all four totals together. The technical
+   walkthrough shows the SQL query and explains the validation and pack rules.
    Test incomplete batch reads a separate fixture with a missing vial. The
    published snapshot remains available. Retry reads the complete source.
    Reload saved resolves a conflict if another tab updated inventory.

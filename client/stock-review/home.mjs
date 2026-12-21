@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, statSync, createReadStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
-import { createInventory, code } from './inventory.mjs';
+import { createInventory, catalog } from './inventory.mjs';
 import { withCompoundShopOffersChecked } from '../../server/utils/compoundShopSearch.js';
 
 const root = join(import.meta.dirname, '..');
@@ -53,6 +53,8 @@ function listen(port,handler) {
 
 listen(4220, async (req,res,url) => {
   if (req.method==='GET' && url.pathname==='/') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(editor);
+  const selected = url.searchParams.get('code') ?? catalog[0].code;
+  if (!catalog.some(c => c.code === selected)) return json(res,{error:'Unknown compound'},400);
   if (req.method==='POST' && req.headers.origin==='http://127.0.0.1:4220' && req.headers['content-type']==='application/json') {
     if (url.pathname==='/save') {
       let body='';
@@ -60,33 +62,35 @@ listen(4220, async (req,res,url) => {
         body+=chunk;
         if (body.length>256) return res.writeHead(413).end();
       }
-      const error = inventory.save(JSON.parse(body));
+      const error = inventory.save({...JSON.parse(body), code:selected});
       if (error) return json(res,{error},400);
     } else if (url.pathname==='/sync' || url.pathname==='/incomplete') {
       inventory.sync(url.pathname==='/incomplete');
     } else return res.writeHead(404).end();
   } else if (req.method!=='GET' || url.pathname!=='/state') return res.writeHead(403).end();
-  json(res,inventory.state());
+  json(res,inventory.state(selected));
 });
 
 const types={'.js':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.wasm':'application/wasm'};
 listen(4219, async (req,res,url) => {
   const p=url.pathname;
   if (p==='/') return res.writeHead(302,{Location:'/dashboard/simulation'}).end();
-  if (p==='/api/stock-search/status') return json(res,{available:true,dataset:{id:'sample',rowCount:1}});
+  if (p==='/api/stock-search/status') return json(res,{available:true,dataset:{id:'sample',rowCount:catalog.length}});
   if (p==='/api/stock-search/similarity') {
-    // A fixed exact match for the example query, never an external catalog call.
-    const results = url.searchParams.get('smiles')==='CCO' && !Number(url.searchParams.get('offset'))
-      ? [{molecule_id:1,canonical_smiles:'CCO',similarity:1,metadata:{MAIN_BAS:'TST 000001'}}] : [];
-    const snapshot = inventory.state();
+    // Fixed literal queries only. No external catalog or fingerprint search.
+    const index = catalog.findIndex(item => item.smiles === url.searchParams.get('smiles'));
+    if (index < 0 || Number(url.searchParams.get('offset'))) return json(res,{results:[]});
+    const {code, smiles} = catalog[index];
+    const results = [{molecule_id:index+1,canonical_smiles:smiles,similarity:1,metadata:{MAIN_BAS:code}}];
+    const snapshot = inventory.state(code);
     const stockAvailability = { lookup: async () => ({ active:true, mg:key => key === code ? snapshot.published : null }) };
     const payload = await withCompoundShopOffersChecked({results},'stock',{secret,stockAvailability});
-    if (results.length) inventory.searched(snapshot);
+    inventory.searched(snapshot);
     return json(res,payload);
   }
   if (p.startsWith('/api/')) {
     const body=p.endsWith('/validate-token')?{valid:true,user}:p.endsWith('/pyxis-admin/status')?{isPyxisAdmin:false}:p.endsWith('/branding')?{branding:null}:p.includes('notifications')?{notifications:[]}:null;
-    return json(res,body || {error:'Offline sandbox. Only the CCO stock example is connected.'},body?200:503);
+    return json(res,body || {error:'Offline sandbox. Only the four stock examples are connected.'},body?200:503);
   }
   const asset=/^\/(dashboard|auth|main)\//.test(p)?join(dir,'web/index.html'):
     p.startsWith('/assets/')?join(dir,'web',p):join(root,'public',p);
