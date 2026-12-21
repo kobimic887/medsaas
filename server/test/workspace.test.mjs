@@ -1482,8 +1482,10 @@ try {
           await session.endSession();
         }
       })();
-      await lockedPromise;
-      return txPromise;
+      // Resolve only once the guard is held. Starting the competing write any
+      // earlier lets it win the lock and commit first, which is a valid order.
+      await Promise.race([lockedPromise, txPromise]);
+      return { done: txPromise };
     };
 
     // 1) Cap write-skew barrier: TxA inserts project #200 while paused; storeB
@@ -1493,13 +1495,13 @@ try {
     await raceProjectsA.insertMany(Array.from({ length: WORKSPACE_MAX_PROJECTS - 1 }, (_, i) =>
       seededProject(capOwner.userId, capOwner.companyId, i)));
     await guardsCol.updateOne({ _id: capGuardId }, { $setOnInsert: { ownerUserId: capOwner.userId, ownerCompanyId: capOwner.companyId, version: 0 } }, { upsert: true });
-    const capTx = runHeldTx(capGuardId, async (session) => {
+    const capTx = await runHeldTx(capGuardId, async (session) => {
       await raceProjectsA.insertOne(seededProject(capOwner.userId, capOwner.companyId, WORKSPACE_MAX_PROJECTS), { session });
     });
     const capContender = storeB.createProject({ user: capOwner, payload: { name: 'Skew overflow' } })
       .then(() => ({ status: 201 }))
       .catch((error) => ({ status: error.status, code: error.code }));
-    const [, capResult] = await Promise.all([capTx, capContender]);
+    const [, capResult] = await Promise.all([capTx.done, capContender]);
     assert.deepEqual(capResult, { status: 409, code: 'WORKSPACE_LIMIT_REACHED' });
     assert.equal(await raceProjectsA.countDocuments({ ownerUserId: capOwner.userId, ownerCompanyId: capOwner.companyId }), WORKSPACE_MAX_PROJECTS);
 
@@ -1519,7 +1521,7 @@ try {
         rows: [{ id: 'ORIG', collection: 'stock' }],
       },
     });
-    const moveTx = runHeldTx(refGuardId, async (session) => {
+    const moveTx = await runHeldTx(refGuardId, async (session) => {
       await raceProjectsA.deleteOne({ ownerUserId: skewUser.userId, ownerCompanyId: skewUser.companyId, projectId: proj1.id }, { session });
     });
     const moveContender = storeB.updateSet({
@@ -1534,7 +1536,7 @@ try {
     })
       .then(() => ({ status: 200 }))
       .catch((error) => ({ status: error.status, code: error.code }));
-    const [, moveResult] = await Promise.all([moveTx, moveContender]);
+    const [, moveResult] = await Promise.all([moveTx.done, moveContender]);
     assert.deepEqual(moveResult, { status: 400, code: 'WORKSPACE_PROJECT_NOT_FOUND' });
     assert.equal(await storeA.getProject({ user: skewUser, id: proj1.id }), null);
     const setAfterMove = await storeA.getSet({ user: skewUser, id: set1.id });
@@ -1548,13 +1550,13 @@ try {
     // paused; storeB tries to create a set linked to P2 and MUST reject 400
     // with zero orphaned sets.
     const proj2 = await storeA.createProject({ user: skewUser, payload: { name: 'Skew target 2' } });
-    const createTx = runHeldTx(refGuardId, async (session) => {
+    const createTx = await runHeldTx(refGuardId, async (session) => {
       await raceProjectsA.deleteOne({ ownerUserId: skewUser.userId, ownerCompanyId: skewUser.companyId, projectId: proj2.id }, { session });
     });
     const createContender = storeB.createSet({ user: skewUser, payload: raceSetPayload(proj2.id) })
       .then(() => ({ status: 201 }))
       .catch((error) => ({ status: error.status, code: error.code }));
-    const [, createResult] = await Promise.all([createTx, createContender]);
+    const [, createResult] = await Promise.all([createTx.done, createContender]);
     assert.deepEqual(createResult, { status: 400, code: 'WORKSPACE_PROJECT_NOT_FOUND' });
     assert.equal(await raceSetsA.countDocuments({ ownerUserId: skewUser.userId, ownerCompanyId: skewUser.companyId, projectId: proj2.id }), 0);
   });
