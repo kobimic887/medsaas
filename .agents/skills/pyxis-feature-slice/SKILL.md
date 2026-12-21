@@ -13,6 +13,7 @@ Trace the user-visible path through the existing client and server boundaries.
 Change only the layers needed for the requested outcome; UI-only work can stay
 UI-only when the server contract already supports it. For Simulation sources,
 pricing, basket or checkout, read [search-and-checkout.md](references/search-and-checkout.md).
+Read the matching `docs/contracts/` file (index in `AGENTS.md`) before editing any area.
 
 Navigation names: Home is the former Simulation (`/dashboard/simulation`) and
 the login/default dashboard destination. History is the former Home

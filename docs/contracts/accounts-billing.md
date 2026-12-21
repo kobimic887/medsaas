@@ -1,0 +1,33 @@
+# Accounts, credits, billing and staff
+
+Read before changing credits, Stripe, signup, demo access or Pyxis Admin.
+Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md).
+
+- Metered error responses refund at `res.end()` as well as `finish`: Bun may emit
+  neither response `finish` nor `close` after a disconnect. Request `close` is not
+  a disconnect signal. Preserve `/api/simulation`'s `refundOnDisconnect: false`
+  because its results are cached; explicit refunds clear the charge flag first.
+- Keep the Stripe checkout receipt in `creditedCheckoutKeys` atomic with the credit
+  increment. Exclude it and `lastStripeSessionId` from public user responses.
+  Paid compound retries may fill missing addresses from the same verified session.
+  Preserve recorded destinations and show the order-time row ID to staff because
+  different compounds can share a display code.
+- Credits are granted server-side from the Stripe webhook, never from the client.
+  Credit packs are one-time purchases. Both plan checkout routes must use
+  `server/utils/planCheckout.js`; do not duplicate the catalog or restore recurring billing.
+- Demo JWTs and the shared `DEMO_USERNAME` account cannot use billing or
+  compound orders (403). Clear carts, checkout attempts and order snapshots
+  on logout, session expiry or account switch, preserving the other build's storage.
+- `ALLOW_PUBLIC_SIGNUP=true` creates a private, single-member customer company
+  with 50 signup credits, never joining by name. The 4-credit Trial is separate.
+  Account creation requires the normalized identity and isolated tenant indexes.
+  `PYXIS_ADMIN_USER_IDS` grants staff access by active, verified Mongo user ID
+  only, never by username or company role. Ship `server/routes/pyxisAdmin.js`
+  and `server/utils/{customerSignup,pyxisAdmin}.js` with the API. Staff may
+  toggle fulfillment on paid, non-cancelled orders without changing payment.
+  Run `bun --cwd=server run test:pyxis-admin`.
+  The staff screen is `/dashboard/pyxis-admin` (`client/src/pages/dashboard/pyxis-admin.jsx`,
+  adapter `client/src/utils/pyxisAdminApi.js`), linked only after the server's
+  `/api/pyxis-admin/status` says so. Key its access check on `accountIdentityOf`,
+  never the user object: token validation replaces that object and a re-check
+  wipes the open screen. Run `bun run test:pyxis-admin` (uses the server serializers).

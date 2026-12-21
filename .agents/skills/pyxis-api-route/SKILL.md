@@ -15,7 +15,8 @@ description: >-
   `consumeSimulationToken` / `chargeSimulationToken` / `refundSimulationToken`,
   Stripe checkout + webhook)
 - Scientific proxies: `server/routes/scientificServices.js`
-- Product rules: `AGENTS.md` (401 vs 403; credits from Stripe webhook only)
+- Product rules: `AGENTS.md` (401 vs 403; credits from Stripe webhook only), then the
+  `docs/contracts/` file for the area
 
 ## Default middleware chain
 

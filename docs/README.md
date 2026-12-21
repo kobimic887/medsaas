@@ -13,6 +13,7 @@ cover behavior and maintenance; private deployment records are kept separately.
 | [Staging](STAGING.md) | Build modes, shared data, and environment boundaries |
 | [Browser compatibility](KNOWN-BROWSER-ISSUES.md) | Molstar compatibility and result restoration |
 | [Agent conventions](../AGENTS.md) | Project invariants and task-specific skills |
+| [Contracts](contracts/) | Detailed rules per area: Home search, billing, compute, sessions, folding, Link Fragments |
 
 ## Scientific features
 

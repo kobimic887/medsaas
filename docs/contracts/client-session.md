@@ -1,0 +1,29 @@
+# Client session and browser storage
+
+Read before changing auth state, sign-out, account switching or browser storage.
+Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md).
+
+- Auth state: `client/src/context/auth.jsx` + `client/src/utils/authSession.js`.
+  `accountIdentityOf` keys on `username`/`email` (falling back to `_id`/`id`/`userId`
+  only when absent), `companyId`, and live/demo mode so `/api/validate-token`
+  `_id` metadata enrichment keeps `sessionKey` stable on fresh login instead of
+  remounting `<Dashboard />` or clearing caches; `isUserMatchingToken` compares
+  demo mode as a boolean on both sides (catching torn `demo: true` vs omitted
+  `demo` writes) and checks `companyId` mismatches. `AuthProvider` guards its
+  initial mount sweep with `sessionsMatch` to avoid an unnecessary re-render.
+  Cross-tab logout, account switch, token rotation, and user updates sync via
+  `storage` events filtered with `matchStorageEventKey` (`client/src/utils/storageNamespace.js`,
+  strictly isolated between prod and `/staging/` `pxstg__`). `storage` handlers
+  never mutate shared `localStorage` (avoiding clobbering mid-login torn writes);
+  they clear per-tab state (`clearTabPrivateStorage`) and remount `<Dashboard />`
+  via `<Fragment key={sessionKey}>` in `App.jsx` (and reset `BrandingProvider`).
+  `DashboardNavbar` validates sessions through token-scoped `validateSessionToken`
+  (30 s TTL dedupe; bypassed on `/dashboard/company-admin` and `/dashboard/paid-plans`):
+  `200 { valid: false }` or `401` signs out, while transient `5xx`/`429`/timeout/offline
+  errors preserve the session. Viewer TTL expiry calls `clearViewerStorage()` only
+  (preserving Spotlight recents and pinned baselines); auth resets call
+  `clearSessionClientStorage()` / `clearTabPrivateStorage()`. Session logout
+  interceptor (`client/src/utils/authInterceptor.js`) inspects effective request
+  auth (`Request` + `init.headers` overrides) against live storage and ignores
+  delayed same-origin 401s for superseded tokens or mid-login torn writes while
+  preserving active-session 401 logout semantics.
