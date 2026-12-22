@@ -4590,7 +4590,14 @@ app.get('/api/company/audit-logs', ensureMongoConnected, authenticateToken, requ
     const limitRaw = Number(req.query.limit);
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 500) : 100;
     const filter = { companyId: req.user.companyId };
-    if (typeof req.query.action === 'string' && req.query.action.trim()) filter.action = req.query.action.trim();
+    // The table shows "company.usage_policy.update" as "Company Usage_policy
+    // Update", so match any part of the name in either case, with a space, dot
+    // or underscore between words. Never pass typed text to $regex unescaped.
+    if (typeof req.query.action === 'string') {
+      const words = req.query.action.slice(0, 100).split(/[\s._]+/).filter(Boolean)
+        .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      if (words.length) filter.action = { $regex: words.join('[\\s._]+'), $options: 'i' };
+    }
     if (typeof req.query.status === 'string' && req.query.status.trim()) filter.status = req.query.status.trim();
 
     const logs = await auditLogsCollection.find(filter)

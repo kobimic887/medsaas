@@ -49,4 +49,6 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   `client/src/utils/companyAdminDrafts.js`: it keeps fields still being edited and
   takes the server value for the rest, so an untouched row never restores an old
   credit balance. Keep the tab content mounted during a refresh, and apply audit
-  filters only from the Filter button. Run `bun run test:company-admin`.
+  filters only from the Filter button. The audit action filter matches any part of the
+  action as the table shows it: letter case is ignored, and spaces, dots and underscores
+  are the same. Run `bun run test:company-admin`.

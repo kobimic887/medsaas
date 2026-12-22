@@ -1169,6 +1169,22 @@ async function main() {
     check('staff status mutations are audited in dedicated pyxis_admin_audit_logs and isolated from company audit logs',
       staffAuditCount === 2 && !JSON.stringify(legacyCompanyAudits.body).includes('pyxis_admin.account'));
 
+    // The audit table shows stored dotted names with spaces and capitals.
+    const auditActions = async (action) => (await api(B, `/api/company/audit-logs?limit=500&action=${encodeURIComponent(action)}`, { token: legacyOwnerToken })).body.logs.map((log) => log.action);
+    const stored = await auditActions('company.member.create');
+    check('the exact stored audit action still filters', stored.length > 0 && stored.every((action) => action === 'company.member.create'));
+    for (const typed of ['Company Member Create', ' company  member create ', 'member create', 'MEMBER']) {
+      const found = await auditActions(typed);
+      check(`audit filter finds "${typed}" as it is shown`, found.length >= stored.length
+        && found.every((action) => action.includes('member')) && found.includes('company.member.create'));
+    }
+    await db.collection('audit_logs').insertOne({ companyId: legacyCompanyId, action: 'company.usage_policy.update', timestamp: new Date() });
+    const policyActions = await Promise.all(['company usage_policy update', 'usage policy'].map(auditActions));
+    check('audit filter treats spaces, dots and underscores alike', policyActions.every((found) => found.length === 1 && found[0] === 'company.usage_policy.update'));
+    check('typed regex characters are plain text', (await auditActions('.*member$')).length === 0 && (await auditActions('(')).length === 0);
+    const allActions = await auditActions('');
+    check('an empty action filter returns every action', allActions.length > stored.length);
+
     // Address defaults, direct orders and paid order snapshots are independent.
     const staffApi = (path, body, token = staff1Token, method = 'PATCH') =>
       api(B, '/api/pyxis-admin/' + path, { token, method, body });
