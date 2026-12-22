@@ -51,6 +51,12 @@ const checks = [
   ["sign-up fields expose autofill semantics", ["email", "username", "new-password", "organization"].every((value) => signUp.includes(`autoComplete="${value}"`))],
   ["auth forms expose their busy state", signIn.includes("aria-busy={loading}") && signUp.includes("aria-busy={loading}")],
   ["public navigation exposes maintained sections", ["Services", "About", "Insights", "Plans", "Contact"].every((label) => navbar.includes(`label: "${label}"`))],
+  ["public navigation avoids nested button inside link and dismisses mobile menu on Escape and route change",
+    navbar.includes('aria-label="Main navigation"')
+    && !navbar.includes("<IconButton")
+    && ![...navbar.matchAll(/<Link\b[^>]*>([\s\S]*?)<\/Link>/g)].some(([, inner]) => /<button\b/.test(inner))
+    && navbar.includes('event.key === "Escape"')
+    && navbar.includes("setMobileOpen(false);\n  }, [pathname])")],
   ["mobile navigation identifies its expanded state", navbar.includes("aria-expanded={mobileOpen}") && navbar.includes('aria-controls="main-mobile-navigation"')],
   ["signed-in mobile users can reach Home", navbar.includes('to="/dashboard/simulation"') && navbar.includes("Sign Out")],
   ["sign-in and demo login both land on Home", (signIn.match(/navigate\("\/dashboard\/simulation"\)/g) || []).length === 2 && !signIn.includes('/dashboard/controlpanel')],
