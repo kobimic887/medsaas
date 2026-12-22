@@ -66,6 +66,7 @@ at 41 KB it had lost the commands, release rules and skills table below.
 - Client builds write `.br`/`.gz` siblings for `assets/`, `ketcher/static/` and `3dmol/`;
   `server/utils/precompressedAssets.js` serves them and marks hashed `assets/` and
   `ketcher/static/` files immutable (including fonts and small chunks). Ship them with `client/dist`.
+  `compression()` in `server/index.js` encodes other responses over 1 KB, structure downloads included.
 - Client routes: `client/src/routes.jsx`. Dashboard, Notifications and SAR Explorer are `hideFromMenu`
   (owner request); their routes stay for existing links. Use `API_CONFIG.buildApiUrl()` for `/api/*`
   and `API_CONFIG.buildUrl()` for top-level routes.
@@ -132,6 +133,7 @@ bun run test:sar-explorer   # SAR Explorer download page: links, platform guess,
 bun run test:stock-availability # offline CompChem stock availability snapshot: vial sums, guards, reruns
 bun run test:macrocycle-index # macrocycle index contract: RDKit parity, format-1/2, count stream
 bun run test:count-morgan    # count-Morgan support parity vs RDKit + count Tanimoto/Dice math
+bun --cwd=server run test:request-path # real server: compression, per-request DB reads, saved-run payloads, indexes
 bun --cwd=server run test:folding-history # normal-app history, privacy and restart durability
 bun --cwd=server run test:compound-searches # Home search history: uniqueness, ownership, 400/503
 bun --cwd=server run test:workspace # projects and saved sets: ownership, limits, project deletion

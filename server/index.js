@@ -3,6 +3,7 @@ import fs from 'fs';
 import axios from 'axios';
 import { execFile } from 'child_process';
 import express from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import fetch from 'node-fetch';
 import { MongoClient, ObjectId } from 'mongodb';
@@ -102,6 +103,7 @@ import {
   serializeCompanyBranding
 } from './utils/companyBranding.js';
 import {
+  SIMULATION_LOG_INDEXES,
   buildSimulationLogOwnership,
   buildTenantFilter,
 } from './utils/simulationLogs.js';
@@ -307,6 +309,16 @@ const allowedOrigins = new Set([APP_BASE_URL, FRONTEND_URL].filter(Boolean).map(
   try { return new URL(value).origin; } catch { return value; }
 }));
 
+// Do not drop this line when resolving a merge: the August merge b0ea769 deleted
+// it silently, and every API and structure download went out uncompressed for
+// months. nginx does not compress for us. test/request-path.test.mjs guards it.
+// Precompressed assets already carry Content-Encoding and are left alone; a range
+// response must keep the exact bytes its Content-Range names.
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => !res.getHeader('Content-Range')
+    && (/^chemical\//.test(String(res.getHeader('Content-Type'))) || compression.filter(req, res)),
+}));
 app.use(express.json({ limit: '8mb' }));
 app.use(cors({
   origin(origin, callback) {
@@ -1243,6 +1255,16 @@ const uri = MONGODB_URI;
 const client = DEMO_MODE ? null : new MongoClient(uri);
 let usersCollection;
 let identityIndexesReady = false;
+// A ping older than this is repeated. Between pings the driver's own monitoring
+// clears the timestamp as soon as it sees a failure, so a lost database is
+// re-checked and reconnected on the next request, not when this runs out.
+const MONGO_PING_REUSE_MS = 15_000;
+let lastMongoPingAt = -Infinity;
+if (client) {
+  const forgetMongoPing = () => { lastMongoPingAt = -Infinity; };
+  client.on('serverHeartbeatFailed', forgetMongoPing);
+  client.on('connectionPoolCleared', forgetMongoPing);
+}
 let companiesCollection;
 let auditLogsCollection;
 let billingEventsCollection;
@@ -1302,6 +1324,9 @@ async function initializeDatabase() {
       () => compoundOrdersCollection.createIndex({ username: 1, companyId: 1, createdAt: -1 }),
       () => compoundOrdersCollection.createIndex({ userId: 1, createdAt: -1 }),
       () => compoundOrdersCollection.createIndex({ createdAt: -1 }),
+      // Also dropped by the August merge b0ea769. Atlas may still hold some of them,
+      // possibly under another name; that refusal is caught below like any other.
+      ...SIMULATION_LOG_INDEXES.map((key) => () => client.db().collection('simulation_logs').createIndex(key)),
     ];
     for (const ensureIndex of indexTasks) {
       try {
@@ -1342,12 +1367,17 @@ async function ensureMongoConnected(_req, res, next) {
     // Check if client is connected
     if (!client.topology || !client.topology.isConnected()) {
       console.log('Attempting to connect to MongoDB...');
+      lastMongoPingAt = -Infinity;
       await client.connect();
       console.log('Connected to MongoDB successfully');
     }
     
-    // Test the connection by pinging
-    await client.db().admin().ping();
+    // Test the connection by pinging, unless that just succeeded: this runs on
+    // every API request and each ping is a full round trip to Atlas.
+    if (performance.now() - lastMongoPingAt >= MONGO_PING_REUSE_MS) {
+      await client.db().admin().ping();
+      lastMongoPingAt = performance.now();
+    }
     
     usersCollection = client.db().collection('users');
     companiesCollection = client.db().collection('companies');
@@ -1355,6 +1385,7 @@ async function ensureMongoConnected(_req, res, next) {
     billingEventsCollection = client.db().collection('billing_events');
     next();
   } catch (err) {
+    lastMongoPingAt = -Infinity;
     console.error('MongoDB connection error details:', {
       message: err.message,
       code: err.code,
@@ -1367,6 +1398,7 @@ async function ensureMongoConnected(_req, res, next) {
       await client.close();
       await client.connect();
       await client.db().admin().ping();
+      lastMongoPingAt = performance.now();
       usersCollection = client.db().collection('users');
       companiesCollection = client.db().collection('companies');
       auditLogsCollection = client.db().collection('audit_logs');
@@ -1524,14 +1556,21 @@ function generateTemporaryPassword() {
   return `Tmp!${random}aA1`;
 }
 
-async function getCompanyRecord(companyId) {
+// The company document embeds the logo image and the uploaded ligand file, up to
+// several MB, and every authenticated request reads it. They are left out unless
+// includeBlobs is set. Anything that writes `branding` or `ligandUpload` back, or
+// returns the logo, must set it: saving a trimmed record erases the stored bytes.
+async function getCompanyRecord(companyId, { includeBlobs = false } = {}) {
   if (!companyId) return null;
 
   const oid = toObjectIdSafe(companyId);
   const filters = [{ companyId }];
   if (oid) filters.push({ _id: oid });
 
-  let company = await companiesCollection.findOne({ $or: filters });
+  let company = await companiesCollection.findOne(
+    { $or: filters },
+    includeBlobs ? {} : { projection: { 'branding.logo.data': 0, 'ligandUpload.contentBase64': 0 } }
+  );
   if (!company) return null;
 
   const normalizedCompanyId = company.companyId || company._id.toString();
@@ -1604,7 +1643,7 @@ async function getRequestLigandServiceConfig(req) {
   if (!req?.user?.companyId) {
     return { ...DEFAULT_LIGAND_SERVICE_CONFIG };
   }
-  const company = await getCompanyRecord(req.user.companyId);
+  const company = req.company || await getCompanyRecord(req.user.companyId);
   if (!company) {
     return { ...DEFAULT_LIGAND_SERVICE_CONFIG };
   }
@@ -1811,6 +1850,9 @@ async function requireActiveUser(req, res, next) {
       req.user.companyId = dbUser.companyId;
       req.user.companyName = dbUser.companyName || company.name || null;
       req.user.role = dbUser.role || req.user.role || 'member';
+      // Read fresh on this request; handlers reuse it instead of reading again.
+      // It has no logo or ligand-file bytes, so never write it back.
+      req.company = company;
     }
 
     req.dbUser = dbUser;
@@ -3450,7 +3492,7 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
   try {
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
-    const company = req.user.companyId ? await getCompanyRecord(req.user.companyId) : null;
+    const company = req.company || null;
 
     if (req.user.companyId && !company) {
       return res.status(403).json({ error: 'Company not found' });
@@ -3572,6 +3614,13 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
  *     summary: Run simulation with POST method (requires JWT)
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: includeResult
+ *         schema:
+ *           type: boolean
+ *           default: true
+ *         description: Set to false to receive only the simulationKey
  *     requestBody:
  *       required: true
  *       content:
@@ -3600,6 +3649,8 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
  */
 app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   const { pdbid, smiles } = req.body;
+  // The dashboard only needs the key and loads structures from the artifact routes.
+  const keyOnly = req.query.includeResult === 'false';
   let dockingSucceeded = false;
   if (!pdbid || !smiles) {
     return res.status(400).json({ error: 'pdbid and smiles are required in request body' });
@@ -3607,7 +3658,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
   try {
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
-    const company = req.user.companyId ? await getCompanyRecord(req.user.companyId) : null;
+    const company = req.company || null;
 
     if (req.user.companyId && !company) {
       return res.status(403).json({ error: 'Company not found' });
@@ -3635,7 +3686,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       ...tenantFilter,
       pdbid,
       smiles
-    });
+    }, { projection: keyOnly ? { simulationKey: 1 } : { simulationKey: 1, result: 1 } });
     if (existing) {
       await recordAuditEvent(req, 'simulation.cache_hit', {
         targetType: 'simulation',
@@ -3644,7 +3695,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
         smiles,
         mode: 'POST'
       });
-      return res.json({ ...existing.result, simulationKey: existing.simulationKey });
+      return res.json({ ...(keyOnly ? {} : existing.result), simulationKey: existing.simulationKey });
     }
     // Charge the credit — see the GET handler for why this stays inline and is a
     // conditional update rather than a separate read.
@@ -3701,7 +3752,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       console.error(`[simulation] POST ${simulationKey} bookkeeping failed:`, bookkeepingError.message);
     }
 
-    res.json({ ...data, simulationKey });
+    res.json({ ...(keyOnly ? {} : data), simulationKey });
   } catch (error) {
     // Nothing returned to the user, so the credit goes back either way; the status
     // distinguishes a docking outage from a failure to record a successful dock.
@@ -3741,7 +3792,10 @@ app.get('/api/sanitizedpdb/:simulationKey', ensureMongoConnected, authenticateTo
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.pdb': 1 } }
+    );
     if (existing && existing.result && existing.result.pdb) {
       // Replace \n with CRLF
       const pdbCRLF = existing.result.pdb.replace(/\n/g, '\r\n');
@@ -3787,7 +3841,10 @@ app.get('/api/sanitizedsdf/:simulationKey', ensureMongoConnected, authenticateTo
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.sdf': 1 } }
+    );
     if (existing && existing.result && existing.result.sdf) {
       // Replace \n with CRLF
       const sdfCRLF = existing.result.sdf.replace(/\n/g, '\r\n');
@@ -3834,7 +3891,10 @@ app.get('/api/sanitizedminimalsdf/:simulationKey', ensureMongoConnected, authent
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.sdf': 1 } }
+    );
     if (existing && existing.result && existing.result.sdf) {
       const reducedSDF = reduceToMinimalSdf(existing.result.sdf);
       // Replace \n with CRLF
@@ -3888,7 +3948,10 @@ app.get('/api/sanitizedspecificsdf/:simulationKey/:smiles', ensureMongoConnected
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.sdf': 1 } }
+    );
     if (existing && existing.result && existing.result.sdf) {
       const foundBlock = extractSpecificSdfBlock(existing.result.sdf, smiles);
       if (foundBlock) {
@@ -3946,7 +4009,7 @@ app.post('/api/validate-token', ensureMongoConnected, async (req, res) => {
 
 app.get('/api/company/branding', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   try {
-    const company = await getCompanyRecord(req.user.companyId);
+    const company = await getCompanyRecord(req.user.companyId, { includeBlobs: true });
     if (!company) {
       return res.status(404).json({ error: 'Company not found' });
     }
@@ -3980,7 +4043,8 @@ app.post('/api/company/branding/extract', ensureMongoConnected, authenticateToke
 
 app.patch('/api/company/branding', ensureMongoConnected, authenticateToken, requireCompanyAdmin, async (req, res) => {
   try {
-    const company = await getCompanyRecord(req.user.companyId);
+    // Full record: a palette-only save copies the stored logo back below.
+    const company = await getCompanyRecord(req.user.companyId, { includeBlobs: true });
     if (!company) {
       return res.status(404).json({ error: 'Company not found' });
     }

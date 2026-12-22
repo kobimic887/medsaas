@@ -129,15 +129,15 @@ async function createLogoUpload() {
   };
 }
 
+function binaryBytes(value) {
+  if (Buffer.isBuffer(value)) return value;
+  if (typeof value?.value === 'function') return Buffer.from(value.value());
+  if (value?.buffer instanceof Uint8Array) return Buffer.from(value.buffer);
+  return Buffer.alloc(0);
+}
+
 function binaryLength(value) {
-  if (Buffer.isBuffer(value)) return value.length;
-  if (Buffer.isBuffer(value?.buffer) || value?.buffer instanceof Uint8Array) {
-    return value.buffer.length;
-  }
-  if (typeof value?.value === 'function') {
-    return value.value(true)?.length || 0;
-  }
-  return 0;
+  return binaryBytes(value).length;
 }
 
 async function main() {
@@ -356,7 +356,11 @@ async function main() {
     check('audit metadata excludes image/base64 bytes', !/contentBase64|dataUrl|"data"/.test(auditJson));
 
     console.log('\nTest 6 - palette-only update preserves the existing logo:');
-    const storedLogoLength = binaryLength(persisted.branding.logo.data);
+    // PATCH writes the whole branding object back, stored logo included. A company
+    // read that leaves the image bytes out would erase them here, so compare bytes.
+    const storedLogo = binaryBytes(persisted.branding.logo.data);
+    const ligandUpload = { fileName: 'ligands.sdf', contentType: 'chemical/x-sdf', sizeBytes: 3, contentBase64: 'Q0NP', uploadedAt: createdAt };
+    await companies.updateOne({ companyId: COMPANY_A }, { $set: { ligandUpload } });
     const paletteUpdate = await api('/api/company/branding', {
       method: 'PATCH',
       token: adminToken,
@@ -364,7 +368,11 @@ async function main() {
     });
     check('admin palette-only update returns 200', paletteUpdate.status === 200, JSON.stringify(paletteUpdate.body));
     const afterPaletteUpdate = await companies.findOne({ companyId: COMPANY_A });
-    check('palette-only update preserves logo bytes', binaryLength(afterPaletteUpdate.branding?.logo?.data) === storedLogoLength);
+    check('palette-only update preserves logo bytes', storedLogo.length > 0 && storedLogo.equals(binaryBytes(afterPaletteUpdate.branding?.logo?.data)));
+    check('palette-only update preserves logo metadata', ['fileName', 'contentType', 'sizeBytes', 'width', 'height']
+      .every((field) => afterPaletteUpdate.branding.logo[field] === persisted.branding.logo[field]));
+    check('palette-only update response still contains the logo', paletteUpdate.body.branding?.logo?.dataUrl === `data:image/png;base64,${storedLogo.toString('base64')}`);
+    check('palette-only update leaves the ligand upload intact', afterPaletteUpdate.ligandUpload?.contentBase64 === ligandUpload.contentBase64);
 
     console.log('\nTest 7 - authenticated reads are tenant isolated:');
     const memberGet = await api('/api/company/branding', { token: memberToken });

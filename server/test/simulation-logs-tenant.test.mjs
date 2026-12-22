@@ -13,6 +13,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import {
   buildSimulationLogOwnership,
   buildTenantFilter,
+  SIMULATION_LOG_INDEXES,
 } from '../utils/simulationLogs.js';
 
 let passed = 0;
@@ -153,6 +154,29 @@ await test('cache lookup with dual filter hits a legacy-shaped prior dock', asyn
     smiles: 'C%23C',
   });
   assert.equal(hit?.simulationKey, 'cachedlegacy1');
+});
+
+await test('History, repeat docking and single-run lookups use indexes on every ownership branch', async () => {
+  await logs.deleteMany({});
+  for (const key of SIMULATION_LOG_INDEXES) await logs.createIndex(key);
+  await logs.insertMany(Array.from({ length: 300 }, (_, index) => {
+    const username = `user${index % 30}`;
+    const owner = index % 2 ? { user: { username } } : { username, companyId: `co-${index % 30}`, user: { username } };
+    return { ...owner, simulationKey: `key${index}`, pdbid: '1cx7', smiles: `C${index}`, timestamp: new Date(index * 1000) };
+  }));
+  for (const user of [{ username: 'user4', companyId: 'co-4' }, { username: 'user5' }]) {
+    const filter = buildTenantFilter(user);
+    const plans = {
+      history: logs.find(filter).sort({ timestamp: -1 }).limit(100),
+      repeatDock: logs.find({ ...filter, pdbid: '1cx7', smiles: 'C4' }),
+      oneRun: logs.find({ simulationKey: 'key4', ...filter }),
+    };
+    for (const [name, cursor] of Object.entries(plans)) {
+      const plan = await cursor.explain('executionStats');
+      assert.doesNotMatch(JSON.stringify(plan.queryPlanner.winningPlan), /COLLSCAN/, name);
+      assert.ok(plan.executionStats.totalDocsExamined <= (name === 'oneRun' ? 1 : 10), `${name} examined ${plan.executionStats.totalDocsExamined}`);
+    }
+  }
 });
 
 await client.close();
