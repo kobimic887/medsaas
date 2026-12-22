@@ -97,6 +97,8 @@ function dashboardBudget(route, label, limitKiB) {
 }
 const homeFiles = dashboardBudget('simulation', 'Home', 480);
 const historyFiles = dashboardBudget('controlpanel', 'History', 400);
+// These pages render plain elements; Material Tailwind alone is about 650 KiB.
+for (const route of ['paidplans', 'literature', 'deep-similarity', 'sar-explorer']) dashboardBudget(route, route, 400);
 for (const ext of ['js', 'wasm']) {
   const file = assets.find((name) => name.startsWith('RDKit_minimal-') && name.endsWith('.' + ext));
   check('RDKit ' + ext + ' is local, compressed and lazy', file && assets.includes(file + '.br')

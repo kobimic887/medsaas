@@ -1,15 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Card,
-  CardBody,
-  CardHeader,
-  Typography,
-  Button,
-  Input,
-  Spinner,
-  Alert,
-} from "@material-tailwind/react";
-import {
   AdjustmentsHorizontalIcon,
   BeakerIcon,
   MagnifyingGlassIcon,
@@ -22,7 +12,13 @@ import {
 // interceptor treats as a dead session and signs the user out.
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 
+import { FIELD_INPUT, FIELD_LABEL, Spinner } from "../../components/plainControls";
 import { downloadText, similarityCsv } from "../../utils/scientificDownloads";
+
+// Plain elements with the utility classes Material Tailwind would render, so this
+// page does not load that library.
+const TEXT_SMALL = "block antialiased font-sans text-sm leading-normal";
+const NOTICE = "relative flex w-full text-base px-4 py-4 rounded-lg";
 
 export function DeepSimilarity() {
   const [searchType, setSearchType] = useState("exact");
@@ -133,28 +129,24 @@ export function DeepSimilarity() {
 
   return (
     <div className="mx-auto w-full max-w-[1440px] py-2">
-      <Card shadow={false} className="w-full overflow-hidden rounded-2xl border border-blue-gray-100 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <CardHeader
-          floated={false}
-          shadow={false}
-          className="m-0 rounded-none border-b border-blue-gray-100 bg-white px-6 py-5 dark:border-slate-800 dark:bg-slate-900"
-        >
+      <div className="relative flex flex-col bg-clip-border text-gray-700 w-full overflow-hidden rounded-2xl border border-blue-gray-100 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="relative bg-clip-border overflow-hidden text-gray-700 rounded-none border-b border-blue-gray-100 bg-white px-6 py-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-start gap-4">
             <div className="mt-0.5 rounded-xl bg-brand-100 p-2.5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
               <BeakerIcon className="h-6 w-6" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <Typography variant="h5" color="blue-gray" className="text-xl font-semibold dark:text-slate-100">
+              <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold text-blue-gray-900 dark:text-slate-100">
                 Deep Similarity Search
-              </Typography>
-              <Typography variant="small" color="gray" className="mt-1 max-w-3xl font-normal leading-relaxed dark:text-slate-400">
+              </h5>
+              <p className="block antialiased font-sans text-sm font-normal leading-relaxed text-gray-700 mt-1 max-w-3xl dark:text-slate-400">
                 Search the molecular corpus by exact match, structural similarity, or substructure.
-              </Typography>
+              </p>
             </div>
           </div>
-        </CardHeader>
+        </div>
 
-        <CardBody className="space-y-5 p-5 sm:p-6">
+        <div className="space-y-5 p-5 sm:p-6">
           <div className="space-y-2">
             <label className="block">
               <span className="mb-1 block text-sm font-medium text-blue-gray-700 dark:text-slate-300">Dataset</span>
@@ -200,13 +192,16 @@ export function DeepSimilarity() {
             }}
           >
             <div className="min-w-0">
-              <Input
-                label="Search query (SMILES)"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                className="!border-blue-gray-200 dark:!border-slate-700"
-                labelProps={{ className: "dark:before:border-slate-700 dark:after:border-slate-700" }}
-              />
+              <div className="relative w-full min-w-[200px] h-10">
+                <input
+                  id="similarity-query"
+                  placeholder=" "
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  className={`${FIELD_INPUT} !border-blue-gray-200 dark:!border-slate-700`}
+                />
+                <label htmlFor="similarity-query" className={`${FIELD_LABEL} dark:before:border-slate-700 dark:after:border-slate-700`}>Search query (SMILES) </label>
+              </div>
             </div>
             <label className="flex min-h-11 flex-col justify-center rounded-lg border border-blue-gray-200 px-3 dark:border-slate-700">
               <span className="mb-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-blue-gray-500 dark:text-slate-500">
@@ -223,23 +218,23 @@ export function DeepSimilarity() {
                 <option value="substructure">Substructure</option>
               </select>
             </label>
-            <Button
+            <button
               type="submit"
               disabled={loading || !searchQuery.trim()}
-              className="flex min-h-11 items-center justify-center gap-2 bg-brand-500 px-6 text-white hover:bg-brand-600"
+              className="align-middle select-none font-sans font-bold text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none rounded-lg text-xs py-3 shadow-md shadow-gray-900/10 hover:shadow-lg hover:shadow-gray-900/20 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none flex min-h-11 items-center justify-center gap-2 bg-brand-500 px-6 text-white hover:bg-brand-600"
             >
-              {loading ? <Spinner className="h-4 w-4" /> : <MagnifyingGlassIcon className="h-4 w-4" />}
+              {loading ? <Spinner /> : <MagnifyingGlassIcon className="h-4 w-4" />}
               {loading ? "Searching" : "Search"}
-            </Button>
+            </button>
           </form>
 
           {searchType === "similarity" && (
             <section className="rounded-xl border border-blue-gray-100 bg-blue-gray-50/60 p-4 dark:border-slate-800 dark:bg-slate-950/50" aria-label="Similarity options">
               <div className="mb-3 flex items-center gap-2">
                 <AdjustmentsHorizontalIcon className="h-4 w-4 text-blue-gray-500 dark:text-slate-400" aria-hidden="true" />
-                <Typography variant="small" color="blue-gray" className="font-semibold dark:text-slate-200">
+                <p className={`${TEXT_SMALL} font-semibold text-blue-gray-900 dark:text-slate-200`}>
                   Similarity options
-                </Typography>
+                </p>
               </div>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_minmax(12rem,1fr)]">
                 <label className="block">
@@ -288,24 +283,28 @@ export function DeepSimilarity() {
             </section>
           )}
 
-          {error && <Alert color="red" className="border border-red-200 dark:border-red-900/60">{error}</Alert>}
+          {error && (
+            <div role="alert" className={`${NOTICE} bg-red-500 text-white border border-red-200 dark:border-red-900/60`}>
+              <div className="mr-12">{error}</div>
+            </div>
+          )}
 
           {searchStatus === "idle" && !loading && (
             <div className="rounded-xl border border-dashed border-blue-gray-200 bg-blue-gray-50/40 px-5 py-10 text-center dark:border-slate-700 dark:bg-slate-950/30">
               <SparklesIcon className="mx-auto h-8 w-8 text-blue-gray-400 dark:text-slate-500" aria-hidden="true" />
-              <Typography variant="h6" color="blue-gray" className="mt-3 dark:text-slate-200">Ready to search</Typography>
-              <Typography variant="small" color="gray" className="mt-1 dark:text-slate-400">
+              <h6 className="block antialiased tracking-normal font-sans text-base font-semibold leading-relaxed text-blue-gray-900 mt-3 dark:text-slate-200">Ready to search</h6>
+              <p className={`${TEXT_SMALL} font-light text-gray-700 mt-1 dark:text-slate-400`}>
                 Enter a valid SMILES query above to explore the corpus.
-              </Typography>
+              </p>
             </div>
           )}
 
           {searchStatus === "ok" && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-gray-100 pb-3 dark:border-slate-800">
-              <Typography variant="small" color="blue-gray" className="font-medium dark:text-slate-300">
+              <p className={`${TEXT_SMALL} font-medium text-blue-gray-900 dark:text-slate-300`}>
                 {results.length} result{results.length !== 1 ? "s" : ""}
-              </Typography>
-              <Typography variant="small" color="gray" className="dark:text-slate-500">{submitted.mode} · <span className="break-all">{submitted.query}</span></Typography>
+              </p>
+              <p className={`${TEXT_SMALL} font-light text-gray-700 dark:text-slate-500`}>{submitted.mode} · <span className="break-all">{submitted.query}</span></p>
               <button type="button" className="text-sm font-medium text-blue-700 dark:text-blue-300"
                 onClick={() => downloadText("similarity-results.csv", similarityCsv(results, submitted), "text/csv")}>
                 Download CSV
@@ -314,10 +313,12 @@ export function DeepSimilarity() {
           )}
 
           {searchStatus === "empty" && (
-            <Alert color="amber" className="border border-amber-200 dark:border-amber-900/60">
-              No matches for <span className="font-mono font-semibold">{submitted.query}</span>. The query parsed successfully, but nothing in the catalogue matched it.
-              {submitted.mode === "similarity" && " Try lowering the similarity threshold."}
-            </Alert>
+            <div role="alert" className={`${NOTICE} bg-amber-500 text-black border border-amber-200 dark:border-amber-900/60`}>
+              <div className="mr-12">
+                No matches for <span className="font-mono font-semibold">{submitted.query}</span>. The query parsed successfully, but nothing in the catalogue matched it.
+                {submitted.mode === "similarity" && " Try lowering the similarity threshold."}
+              </div>
+            </div>
           )}
 
           {results.length > 0 && (
@@ -325,9 +326,9 @@ export function DeepSimilarity() {
               {results.map((item, index) => (
                 <article key={`${item.molecule_id}-${index}`} className="min-w-0 rounded-xl border border-blue-gray-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/40">
                   <div className="flex items-start justify-between gap-3">
-                    <Typography variant="small" color="blue-gray" className="truncate font-semibold dark:text-slate-200">
+                    <p className={`${TEXT_SMALL} truncate font-semibold text-blue-gray-900 dark:text-slate-200`}>
                       {item.molecule_id || "Molecule"}
-                    </Typography>
+                    </p>
                     {item.similarity !== undefined && item.similarity !== null && (
                       <span className="shrink-0 rounded-full bg-brand-100 px-2.5 py-1 text-xs font-bold text-brand-800 dark:bg-brand-500/15 dark:text-brand-300">
                         {(item.similarity * 100).toFixed(1)}%
@@ -358,8 +359,8 @@ export function DeepSimilarity() {
               ))}
             </div>
           )}
-        </CardBody>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

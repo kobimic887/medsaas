@@ -53,7 +53,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   Preserve existing Stripe checkout for card clients. Ship `server/utils/orderAddresses.js`.
   Run `bun run test:compound-shop` and both Pyxis Admin suites.
   Home starts loading alongside the authenticated dashboard only on Home entry.
-  Keep Material Tailwind out of History and dashboard UI dependencies out of
+  Keep Material Tailwind out of History, Plans & Credits, Literature, Deep Similarity and
+  SAR Explorer (look-alike field and spinner: `client/src/components/plainControls.jsx`) and dashboard UI dependencies out of
   the shared startup bundle. Keep lightweight restore/handoff helpers in
   `client/src/utils/searchHistory.js` and `client/src/utils/sessionQueues.js`
   so shell/auth cleanup never eagerly imports React history UI or chemistry code.

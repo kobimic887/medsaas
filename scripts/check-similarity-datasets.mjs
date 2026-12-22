@@ -15,11 +15,11 @@ const build = await Bun.build({
   entrypoints: [resolve('client/src/pages/dashboard/deep-similarity.jsx')],
   target: 'bun',
   plugins: [{ name: 'component-adapters', setup(builder) {
-    builder.onResolve({ filter: /^(react(?:\/.*)?|@material-tailwind\/react|@heroicons\/react\/24\/outline|@\/utils\/constants)$/ }, args => ({ path: args.path, namespace: 'adapter' }));
+    builder.onResolve({ filter: /^(react(?:\/.*)?|@heroicons\/react\/24\/outline|@\/utils\/constants)$/ }, args => ({ path: args.path, namespace: 'adapter' }));
     builder.onLoad({ filter: /.*/, namespace: 'adapter' }, ({ path }) => ({ contents:
       path.startsWith('react') ? 'export const {useState,useRef,useEffect,createElement,jsx,jsxs,jsxDEV}=globalThis.__pickerHarness; export default globalThis.__pickerHarness;' :
       path.includes('constants') ? 'export const API_CONFIG={buildUrl:p=>p}; export const getAuthToken=()=>"test-token";' :
-      'export const Card="Card",CardBody="CardBody",CardHeader="CardHeader",Typography="Typography",Button="Button",Input="Input",Spinner="Spinner",Alert="Alert",AdjustmentsHorizontalIcon="Icon",BeakerIcon="Icon",MagnifyingGlassIcon="Icon",SparklesIcon="Icon";', loader: 'js' }));
+      'export const AdjustmentsHorizontalIcon="Icon",BeakerIcon="Icon",MagnifyingGlassIcon="Icon",SparklesIcon="Icon";', loader: 'js' }));
   } }],
 });
 assert.equal(build.success, true, String(build.logs));
@@ -41,7 +41,7 @@ try {
   assert.ok(nodes(tree).some(n => n.type === 'option' && n.props.value === '10'));
   picker().props.onChange({ target: { value: '10' } });
   tree = render();
-  find(tree, n => n.type === 'Input').props.onChange({ target: { value: 'C[NH3+]' } });
+  find(tree, n => n.props?.id === 'similarity-query').props.onChange({ target: { value: 'C[NH3+]' } });
   responder = async () => Response.json({ results: [] });
   for (const mode of ['exact', 'similarity', 'substructure']) {
     tree = render();
@@ -65,7 +65,7 @@ try {
   assert.equal(reuse.length, 1);
   const count = requests.length;
   reuse[0].props.onClick();
-  assert.equal(find(render(), n => n.type === 'Input').props.value, 'F/C=C/F');
+  assert.equal(find(render(), n => n.props?.id === 'similarity-query').props.value, 'F/C=C/F');
   assert.equal(requests.length, count);
   let download;
   globalThis.document = { body: { appendChild() {} }, createElement: () => ({ click() { download = fetchBlob(this.href); }, remove() {} }) };

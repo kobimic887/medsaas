@@ -1,5 +1,4 @@
 import React from "react";
-import { Card, CardHeader, CardBody, Typography, Chip } from "@material-tailwind/react";
 import { ArrowDownTrayIcon, ArrowTopRightOnSquareIcon } from "@heroicons/react/24/solid";
 import {
   SAR_EXPLORER_DIRECT_DOWNLOADS,
@@ -23,8 +22,13 @@ const FEATURES = [
   ["Built-in example and quick start", "A public COX-2 inhibitor set from ChEMBL and a short guide inside the program, so you can try everything before loading your own data."],
 ];
 
-const cardClass = "border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100";
-const mutedClass = "dark:text-slate-400";
+// Plain elements with the utility classes Material Tailwind would render, so this
+// page does not load that library.
+const cardClass = "relative flex flex-col bg-clip-border rounded-xl text-gray-700 border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100";
+const headerClass = "relative bg-clip-border mt-4 mx-4 overflow-hidden text-gray-700 rounded-none bg-white pb-2 dark:bg-slate-900";
+const mutedClass = "block antialiased font-sans text-sm font-light leading-normal text-gray-700 dark:text-slate-400";
+const finePrintClass = "block antialiased font-light text-gray-700 text-xs dark:text-slate-400";
+const itemTitleClass = "block antialiased font-sans text-sm leading-normal font-semibold text-blue-gray-900 dark:text-slate-100";
 
 export function SarExplorer() {
   // Read once on mount: the browser's platform does not change while the page is open.
@@ -44,45 +48,45 @@ export function SarExplorer() {
 
   return (
     <div className="mt-12 mb-8 flex flex-col gap-6">
-      <Card className={cardClass}>
-        <CardHeader floated={false} shadow={false} className="rounded-none bg-white pb-2 dark:bg-slate-900">
-          <Typography variant="h5" color="blue-gray" className="dark:text-slate-100">
+      <div className={cardClass}>
+        <div className={headerClass}>
+          <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-100">
             Pyxis SAR Explorer
-          </Typography>
-          <Typography variant="small" color="gray" className={`mt-1 ${mutedClass}`}>
+          </h5>
+          <p className={`mt-1 ${mutedClass}`}>
             A desktop program for scaffold and structure–activity analysis of your own compound
             tables. It runs on your computer: your structures and data are not uploaded, and no
             simulation credits are used.
-          </Typography>
-        </CardHeader>
-        <CardBody className="bg-white pt-4 dark:bg-slate-900">
+          </p>
+        </div>
+        <div className="p-6 pt-4 bg-white dark:bg-slate-900">
           <ul className="grid gap-3 sm:grid-cols-2">
             {FEATURES.map(([title, text]) => (
               <li key={title} className="rounded-lg border border-blue-gray-50 p-3 dark:border-slate-800">
-                <Typography variant="small" className="font-semibold text-blue-gray-900 dark:text-slate-100">
+                <p className={itemTitleClass}>
                   {title}
-                </Typography>
-                <Typography variant="small" color="gray" className={mutedClass}>
+                </p>
+                <p className={mutedClass}>
                   {text}
-                </Typography>
+                </p>
               </li>
             ))}
           </ul>
-        </CardBody>
-      </Card>
+        </div>
+      </div>
 
-      <Card className={cardClass}>
-        <CardHeader floated={false} shadow={false} className="rounded-none bg-white pb-2 dark:bg-slate-900">
-          <Typography variant="h6" color="blue-gray" className="dark:text-slate-100">
+      <div className={cardClass}>
+        <div className={headerClass}>
+          <h6 className="block antialiased tracking-normal font-sans text-base font-semibold leading-relaxed text-blue-gray-900 dark:text-slate-100">
             Download
-          </Typography>
-          <Typography variant="small" color="gray" className={`mt-1 ${mutedClass}`}>
+          </h6>
+          <p className={`mt-1 ${mutedClass}`}>
             {SAR_EXPLORER_DIRECT_DOWNLOADS
               ? "Each button downloads the newest installer for that system."
               : "Installers are published on the project's releases page. Each button opens that page; pick the file named below for your system."}
-          </Typography>
-        </CardHeader>
-        <CardBody className="bg-white pt-4 dark:bg-slate-900">
+          </p>
+        </div>
+        <div className="p-6 pt-4 bg-white dark:bg-slate-900">
           <ul className="grid gap-3 sm:grid-cols-2" data-testid="sar-explorer-installers">
             {SAR_EXPLORER_INSTALLERS.map((installer) => (
               <li
@@ -90,16 +94,18 @@ export function SarExplorer() {
                 className="flex flex-col gap-2 rounded-lg border border-blue-gray-50 p-3 dark:border-slate-800"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <Typography variant="small" className="font-semibold text-blue-gray-900 dark:text-slate-100">
+                  <p className={itemTitleClass}>
                     {installer.label}
-                  </Typography>
+                  </p>
                   {suggested === installer.id ? (
-                    <Chip size="sm" variant="ghost" value="Your system" className="cb-activity-chip" />
+                    <div className="relative grid items-center font-sans font-bold uppercase whitespace-nowrap select-none bg-gray-900/10 text-gray-900 py-1 px-2 text-xs rounded-md cb-activity-chip">
+                      <span>Your system</span>
+                    </div>
                   ) : null}
                 </div>
-                <Typography variant="small" color="gray" className={mutedClass}>
+                <p className={mutedClass}>
                   {installer.detail}
-                </Typography>
+                </p>
                 <a
                   href={sarExplorerDownloadUrl(installer)}
                   target="_blank"
@@ -109,26 +115,26 @@ export function SarExplorer() {
                   <ArrowDownTrayIcon className="h-4 w-4" aria-hidden="true" />
                   {SAR_EXPLORER_DIRECT_DOWNLOADS ? `Download for ${installer.label}` : `Get the ${installer.label} installer`}
                 </a>
-                <Typography variant="small" color="gray" className={`break-all font-mono text-xs ${mutedClass}`}>
+                <p className={`break-all font-mono ${finePrintClass}`}>
                   {installer.file}
-                </Typography>
-                <Typography variant="small" color="gray" className={`text-xs ${mutedClass}`}>
+                </p>
+                <p className={`font-sans ${finePrintClass}`}>
                   {installer.firstStart}
-                </Typography>
+                </p>
               </li>
             ))}
           </ul>
-        </CardBody>
-      </Card>
+        </div>
+      </div>
 
-      <Card className={cardClass}>
-        <CardBody className="bg-white dark:bg-slate-900">
-          <Typography variant="small" color="gray" className={mutedClass}>
+      <div className={cardClass}>
+        <div className="p-6 bg-white dark:bg-slate-900">
+          <p className={mutedClass}>
             Pyxis SAR Explorer is a modified version of DataWarrior (© Thomas Sander and Idorsia
             Pharmaceuticals Ltd.) and is free software under the GNU General Public License,
             version 3. Its complete source code, the list of what Pyxis changed, and a five-minute
             walk-through are in the project repository.
-          </Typography>
+          </p>
           <div className="mt-3 flex flex-wrap gap-4">
             <a
               href={SAR_EXPLORER_REPOSITORY_URL}
@@ -149,8 +155,8 @@ export function SarExplorer() {
               <ArrowTopRightOnSquareIcon className="h-4 w-4" aria-hidden="true" />
             </a>
           </div>
-        </CardBody>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }
