@@ -1,3 +1,5 @@
+import CompoundStructure from "@/components/CompoundStructure";
+import { copyToClipboard } from "@/utils/copyToClipboard";
 import React from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -7,7 +9,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { ClockIcon } from "@heroicons/react/24/solid";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { HISTORY_BATCH, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
+import { HISTORY_BATCH, historyMolecules, historySearchEntry, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
 import { LinkFragmentHistory } from "@/components/LinkFragmentHistory";
 import { SearchHistory } from "@/components/SearchHistory";
 import { queueSavedSearchRestore } from "@/utils/searchHistory";
@@ -193,6 +195,20 @@ function AdmetRow({ label, value }) {
   );
 }
 
+function CopySmiles({ text }) {
+  const [feedback, setFeedback] = React.useState("");
+  return (
+    <button type="button" aria-live="polite" onClick={async () => {
+      try {
+        await copyToClipboard(text);
+        setFeedback("Copied");
+      } catch {
+        setFeedback("Copy failed");
+      }
+    }}>{feedback || "Copy"}</button>
+  );
+}
+
 export function ControlPanel() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -236,9 +252,23 @@ export function ControlPanel() {
   const [logsError, setLogsError] = React.useState(null);
   const panelFetchControllerRef = React.useRef(null);
   
-  // Price popup state
-  const [showPricePopup, setShowPricePopup] = React.useState(false);
-  const [currentSmiles, setCurrentSmiles] = React.useState('');
+  const [choices, setChoices] = React.useState([]);
+  const [preview, setPreview] = React.useState(null);
+  const dialog = React.useRef(null);
+  const trigger = React.useRef(null);
+
+  function showMolecules(molecules, event) {
+    trigger.current = event.currentTarget;
+    setChoices(molecules);
+    setPreview(molecules.length === 1 ? 0 : null);
+    dialog.current.showModal();
+  }
+
+  function findMolecule(smiles) {
+    dialog.current.close();
+    queueSavedSearchRestore(historySearchEntry(smiles));
+    navigate("/dashboard/simulation");
+  }
   
   const admetRefreshTimerRef = React.useRef(null);
   const admetControllerRef = React.useRef(null);
@@ -366,13 +396,6 @@ export function ControlPanel() {
     anchor.download = `pyxis-simulations-${new Date().toISOString().slice(0, 10)}.csv`;
     anchor.click();
     URL.revokeObjectURL(url);
-  };
-
-  // Supplier catalog pricing is retired. Snapshot inventory and workbook
-  // estimates do not establish a verified purchase offer.
-  const fetchPriceData = (smiles) => {
-    setCurrentSmiles(smiles);
-    setShowPricePopup(true);
   };
 
   // Function to fetch ADMET data from API
@@ -592,6 +615,7 @@ export function ControlPanel() {
                   ) : (
                     visibleLogs.map((log, key) => {
                       const className = `py-3 px-5 ${key === visibleLogs.length - 1 ? "" : "border-b border-blue-gray-50"}`;
+                      const molecules = historyMolecules(log.smiles || log.SMILES);
                       const status = log.status || 'completed';
                       
                       return (
@@ -609,10 +633,16 @@ export function ControlPanel() {
                               {(log.pdbid || log.pdbId || 'N/A').toString().substring(0, 10)}
                             </p>
                           </td>
-                          <td className={className} title={decodeSmiles(log.smiles || log.SMILES || 'N/A')}>
-                            <p className="block antialiased font-mono text-xs font-medium text-blue-gray-600 dark:text-slate-300" style={{ fontSize: '12px', lineHeight: '1.3' }}>
-                              {decodeSmiles(log.smiles || log.SMILES || 'N/A').toString().substring(0, 15)}
-                            </p>
+                          <td className={className}>
+                            {molecules.length ? (
+                              <>
+                                <p className="max-w-[15ch] truncate font-mono text-xs" title={molecules.join(", ")}>{molecules.join(", ")}</p>
+                                <div className="flex gap-3 text-xs text-blue-700 dark:text-blue-200">
+                                  <CopySmiles key={molecules.join(",")} text={molecules.join("\n")} />
+                                  <button type="button" onClick={(event) => showMolecules(molecules, event)}>Preview</button>
+                                </div>
+                              </>
+                            ) : "—"}
                           </td>
                           <td className={className}>
                             <p className="block antialiased font-sans text-sm font-medium text-blue-gray-600 dark:text-slate-300">
@@ -635,20 +665,15 @@ export function ControlPanel() {
                             </button>
                           </td>
                           <td className={className}>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const smiles = log.smiles || log.SMILES || '';
-                                if (smiles) {
-                                  fetchPriceData(smiles);
-                                }
-                              }}
-                              disabled={!log.smiles && !log.SMILES}
-                              className={`${BUTTON_BASE} ${BUTTON_OUTLINED_BLUE} px-2 py-1 text-sm dark:border-blue-400 dark:text-blue-200`}
-                            >
-                              Show Price
-                            </button>
+                            {molecules.length > 0 && (
+                              <button type="button"
+                                onClick={(event) => molecules.length === 1 ? findMolecule(molecules[0]) : showMolecules(molecules, event)}
+                                title="Fill a Stock similarity search on Home. Choose Exact there when available."
+                                className={`${BUTTON_BASE} ${BUTTON_OUTLINED_BLUE} px-2 py-1 text-sm dark:border-blue-400 dark:text-blue-200`}
+                              >
+                                Find &amp; price
+                              </button>
+                            )}
                           </td>
                           <td className={className}>
                             <button
@@ -698,33 +723,32 @@ export function ControlPanel() {
           </div>
         </div>
 
-      {/* Price Popup Modal */}
-      {showPricePopup && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="mx-4 max-h-[80vh] w-full max-w-4xl overflow-auto rounded-lg bg-white shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30">
-            <div className="p-6">
-              <div className="flex justify-between items-center mb-4">
-                <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
-                  Price Information
-                </h5>
-                <CloseButton onClick={() => setShowPricePopup(false)} />
-              </div>
-              
-              <div className="mb-4">
-                <p className={TEXT_SMALL_MONO}>
-                  SMILES: {currentSmiles}
-                </p>
-              </div>
-
-              <Notice tone="blue">
-                Verified compound purchase offers are currently unavailable. Catalog amounts and workbook
-                estimates are reference information; they cannot be added to a basket or purchased.
-                Your simulation and docking results remain available.
-              </Notice>
-            </div>
-          </div>
+      <dialog ref={dialog} aria-labelledby="history-molecules"
+        className="m-auto max-h-[80vh] w-[min(32rem,92vw)] overflow-auto rounded-xl bg-white p-5 text-slate-900 backdrop:bg-black/50 dark:bg-slate-900 dark:text-white"
+        onClose={() => {
+          setChoices([]);
+          setPreview(null);
+          trigger.current?.focus();
+        }}>
+        <div className="flex items-center justify-between">
+          <h2 id="history-molecules" className="font-semibold">Run molecules</h2>
+          <button type="button" onClick={() => dialog.current.close()}>Close</button>
         </div>
-      )}
+        <p className="my-3 text-sm">Search fills in Stock similarity on Home. Choose Exact if available to check identity, then press Search.</p>
+        <ol className="divide-y">
+          {choices.map((smiles, index) => (
+            <li key={index} className="space-y-2 py-3">
+              <code className="break-all">{smiles}</code>
+              <div className="flex gap-4 text-sm text-blue-700 dark:text-blue-200">
+                <CopySmiles text={smiles} />
+                <button type="button" onClick={() => setPreview(index)}>Preview</button>
+                <button type="button" onClick={() => findMolecule(smiles)}>Search</button>
+              </div>
+              {preview === index && <CompoundStructure smiles={smiles} code={smiles} />}
+            </li>
+          ))}
+        </ol>
+      </dialog>
 
       {/* ADMET Popup Modal */}
       {showAdmetPopup && (

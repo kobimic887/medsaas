@@ -21,8 +21,8 @@ const emptyResponseFallbacks = (
 ).length;
 
 const checks = [
-  ['Control Panel pricing explains unavailable offers without supplier calls or basket writes',
-    controlPanel.includes('Verified compound purchase offers are currently unavailable.')
+  ['History refills Home without supplier calls or basket writes',
+    !controlPanel.includes('Verified compound purchase offers are currently unavailable.')
     && !controlPanel.includes('/asinex/') && !controlPanel.includes('const addToCart')],
   ['Molstar never requests retired supplier prices or invents a price',
     !molstar.includes('/mol-price/search') && !/price(?:1|2|5|10)mg:.*100/.test(molstar)],
@@ -62,12 +62,28 @@ const { workbookPacksForRow } = await import(
   pathToFileURL(path.join(root, 'client/src/utils/compoundPriceGuide.js')).href
 );
 {
-  const body = controlPanel.split('const fetchPriceData = (smiles) => {')[1].split('\n  };')[0];
-  const state = {};
-  new Function('setCurrentSmiles', 'setShowPricePopup', 'smiles', body)(
-    (value) => { state.smiles = value; }, (value) => { state.open = value; }, 'CCO',
+  const { historyMolecules, historySearchEntry } = await import('../client/src/utils/simulationHistory.js');
+  const { queueSavedSearchRestore, takeQueuedSavedSearch } = await import('../client/src/utils/searchHistory.js');
+  const home = await import('../client/src/utils/ownedSearch.js');
+  for (const [input, expected] of [
+    ['N%23C%2C%5BNH4%2B%5D', ['N#C', '[NH4+]']],
+    [[' CCO ', 'C%23N', null], ['CCO', 'C#N']],
+    ['CCO, CCN', ['CCO', 'CCN']], ['C%10CC%10', ['C%10CC%10']],
+    ['', []], [null, []], ['N/A', []], ['CC%ZZ', []], ['garbage', []], [{}, []],
+  ]) {
+    checks.push([`History normalizes ${JSON.stringify(input)}`, JSON.stringify(historyMolecules(input)) === JSON.stringify(expected)]);
+  }
+  const body = controlPanel.split('function findMolecule(smiles) {')[1].split('\n  }')[0];
+  let destination;
+  new Function('dialog', 'queueSavedSearchRestore', 'historySearchEntry', 'navigate', 'smiles', body)(
+    { current: { close() {} } }, queueSavedSearchRestore, historySearchEntry, (path) => { destination = path; }, 'N#C',
   );
-  checks.push(['Show Price opens the unavailable-offers explanation for the requested structure', state.open === true && state.smiles === 'CCO']);
+  const entry = takeQueuedSavedSearch();
+  checks.push(['History queues one Home-compatible Stock query without running it',
+    destination === '/dashboard/simulation' && entry.source === 'stock' && entry.mode === 'similarity'
+    && home.OWNED_SEARCH_MODES.some(({ value }) => value === entry.mode)
+    && JSON.stringify(home.parseSearchQueries(entry.queries.join('\n'), entry.mode)) === '["N#C"]'
+    && takeQueuedSavedSearch() === null]);
   const viewerBody = molstar.split('const fetchAllMoleculePrices = async () => {')[1].split('\n  };')[0];
   let prices = { CCO: { price1mg: 100 } };
   new Function('viewerClearedRef', 'setMoleculePrices', viewerBody)(

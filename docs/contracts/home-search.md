@@ -9,6 +9,11 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   existing URLs for saved links. Use the current labels in user-facing navigation.
   History loads simulation logs independently of the activity feed. Filter the
   latest 500 before rendering batches of 25. CSV includes all matches.
+  Find & price queues one molecule for Home and never runs a search. Use Stock
+  similarity because restoring unsupported Exact disables Search. Users can
+  select Exact when available. Similarity does not establish identity or price.
+  Let users choose a batch member, copy full SMILES and preview on demand.
+  Missing or unreadable structures have no actions.
 - Simulation sources (catalog, stock, macrocycles, open compounds), pricing and
   checkout: read [the search/checkout contract](../../.agents/skills/pyxis-feature-slice/references/search-and-checkout.md)
   before changing these flows. Stock/RPX/VPX purchase through signed Pyxis offers
