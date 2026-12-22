@@ -1,6 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 
+import { generatedRows, smilesFile } from "../../utils/generatedMolecules";
+import { downloadText } from "../../utils/scientificDownloads";
+import { copyToClipboard } from "../../utils/copyToClipboard";
+
+function CopySmiles({ smiles }) {
+  const [message, setMessage] = useState("");
+  return (
+    <div className="mt-1 text-xs">
+      <button type="button" className="font-medium text-blue-700 dark:text-blue-300" onClick={async () => {
+        try {
+          await copyToClipboard(smiles);
+          setMessage("Copied");
+        } catch {
+          setMessage("Select the SMILES above and copy manually.");
+        }
+      }}>Copy SMILES</button>
+      <span role="status" className="ml-2">{message}</span>
+    </div>
+  );
+}
+
 const showStructurePreviewFallback = (event, smiles) => {
   const image = event.currentTarget;
   if (!image.dataset.fallbackAttempted) {
@@ -58,39 +79,7 @@ const GenerateMolecules = () => {
         );
       }
 
-      // Normalize results into an array of SMILES strings when possible
-      let molecules = [];
-      if (Array.isArray(data)) {
-        molecules = data;
-      } else if (data?.molecules && Array.isArray(data.molecules)) {
-        molecules = data.molecules;
-      } else if (data?.molecules && typeof data.molecules === 'string') {
-        try {
-          const parsed = JSON.parse(data.molecules);
-          if (Array.isArray(parsed)) molecules = parsed;
-        } catch (_e) {
-          // keep as string fallback
-          molecules = [data.molecules];
-        }
-      } else if (data?.results && Array.isArray(data.results)) {
-        molecules = data.results;
-      } else if (data?.results && typeof data.results === 'string') {
-        try {
-          const parsed = JSON.parse(data.results);
-          if (Array.isArray(parsed)) molecules = parsed;
-        } catch (_e) {
-          molecules = [data.results];
-        }
-      } else if (data?.smiles) {
-        molecules = Array.isArray(data.smiles) ? data.smiles : [data.smiles];
-      } else if (typeof data === "string") {
-        molecules = [data];
-      } else {
-        // Fallback: stringify full response
-        molecules = [JSON.stringify(data)];
-      }
-
-      setResults(molecules);
+      if (!controller.signal.aborted) setResults(generatedRows(data));
     } catch (err) {
       if (err.name === "AbortError") return;
       setError(err.message);
@@ -213,25 +202,30 @@ const GenerateMolecules = () => {
           )}
 
           <div className="overflow-x-auto">
-            {results && results.length > 0 && (typeof results[0] === 'object' && (results[0].sample || results[0].smiles || results[0].score !== undefined)) ? (
+            {results?.length > 0 && (
+              <>
+                {results.some(row => row.smiles) && (
+                  <button type="button" className="mb-3 text-sm font-medium text-blue-700 dark:text-blue-300"
+                    onClick={() => downloadText("generated.smi", smilesFile(results))}>
+                    Download SMILES (.smi) · {results.filter(row => row.smiles).length} of {results.length}
+                  </button>
+                )}
               <table className="min-w-full divide-y divide-gray-200 dark:divide-slate-700">
                 <thead className="bg-gray-50 dark:bg-slate-800">
                   <tr>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-slate-400">Structure</th>
-                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-slate-400">Score</th>  
-                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-slate-400">SMILES</th>                 
+                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-slate-400">Score</th>
+                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-slate-400">SMILES</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 bg-white dark:divide-slate-700 dark:bg-slate-900">
-                  {results.map((item, idx) => {
-                    const smilesStr = (item && (item.sample || item.smiles)) || (typeof item === 'string' ? item : JSON.stringify(item));
-                    const score = item && (item.score ?? item.scoring ?? item.value);
+                  {results.map(({ smiles: smilesStr, score }, idx) => {
                     const imgUrl = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesStr)}/PNG?record_type=2d&image_size=200x150`;
                     return (
                       <tr key={`row-${idx}`}>
                         <td className="px-4 py-3 align-top">
-                          <div className="overflow-hidden rounded border border-gray-300 bg-white dark:border-slate-700 dark:bg-slate-800" style={{ width: '200px', height: '150px' }}>
-                            <img
+                          {smilesStr ? <div className="overflow-hidden rounded border border-gray-300 bg-white dark:border-slate-700 dark:bg-slate-800" style={{ width: '200px', height: '150px' }}>
+                            <img loading="lazy"
                               src={imgUrl}
                               alt={`Generated molecule ${idx + 1} structure`}
                               style={{ width: '100%', height: '100%', objectFit: 'contain' }}
@@ -243,41 +237,18 @@ const GenerateMolecules = () => {
                                 <div className="text-xs mt-1">Service Unavailable</div>
                               </div>
                             </div>
-                          </div>
+                          </div> : "No structure"}
                         </td>
-                        <td className="px-4 py-3 align-top tabular-nums">{score !== undefined && score !== null ? Number(score).toFixed(4) : '-'}</td>                
-                        <td className="px-4 py-3 align-top break-words" style={{maxWidth: '40%'}}>{smilesStr}</td>
+                        <td className="px-4 py-3 align-top tabular-nums">{score !== null ? score.toFixed(4) : '-'}</td>
+                        <td className="px-4 py-3 align-top break-words" style={{maxWidth: '40%'}}>{smilesStr || "SMILES unavailable"}
+                          {smilesStr && <CopySmiles smiles={smilesStr} />}
+                        </td>
                       </tr>
                     )
                   })}
                 </tbody>
               </table>
-            ) : (
-              <div className="space-y-3">
-                {results && results.map((smi, idx) => {
-                  const smilesStr = typeof smi === 'string' ? smi : (smi.smiles || JSON.stringify(smi));
-                  const imgUrl = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesStr)}/PNG?record_type=2d&image_size=200x150`;
-                  return (
-                    <div key={`${idx}-${smilesStr}`} className="flex items-center gap-3 rounded border p-2 dark:border-slate-700">
-                      <div className="overflow-hidden rounded border border-gray-300 bg-white dark:border-slate-700 dark:bg-slate-800" style={{ width: '200px', height: '150px' }}>
-                        <img
-                          src={imgUrl}
-                          alt={`Generated molecule ${idx + 1} structure`}
-                          style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                          onError={(event) => showStructurePreviewFallback(event, smilesStr)}
-                        />
-                        <div className="flex items-center justify-center bg-gray-50 text-gray-500 text-sm w-full h-full" style={{ display: 'none' }}>
-                          <div className="text-center">
-                            <div>Structure Preview</div>
-                            <div className="text-xs mt-1">Service Unavailable</div>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-sm break-words">{smilesStr}</div>
-                    </div>
-                  )
-                })}
-              </div>
+              </>
             )}
           </div>
         </div>

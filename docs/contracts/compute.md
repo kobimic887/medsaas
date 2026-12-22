@@ -90,3 +90,6 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   production/staging generation locations. Update built browser artifacts and
   cache identities along with source. The nginx default of 60 seconds cuts off
   valid jobs before the API can answer.
+
+- MOLMIM shows missing structures explicitly. Its local .smi download includes
+  only returned SMILES in result order, preserving duplicates and stereochemistry.
