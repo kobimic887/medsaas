@@ -120,14 +120,17 @@ const checks = [
   ['a download or file Molstar could not read is never reported as loaded',
     await (async () => {
       const source = frame.slice(frame.indexOf('async function requireNewStructure'), frame.indexOf('// RCSB entry: prefer'));
-      const structures = [];
+      const structure = (ref) => ({ cell: { transform: { ref } } });
+      const structures = [structure('old')];
       const viewer = { plugin: { managers: { structure: { hierarchy: { current: { structures } } } } } };
       const requireNew = new Function('viewer', `${source}; return requireNewStructure;`)(viewer);
       const swallowed = await requireNew(async () => {}).then(() => false, () => true);
-      const loaded = await requireNew(async () => { structures.push({}); }).then(() => true, () => false);
-      return swallowed && loaded;
+      const loaded = await requireNew(async () => { structures.push(structure('new')); }).then(() => true, () => false);
+      // A clear that finishes during the load removes the old one; the count stays the same.
+      const replaced = await requireNew(async () => { structures.splice(0, 2, structure('later')); }).then(() => true, () => false);
+      return swallowed && loaded && replaced;
     })()
-      && (frame.match(/requireNewStructure\(\(\) =>/g) || []).length === 5],
+      && (frame.match(/requireNewStructure\(\(\) =>/g) || []).length === 9],
   ['simulation handoff stores the legacy reduced SDF URL',
     simulation.includes('const sdfUrl = API_CONFIG.buildApiUrl(`/sanitizedminimalsdf/')
       && simulation.includes("simResult.simulationKey}")
