@@ -430,7 +430,7 @@
 
 .cb-hero-subtitle {
   font-size: clamp(1rem, 2vw, 1.2rem);
-  color: #648b85;
+  color: #bccfcb;
   max-width: 620px;
   margin: 0 auto 2rem;
   line-height: 1.7;
@@ -458,7 +458,7 @@
 .cb-stat-label {
   display: block;
   font-size: 0.8rem;
-  color: #456f68;
+  color: #93aeaa;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
@@ -489,6 +489,11 @@
   box-shadow: 0 0 40px rgba(180,178,57,0.4);
   color: #fff;
   text-decoration: none;
+}
+.cb-btn-primary:focus-visible,
+.cb-btn-ghost:focus-visible {
+  outline: 2px solid var(--cb-purple);
+  outline-offset: 3px;
 }
 .cb-btn-ghost {
   display: inline-flex;
@@ -535,7 +540,7 @@
   margin-bottom: 0.5rem;
 }
 .cb-section-subtitle {
-  color: #456f68;
+  color: #93aeaa;
   font-size: 1.05rem;
   max-width: 540px;
   margin: 0 auto;
@@ -698,17 +703,32 @@
 /* When the landing page is active inside the main layout, override the
    light background so our dark landing page shines.                       */
 .cb-landing {
-  margin: -1rem; /* counteract the p-4 from mainpage layout */
+  margin: 0;
 }
 
 /* ═══════════════════════════════ RESPONSIVE ═════════════════════════════ */
 @media (max-width: 768px) {
-  .cb-hero { padding: 4rem 1rem 3rem; min-height: auto; }
+  .cb-hero { padding: 5.5rem 1rem 3rem; min-height: auto; }
   .cb-hero-stats { gap: 1.25rem; }
+  .cb-stat-divider { display: none; }
   .cb-stat-number { font-size: 1.5rem; }
   .cb-section { padding: 3rem 1rem; }
   .cb-showcase-inner { min-height: 240px; padding: 1.5rem; }
   .cb-molecule-cell { width: 56px; height: 56px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .cb-orb,
+  .cb-btn-primary,
+  .cb-auth-submit,
+  .cb-molecule-cell {
+    animation: none;
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -826,7 +846,18 @@
   background: rgb(180 178 57 / 0.12);
   border-color: rgb(180 178 57 / 0.8);
 }
+.cb-auth-demo-btn:focus-visible {
+  outline: 2px solid var(--cb-purple);
+  outline-offset: 2px;
+}
 .cb-auth-demo-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.cb-auth-demo-note {
+  margin: 0;
+  text-align: center;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: #93aeaa;
+}
 
 /* The real wordmark. Its viewBox is 211x40, so height drives the size and width
    follows; 2.25rem matches the optical weight the text logo above had at 1.75rem.
@@ -869,8 +900,9 @@
   margin: 0 0 0.4rem;
 }
 .cb-auth-subtitle {
-  color: #456f68;
+  color: #93aeaa;
   font-size: 0.9rem;
+  line-height: 1.5;
   margin: 0;
 }
 
@@ -887,14 +919,25 @@
 .cb-auth-label {
   font-size: 0.8rem;
   font-weight: 600;
-  color: #648b85;
+  color: #bccfcb;
   letter-spacing: 0.02em;
+}
+.cb-auth-help {
+  margin: 0.2rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: #93aeaa;
+}
+.cb-auth-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 .cb-auth-input {
   width: 100%;
   padding: 0.7rem 0.9rem;
   border-radius: 0.65rem;
-  border: 1px solid rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.12);
   background: rgba(255,255,255,0.04);
   color: #dde8e6;
   font-size: 0.9rem;
@@ -902,12 +945,58 @@
   outline: none;
   transition: border-color 0.25s, box-shadow 0.25s;
 }
+.cb-auth-input-with-toggle {
+  padding-right: 4rem;
+}
 .cb-auth-input::placeholder {
-  color: #325852;
+  color: #648b85;
 }
 .cb-auth-input:focus {
   border-color: var(--cb-purple);
   box-shadow: 0 0 0 3px rgba(180,178,57,0.12);
+}
+.cb-auth-password-toggle {
+  position: absolute;
+  right: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: #bccfcb;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+.cb-auth-password-toggle:hover {
+  color: #f0f5f4;
+  background: rgba(255,255,255,0.08);
+}
+.cb-auth-password-toggle:focus-visible {
+  outline: 2px solid var(--cb-purple);
+  outline-offset: 2px;
+}
+.cb-password-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  font-size: 0.75rem;
+}
+.cb-password-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: #93aeaa;
+}
+.cb-password-rule-met {
+  color: #a1c883;
+}
+.cb-auth-details {
+  border-top: 1px solid rgba(255,255,255,0.08);
+  padding-top: 0.75rem;
 }
 
 .cb-auth-submit {
@@ -931,6 +1020,10 @@
   transform: translateY(-1px);
   box-shadow: 0 0 30px rgba(180,178,57,0.35);
 }
+.cb-auth-submit:focus-visible {
+  outline: 2px solid var(--cb-purple);
+  outline-offset: 2px;
+}
 .cb-auth-submit:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -943,9 +1036,20 @@
   gap: 0.5rem;
   padding: 0.65rem 0.9rem;
   border-radius: 0.65rem;
-  background: rgba(239,68,68,0.1);
-  border: 1px solid rgba(239,68,68,0.2);
-  color: #fca5a5;
+  background: rgba(239,68,68,0.12);
+  border: 1px solid rgba(239,68,68,0.28);
+  color: #fecaca;
+  font-size: 0.85rem;
+}
+.cb-auth-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: 0.65rem;
+  background: rgba(106,157,69,0.16);
+  border: 1px solid rgba(161,200,131,0.35);
+  color: #e0edd6;
   font-size: 0.85rem;
 }
 .cb-auth-success {
@@ -967,24 +1071,30 @@
   text-align: center;
 }
 .cb-auth-link {
-  color: var(--cb-purple);
+  color: #dcdc7f;
   text-decoration: none;
   font-weight: 500;
+  border-radius: 0.25rem;
   transition: color 0.2s;
 }
 .cb-auth-link:hover {
-  color: #cbcb56;
+  color: #f5f5d6;
+  text-decoration: underline;
+}
+.cb-auth-link:focus-visible {
+  outline: 2px solid var(--cb-purple);
+  outline-offset: 2px;
 }
 
 .cb-auth-back {
   margin-top: 1.5rem;
-  font-size: 0.8rem;
-  color: #325852;
+  font-size: 0.82rem;
+  color: #93aeaa;
   text-decoration: none;
   transition: color 0.2s;
 }
 .cb-auth-back:hover {
-  color: #648b85;
+  color: #dde8e6;
 }
 
 .cb-auth-checkbox {

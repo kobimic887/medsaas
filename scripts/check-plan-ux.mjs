@@ -15,6 +15,17 @@ const checks = [
   ['retired 14-day trial claim is absent', !marketing.includes('14-day')],
   ['marketing sends signed-in users to the real plans route', marketing.includes("signedIn ? '/dashboard/paid-plans' : '/auth/sign-up'")],
   ['dashboard checkout requests abort on route exit', dashboard.includes('requestControllerRef.current?.abort()')],
+  ['dashboard plan requests enforce a hard timeout and surface balance/trial state',
+    dashboard.includes('PLANS_FETCH_TIMEOUT_MS')
+    && dashboard.includes('Request timed out. Please try again.')
+    && dashboard.includes('Current balance:')
+    && dashboard.includes('syncUser({ ...user, simulationTokens: nextCredits }, token)')
+    && dashboard.includes('Trial claimed')
+    && dashboard.includes('Opens Stripe Checkout')],
+  ['marketing plans page avoids nested main landmarks and invalid Tailwind -950 shades',
+    !marketing.includes('<main ')
+    && !marketing.includes('-950/')
+    && marketing.includes('formatPerCredit')],
   ['checkout return parameters are removed after display', dashboard.includes("urlParams.delete('session_id')")],
   ['only the selected plan shows a progress state', dashboard.includes('loadingPlan === plan.name')],
   ['plan buttons have plan-specific accessible names', /aria-label=\{plan\.name.*Purchase.*plan\.name.*credit pack/s.test(dashboard)],

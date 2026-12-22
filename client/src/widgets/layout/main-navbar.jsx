@@ -1,6 +1,5 @@
 import { useLocation, Link } from "react-router-dom";
 import {
-  IconButton,
   Menu,
   MenuHandler,
   MenuList,
@@ -9,22 +8,38 @@ import {
 import {
   UserCircleIcon,
   Bars3Icon,
+  XMarkIcon,
   MoonIcon,
   SunIcon,
 } from "@heroicons/react/24/solid";
 import { useAuth } from "@/context/auth";
 import { getPlatformName } from "@/config/branding";
 import { useThemeMode } from "@/context/theme";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export function MainNavbar() {
   const { pathname } = useLocation();
-  const [_layout, page] =  pathname.split("/").filter((el) => el !== "");
+  const [_layout, page] = pathname.split("/").filter((el) => el !== "");
   const { isLoggedIn, logout, user, isAdmin } = useAuth();
   const { isDark, toggleTheme } = useThemeMode();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isLandingPage = page === "mainHome";
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mobileOpen]);
 
   const navLinks = [
     { label: "Home", to: "/main/mainHome" },
@@ -35,8 +50,12 @@ export function MainNavbar() {
     { label: "Contact", to: "/main/contact-us" },
   ];
 
+  const focusRing =
+    "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500";
+
   return (
     <nav
+      aria-label="Main navigation"
       className={`w-full z-50 transition-all duration-300 ${
         isLandingPage
           ? "fixed top-0 left-0 bg-[#0a0a0f]/80 backdrop-blur-lg border-b border-white/5"
@@ -44,11 +63,14 @@ export function MainNavbar() {
       }`}
       style={{ fontFamily: "'Inter', sans-serif" }}
     >
-      <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
         {/* Brand */}
-        <Link to="/main/mainHome" className="flex items-center gap-2 no-underline">
+        <Link
+          to="/main/mainHome"
+          className={`flex min-w-0 items-center gap-2 rounded-lg no-underline ${focusRing}`}
+        >
           <span
-            className="text-2xl font-extrabold tracking-tight"
+            className="truncate text-xl font-extrabold tracking-tight sm:text-2xl"
             style={{
               fontFamily: "'Outfit', sans-serif",
               // Pyxis citron into the brand's teal. These were the retired product's
@@ -67,7 +89,7 @@ export function MainNavbar() {
             {getPlatformName()}
           </span>
           <span
-            className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+            className={`shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${
               isLandingPage
                 ? "bg-brand-500/15 text-brand-300 border border-brand-500/20"
                 : "bg-brand-50 text-brand-700 dark:border dark:border-brand-500/30 dark:bg-brand-900/50 dark:text-brand-200"
@@ -86,7 +108,7 @@ export function MainNavbar() {
                 key={to}
                 to={to}
                 aria-current={isActive ? "page" : undefined}
-                className={`rounded-lg px-3 py-2 text-sm font-medium no-underline transition-colors ${
+                className={`rounded-lg px-3 py-2 text-sm font-medium no-underline transition-colors ${focusRing} ${
                   isLandingPage
                     ? isActive
                       ? "bg-white/10 text-white"
@@ -103,44 +125,44 @@ export function MainNavbar() {
         </div>
 
         {/* Right Side */}
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
             title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-            className={`grid h-10 w-10 place-items-center rounded-lg transition-colors ${
+            className={`grid h-10 w-10 place-items-center rounded-lg transition-colors ${focusRing} ${
               isLandingPage
                 ? "text-gray-300 hover:bg-white/5 hover:text-white"
                 : "text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             }`}
             onClick={toggleTheme}
           >
-            {isDark ? <SunIcon className="h-5 w-5" /> : <MoonIcon className="h-5 w-5" />}
+            {isDark ? <SunIcon className="h-5 w-5" aria-hidden="true" /> : <MoonIcon className="h-5 w-5" aria-hidden="true" />}
           </button>
           {isLoggedIn() ? (
             <Menu>
               <MenuHandler>
                 <button
                   type="button"
-                  className={`hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  className={`hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${focusRing} ${
                     isLandingPage
                       ? "text-gray-300 hover:text-white hover:bg-white/5"
                       : "text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                   }`}
                 >
-                  <UserCircleIcon className="h-5 w-5" />
-                  {user?.email || "User"}
+                  <UserCircleIcon className="h-5 w-5" aria-hidden="true" />
+                  <span className="max-w-[14rem] truncate">{user?.email || user?.username || "Account"}</span>
                 </button>
               </MenuHandler>
               <MenuList className="bg-white dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-                <MenuItem className="dark:hover:bg-slate-800">
-                  <Link to="/dashboard/simulation" className="w-full">
+                <MenuItem className="p-0 dark:hover:bg-slate-800">
+                  <Link to="/dashboard/simulation" className="block w-full px-3 py-2 text-inherit no-underline">
                     Dashboard
                   </Link>
                 </MenuItem>
                 {isAdmin() && (
-                  <MenuItem className="dark:hover:bg-slate-800">
-                    <Link to="/dashboard/company-admin" className="w-full">
+                  <MenuItem className="p-0 dark:hover:bg-slate-800">
+                    <Link to="/dashboard/company-admin" className="block w-full px-3 py-2 text-inherit no-underline">
                       Admin Panel
                     </Link>
                   </MenuItem>
@@ -149,25 +171,30 @@ export function MainNavbar() {
               </MenuList>
             </Menu>
           ) : (
-            <Link to="/auth/sign-in" className="no-underline">
-              <button
-                type="button"
-                className={`hidden xl:flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold transition-all ${
+            <>
+              <Link
+                to="/auth/sign-in"
+                className={`hidden xl:inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold no-underline transition-all ${focusRing} ${
                   isLandingPage
                     ? "bg-gradient-to-r from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-500/25 hover:shadow-brand-500/40"
                     : "bg-blue-600 text-white hover:bg-blue-700 dark:bg-brand-500 dark:hover:bg-brand-400"
                 }`}
               >
                 Sign In
-              </button>
-              <IconButton
-                variant="text"
-                color="blue-gray"
-                className="grid dark:text-slate-300 xl:hidden"
+              </Link>
+              <Link
+                to="/auth/sign-in"
+                aria-label="Sign in"
+                title="Sign in"
+                className={`grid h-10 w-10 place-items-center rounded-lg no-underline transition-colors xl:hidden ${focusRing} ${
+                  isLandingPage
+                    ? "text-gray-300 hover:bg-white/5 hover:text-white"
+                    : "text-blue-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                }`}
               >
-                <UserCircleIcon className={`h-5 w-5 ${isLandingPage ? "text-gray-300" : "text-blue-gray-500 dark:text-slate-300"}`} />
-              </IconButton>
-            </Link>
+                <UserCircleIcon className="h-5 w-5" aria-hidden="true" />
+              </Link>
+            </>
           )}
 
           {/* Mobile Menu Toggle */}
@@ -176,12 +203,12 @@ export function MainNavbar() {
             aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileOpen}
             aria-controls="main-mobile-navigation"
-            className={`xl:hidden p-2 rounded-lg transition-colors ${
-              isLandingPage ? "text-gray-300 hover:bg-white/5" : "text-gray-600 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            className={`xl:hidden grid h-10 w-10 place-items-center rounded-lg transition-colors ${focusRing} ${
+              isLandingPage ? "text-gray-300 hover:bg-white/5 hover:text-white" : "text-gray-600 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-800"
             }`}
             onClick={() => setMobileOpen(!mobileOpen)}
           >
-            <Bars3Icon className="h-6 w-6" />
+            {mobileOpen ? <XMarkIcon className="h-6 w-6" aria-hidden="true" /> : <Bars3Icon className="h-6 w-6" aria-hidden="true" />}
           </button>
         </div>
       </div>
@@ -199,7 +226,7 @@ export function MainNavbar() {
                 to={to}
                 onClick={() => setMobileOpen(false)}
                 aria-current={isActive ? "page" : undefined}
-                className={`block rounded-lg px-3 py-2 text-sm font-medium no-underline transition-colors ${
+                className={`block rounded-lg px-3 py-2 text-sm font-medium no-underline transition-colors ${focusRing} ${
                     isLandingPage
                       ? isActive
                         ? "bg-white/10 text-white"
@@ -218,7 +245,7 @@ export function MainNavbar() {
               <Link
                 to="/dashboard/simulation"
                 onClick={() => setMobileOpen(false)}
-                className={`block rounded-lg px-3 py-2 text-sm font-semibold no-underline ${
+                className={`block rounded-lg px-3 py-2 text-sm font-semibold no-underline ${focusRing} ${
                   isLandingPage ? "text-brand-300" : "text-brand-700 dark:text-brand-300"
                 }`}
               >
@@ -228,7 +255,7 @@ export function MainNavbar() {
                 <Link
                   to="/dashboard/company-admin"
                   onClick={() => setMobileOpen(false)}
-                  className={`block rounded-lg px-3 py-2 text-sm font-semibold no-underline ${
+                  className={`block rounded-lg px-3 py-2 text-sm font-semibold no-underline ${focusRing} ${
                     isLandingPage ? "text-brand-300" : "text-brand-700 dark:text-brand-300"
                   }`}
                 >
@@ -237,8 +264,8 @@ export function MainNavbar() {
               )}
               <button
                 type="button"
-                className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${
-                  isLandingPage ? "text-gray-300" : "text-gray-600 dark:text-slate-300"
+                className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${focusRing} ${
+                  isLandingPage ? "text-gray-300 hover:bg-white/5" : "text-gray-600 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
                 onClick={() => {
                   setMobileOpen(false);
@@ -252,10 +279,11 @@ export function MainNavbar() {
             <Link
               to="/auth/sign-in"
               onClick={() => setMobileOpen(false)}
-              className={`block rounded-lg px-3 py-2 text-sm font-semibold no-underline ${
+              className={`block rounded-lg px-3 py-2 text-sm font-semibold no-underline ${focusRing} ${
                 isLandingPage ? "text-brand-300" : "text-blue-600 dark:text-brand-300"
-              }`}>
-                Sign In
+              }`}
+            >
+              Sign In
             </Link>
           )}
         </div>
