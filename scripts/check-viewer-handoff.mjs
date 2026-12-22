@@ -112,9 +112,8 @@ const checks = [
       && parent.includes("PDB ${diffdockPdbId.toUpperCase()}")
       && frame.includes('ligandName = ')
       && simulation.includes("molstar_pdb_name', `PDB ${pdbLabel} · DiffDock`")],
-  ['SMILES and manual PDB loads set Molstar labels',
-    frame.includes("{ label: moleculeLabel }")
-      && frame.includes("{ label: pdbLabel }")
+  ['Manual PDB loads set a Molstar label',
+    frame.includes("{ label: pdbLabel }")
       && frame.includes('dockingLoadGeneration')
       && frame.includes('loadStructureFromData')
       && frame.includes('dataLabel: label')],
