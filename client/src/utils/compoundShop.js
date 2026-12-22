@@ -67,6 +67,49 @@ export function addShopPack(items, offer, amountMg) {
   if (quantity > 10) throw new Error('Choose at most 10 packs per item.');
   return items.map((entry, index) => index === existing ? { ...item, quantity } : entry);
 }
+// Short names of OWNED_COLLECTIONS (ownedSearch.js), kept here so the dashboard
+// shell does not load the search parsers just to word an email.
+export const SHOP_COLLECTION_NAMES = Object.freeze({
+  stock: 'Small molecules, Stock', smallvirtual: 'Small molecules, Virtual',
+  real: 'Macrocycles, Real RPX', virtual: 'Macrocycles, Virtual VPX',
+});
+/** Plain-text cart enquiry for staff, priced in the currency the cart displayed. */
+export function buildCartEnquiryText(items, { name, email, credits = 0, currency = shopCurrency(), now = new Date() } = {}) {
+  const label = currency.toUpperCase();
+  const lines = items.map((item, index) => {
+    const quantity = item.quantity || 1;
+    const owned = isOwnedCartItem(item);
+    const code = item.code || item.name;
+    return [
+      `${index + 1}. ${code || 'No compound code'}`,
+      item.name && item.name !== code ? `   Name: ${item.name}` : '',
+      owned ? `   Collection: ${SHOP_COLLECTION_NAMES[item.catalogSource] || item.catalogSource || 'N/A'}` : '',
+      `   SMILES: ${item.smiles || 'N/A'}`,
+      `   Pack: ${item.amountMg || item.amount || 'N/A'}mg × ${quantity}`,
+      `   Price: ${owned ? `${shopMoney(shopUnitCents(item, currency) * quantity, currency)} ${label}` : 'Unavailable legacy item, not included in the total'}`,
+    ].filter(Boolean).join('\n');
+  });
+  const legacy = items.filter((item) => !isOwnedCartItem(item)).length;
+  const totalMg = items.reduce((sum, item) => sum + (item.amountMg || item.amount || 0) * (item.quantity || 1), 0);
+  return `
+SHOPPING CART ENQUIRY
+
+Customer Information:
+- Name: ${name}
+- Email: ${email}
+- Simulation Tokens: ${credits}
+
+Cart Details:
+${lines.join('\n\n')}
+
+TOTAL AMOUNT: ${totalMg}mg
+TOTAL PRICE: ${shopMoney(shopCartTotal(items, currency), currency)} ${label}${legacy ? ` (excludes ${legacy} unavailable legacy ${legacy === 1 ? 'item' : 'items'})` : ''}
+
+Timestamp: ${now.toLocaleString()}
+
+Please contact the customer at ${email} to process this order.
+`;
+}
 export function shopRequestItems(items) {
   if (!items.length || items.some((item) => !isOwnedCartItem(item))) throw new Error('Remove unavailable legacy items before checkout. Search the Pyxis catalog to add current packs.');
   return items.map(({ offerToken, amountMg, quantity }) => ({ offerToken, amountMg, quantity }));

@@ -22,7 +22,7 @@ import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { isRoleSensitivePath, validateSessionToken } from "@/utils/authSession";
 import { withAppBase, IS_STAGING_BUILD } from "@/utils/appEnv";
 import { matchStorageEventKey } from "@/utils/storageNamespace";
-import { readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
+import { buildCartEnquiryText, readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
 import {
   isMacLikePlatform,
   recordRecentPagePath,
@@ -305,39 +305,11 @@ export function DashboardNavbar() {
         }
       }
 
-      const cartData = {
-        items: cartItems,
-        total: cartTotal,
-        user: { ...user, email: userEmail },
-        timestamp: new Date().toISOString()
-      };
-
-      // Format cart items for email body
-      const cartItemsText = cartData.items.map((item, index) => `
-${index + 1}. SMILES: ${item.smiles || 'N/A'}
-   Pack: ${item.amountMg || item.amount || 'N/A'}mg × ${item.quantity || 1}
-   Price: ${isOwnedCartItem(item) ? shopMoney(shopUnitCents(item) * item.quantity, shopCurrency()) : 'Unavailable legacy item'}
-   ${item.name ? `Name: ${item.name}` : ''}
-      `).join('\n');
-
-      const emailMessage = `
-SHOPPING CART ENQUIRY
-
-Customer Information:
-- Name: ${userName}
-- Email: ${userEmail}
-- Simulation Tokens: ${cartData.user.simulationTokens || 0}
-
-Cart Details:
-${cartItemsText}
-
-TOTAL AMOUNT: ${cartData.items.reduce((sum, item) => sum + (item.amountMg || item.amount || 0) * (item.quantity || 1), 0)}mg
-TOTAL PRICE: $${cartData.total.toFixed(2)}
-
-Timestamp: ${new Date(cartData.timestamp).toLocaleString()}
-
-Please contact the customer at ${userEmail} to process this order.
-      `;
+      const emailMessage = buildCartEnquiryText(cartItems, {
+        name: userName,
+        email: userEmail,
+        credits: user.simulationTokens,
+      });
 
       // Use the existing /api/send-email endpoint with the correct format.
       // It requires a bearer token — without one it answers 401, and the global
