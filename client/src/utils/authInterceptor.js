@@ -21,6 +21,8 @@ import {
   isUserMatchingToken,
 } from './authSession.js';
 
+export const OFFLINE_MESSAGE = 'Could not reach the server. Check your connection and try again.';
+
 // The browser path includes the build base (e.g. "/staging/auth/sign-in");
 // compare the app-level path instead so the guard works on both builds.
 export function appPathname(pathname, basePath = APP_BASE_PATH) {
@@ -240,7 +242,17 @@ export function createAuthFetch({
     const url = requestUrl(input);
     const requestAuth = extractRequestAuth(input, init);
     const startedSnapshot = readAuthStorageSnapshot(getStorage());
-    const response = await originalFetch(input, init);
+    let response;
+    try {
+      response = await originalFetch(input, init);
+    } catch (error) {
+      // Pages show error.message, and the browser's own text ("Failed to fetch",
+      // "Load failed") means nothing to a reader. Aborts are not TypeErrors.
+      if (error instanceof TypeError && isSameOrigin(url, getLocation())) {
+        throw new TypeError(OFFLINE_MESSAGE, { cause: error });
+      }
+      throw error;
+    }
     // Read status only — never touch the body, or we'd consume the stream the
     // real caller needs to .json()/.text().
     if (response.status === 401 && isSameOrigin(url, getLocation())) {

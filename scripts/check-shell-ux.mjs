@@ -27,6 +27,7 @@ import {
   sessionKeyFor,
 } from '../client/src/utils/authSession.js';
 import {
+  OFFLINE_MESSAGE,
   appPathname,
   createAuthFetch,
   extractRequestAuth,
@@ -864,6 +865,21 @@ const delayedPostLogoutTornSafe = await runInterceptorScenario(async ({ store, a
   return getState().clears === 0 && store.getItem('user_info')?.includes('bob');
 });
 
+// 4b. A dropped connection reads as plain English; aborts and other hosts keep their own error.
+const connectionErrorText = await runInterceptorScenario(async ({ authFetch, setResponder, getState }) => {
+  const fail = (error, url) => {
+    setResponder(async () => { throw error; });
+    return authFetch(url).catch((caught) => caught);
+  };
+  const dropped = new TypeError('Failed to fetch');
+  const abort = new DOMException('stopped', 'AbortError');
+  const own = await fail(dropped, '/api/activity');
+  return own.message === OFFLINE_MESSAGE && own instanceof TypeError && own.cause === dropped
+    && await fail(abort, '/api/activity') === abort
+    && await fail(dropped, 'https://other.example/x') === dropped
+    && getState().clears === 0;
+});
+
 // 5. Request + init.headers override: stale Request header overridden by active token DOES log out;
 //    active Request header overridden by stale token does NOT log out.
 const requestInitOverrideBehavior = await runInterceptorScenario(async ({ store, authFetch, getState }) => {
@@ -930,6 +946,11 @@ checks.push(['authInterceptor guards delayed 401 across switches & torn writes, 
   && requestInitOverrideBehavior
   && preservesCurrent401Semantics
   && bareAndOtherAuthPreserved]);
+
+checks.push(['a dropped connection reads as plain English, and aborts or other hosts are untouched', connectionErrorText]);
+
+checks.push(['Glioblastoma shows its own error for a gateway page, not JSON parser text',
+  glioblastoma.includes('response.json().catch(() => null)') && glioblastoma.includes('!response.ok || !data')]);
 
 // An expired session goes to sign-in carrying the page it was on.
 const redirectFrom = (pathname, search, basePath) => runInterceptorScenario(async ({ store, loc, authFetch, getState }) => {

@@ -344,6 +344,15 @@
             }
         }
         
+        // Molstar logs a failed download or parse and resolves normally, so a missing
+        // PDB entry or an unreadable file used to be reported as loaded.
+        async function requireNewStructure(load) {
+            const count = () => viewer.plugin.managers.structure.hierarchy.current.structures.length;
+            const before = count();
+            await load();
+            if (count() <= before) throw new Error('Molstar loaded no structure');
+        }
+
         // RCSB entry: prefer Molstar's provider (mmCIF + default biological
         // assembly, waters, crystal ligands) so this matches rcsb.org/structure
         // and the simulation-result handoff. Fall back to the legacy .pdb AU file.
@@ -375,7 +384,7 @@
             try {
                 await viewer.plugin.clear();
                 if (loadGeneration !== dockingLoadGeneration) return;
-                await loadRcsbPdbEntry(pdbId, pdbLabel);
+                await requireNewStructure(() => loadRcsbPdbEntry(pdbId, pdbLabel));
                 if (loadGeneration !== dockingLoadGeneration) return;
                 showStatus(`Successfully loaded PDB structure: ${pdbId.toUpperCase()}`, 'success');
             } catch (error) {
@@ -406,7 +415,7 @@
                 const file = fileInput.files[0];
                 const text = await file.text();
                 const fileLabel = file.name || `${format.toUpperCase()} file`;
-                await loadStructureText(text, format, fileLabel);
+                await requireNewStructure(() => loadStructureText(text, format, fileLabel));
                 showStatus(`Successfully loaded ${format.toUpperCase()} structure from file`, 'success');
             } catch (error) {
                 console.error('Failed to load file:', error);
@@ -536,12 +545,12 @@
                     await viewer.plugin.clear();
                     if (loadGeneration !== dockingLoadGeneration) return;
                     if (proteinPdbId) {
-                        await loadRcsbPdbEntry(proteinPdbId, proteinName);
+                        await requireNewStructure(() => loadRcsbPdbEntry(proteinPdbId, proteinName));
                     } else if (proteinText) {
                         // Folding can return mmCIF; existing docking messages retain the PDB default.
-                        await loadStructureText(proteinText, event.data.proteinFormat === 'mmcif' ? 'mmcif' : 'pdb', proteinName);
+                        await requireNewStructure(() => loadStructureText(proteinText, event.data.proteinFormat === 'mmcif' ? 'mmcif' : 'pdb', proteinName));
                     } else if (proteinUrl) {
-                        await viewer.loadStructureFromUrl(proteinUrl, 'pdb', false, { label: proteinName });
+                        await requireNewStructure(() => viewer.loadStructureFromUrl(proteinUrl, 'pdb', false, { label: proteinName }));
                     }
                     if (loadGeneration !== dockingLoadGeneration) return;
                     // Ligand/SDF loading remains opt-in for non-AutoDock callers.

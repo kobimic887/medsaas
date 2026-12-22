@@ -1736,6 +1736,8 @@ export function Simulation({ active = true }) {
     const controller = new AbortController();
     const requestId = searchRequestIdRef.current;
     searchControllerRef.current = controller;
+    hasMoreRef.current = true;
+    setSearchError("");
     setTopLoading(true);
     
     try {
@@ -1869,7 +1871,9 @@ export function Simulation({ active = true }) {
       if (searchControllerRef.current !== controller || requestId !== searchRequestIdRef.current) return;
       console.error('Failed to load more search results:', err);
       setSearchError(`Could not load more results: ${err.message}`);
-      setHasMore(false);
+      // A failed page is not the end of the list. Only the button retries it, so
+      // scrolling cannot repeat a failing request.
+      hasMoreRef.current = false;
     } finally {
       if (searchControllerRef.current === controller && requestId === searchRequestIdRef.current) {
         searchControllerRef.current = null;
@@ -2884,7 +2888,8 @@ export function Simulation({ active = true }) {
             )}
             {!openStatus.ai?.enabled && (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                AI: {openStatus.ai?.reason || 'not configured'}. Deterministic “Search without AI” still works.
+                {/* The status reason names server settings; it is for operators, not customers. */}
+                AI search is not available right now. “Search without AI” still works.
               </p>
             )}
             <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
@@ -3159,29 +3164,29 @@ export function Simulation({ active = true }) {
             </button>
           </div>
           {showSimInputs && (
-            <div id="simulation-inputs" className="flex flex-col gap-2 rounded-xl bg-slate-100 p-3 dark:bg-slate-950">
+            <form id="simulation-inputs" onSubmit={event => { event.preventDefault(); handleSimulation(); }} className="flex flex-col gap-2 rounded-xl bg-slate-100 p-3 dark:bg-slate-950">
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">1-click docking</span>
               <div className="flex gap-2">
                 <input aria-label="PDB ID" placeholder="PDB ID, e.g. 6LU7" value={simPdbId} onChange={e => setSimPdbId(e.target.value)} className={FIELD_INPUT} />
-                <button type="button" onClick={handleSimulation} disabled={simLoading || !simPdbId || !dockingInput}
+                <button type="submit" disabled={simLoading || !simPdbId || !dockingInput}
                   className="h-10 shrink-0 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-brand-500 dark:text-slate-950 dark:hover:bg-brand-400">
                   {simLoading ? 'Simulating…' : 'Run docking'}
                 </button>
               </div>
-            </div>
+            </form>
           )}
           {showDiffDockInputs && (
-            <div id="diffdock-inputs" className="flex flex-col gap-2 rounded-xl bg-slate-100 p-3 dark:bg-slate-950">
+            <form id="diffdock-inputs" onSubmit={event => { event.preventDefault(); handleDiffDock(); }} className="flex flex-col gap-2 rounded-xl bg-slate-100 p-3 dark:bg-slate-950">
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">DiffDock</span>
               <div className="grid grid-cols-2 gap-2">
                 <input aria-label="PDB ID" placeholder="PDB ID" value={diffDockPdbId} onChange={e => setDiffDockPdbId(e.target.value)} className={FIELD_INPUT} />
                 <input aria-label="Ligand ID" placeholder="Ligand ID (optional)" value={diffDockLigandId} onChange={e => setDiffDockLigandId(e.target.value)} className={FIELD_INPUT} />
               </div>
-              <button type="button" onClick={handleDiffDock} disabled={diffDockLoading || !diffDockPdbId || (!diffDockLigandId.trim() && !dockingInput)}
+              <button type="submit" disabled={diffDockLoading || !diffDockPdbId || (!diffDockLigandId.trim() && !dockingInput)}
                 className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-brand-500 dark:text-slate-950 dark:hover:bg-brand-400">
                 {diffDockLoading ? 'Running DiffDock...' : 'Run DiffDock'}
               </button>
-            </div>
+            </form>
           )}
           {simLoading && (
             <div className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700" role="status" aria-live="polite">
@@ -3430,7 +3435,7 @@ export function Simulation({ active = true }) {
           )}
           {isSearchActive && hasMore && !topLoading && topMolecules.length > 0 && (
             <button type="button" className={`${SECONDARY_BUTTON} mb-4 w-full`} onClick={loadMoreSearchResults}>
-              Load more results
+              {searchError ? 'Could not load more results. Try again' : 'Load more results'}
             </button>
           )}
           

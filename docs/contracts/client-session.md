@@ -27,6 +27,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   auth (`Request` + `init.headers` overrides) against live storage and ignores
   delayed same-origin 401s for superseded tokens or mid-login torn writes while
   preserving active-session 401 logout semantics.
+  It also replaces the browser's "Failed to fetch" on same-origin requests with
+  `OFFLINE_MESSAGE` (still a `TypeError`); aborts and other hosts are untouched.
 - Credit balance: the navbar shows `simulationTokens` from auth state. When a metered
   request settles (docking, DiffDock, folding, molecule generation), on success or
   failure, the page calls `notifyCreditsChanged()` (`client/src/utils/sessionQueues.js`).

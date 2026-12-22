@@ -118,6 +118,17 @@ const checks = [
       && frame.includes('dockingLoadGeneration')
       && frame.includes('loadStructureFromData')
       && frame.includes('dataLabel: label')],
+  ['a download or file Molstar could not read is never reported as loaded',
+    await (async () => {
+      const source = frame.slice(frame.indexOf('async function requireNewStructure'), frame.indexOf('// RCSB entry: prefer'));
+      const structures = [];
+      const viewer = { plugin: { managers: { structure: { hierarchy: { current: { structures } } } } } };
+      const requireNew = new Function('viewer', `${source}; return requireNewStructure;`)(viewer);
+      const swallowed = await requireNew(async () => {}).then(() => false, () => true);
+      const loaded = await requireNew(async () => { structures.push({}); }).then(() => true, () => false);
+      return swallowed && loaded;
+    })()
+      && (frame.match(/requireNewStructure\(\(\) =>/g) || []).length === 5],
   ['simulation handoff stores the legacy reduced SDF URL',
     simulation.includes('const sdfUrl = API_CONFIG.buildApiUrl(`/sanitizedminimalsdf/')
       && simulation.includes("simResult.simulationKey}")
