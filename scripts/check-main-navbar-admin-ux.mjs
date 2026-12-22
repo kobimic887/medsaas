@@ -6,7 +6,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const navbar = readFileSync(path.join(root, 'client/src/widgets/layout/main-navbar.jsx'), 'utf8');
 
 const checks = [
-  ['desktop admin menu opens Company Admin', /<MenuItem[\s\S]*?<Link to="\/dashboard\/company-admin"[\s\S]*?>\s*Admin Panel/.test(navbar)],
+  ['desktop admin menu opens Company Admin', /<Link role="menuitem" to="\/dashboard\/company-admin"[\s\S]*?>\s*Admin Panel/.test(navbar)],
+  ['public pages stay free of the Material Tailwind chunk', !/from ["']@material-tailwind\/react["']/.test(navbar)],
   ['mobile admin menu exposes Company Admin', /<Link\s+to="\/dashboard\/company-admin"\s+onClick=\{\(\) => setMobileOpen\(false\)\}[\s\S]*?>\s*Admin Panel/.test(navbar)],
 ];
 

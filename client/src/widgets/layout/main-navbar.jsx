@@ -1,11 +1,5 @@
 import { useLocation, Link } from "react-router-dom";
 import {
-  Menu,
-  MenuHandler,
-  MenuList,
-  MenuItem,
-} from "@material-tailwind/react";
-import {
   UserCircleIcon,
   Bars3Icon,
   XMarkIcon,
@@ -15,6 +9,8 @@ import {
 import { useAuth } from "@/context/auth";
 import { getPlatformName } from "@/config/branding";
 import { useThemeMode } from "@/context/theme";
+// Not Material Tailwind: its 650 KB chunk used to load on every landing visit.
+import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
 import { useEffect, useState } from "react";
 
 export function MainNavbar() {
@@ -52,6 +48,9 @@ export function MainNavbar() {
 
   const focusRing =
     "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500";
+
+  const accountMenuItem =
+    `block w-full rounded-md px-3 py-2 text-left text-sm text-blue-gray-700 no-underline hover:bg-blue-gray-50 dark:text-slate-200 dark:hover:bg-slate-800 ${focusRing}`;
 
   return (
     <nav
@@ -140,36 +139,39 @@ export function MainNavbar() {
             {isDark ? <SunIcon className="h-5 w-5" aria-hidden="true" /> : <MoonIcon className="h-5 w-5" aria-hidden="true" />}
           </button>
           {isLoggedIn() ? (
-            <Menu>
-              <MenuHandler>
-                <button
-                  type="button"
-                  className={`hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${focusRing} ${
-                    isLandingPage
-                      ? "text-gray-300 hover:text-white hover:bg-white/5"
-                      : "text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-                  }`}
-                >
-                  <UserCircleIcon className="h-5 w-5" aria-hidden="true" />
-                  <span className="max-w-[14rem] truncate">{user?.email || user?.username || "Account"}</span>
-                </button>
-              </MenuHandler>
-              <MenuList className="bg-white dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-                <MenuItem className="p-0 dark:hover:bg-slate-800">
-                  <Link to="/dashboard/simulation" className="block w-full px-3 py-2 text-inherit no-underline">
-                    Dashboard
-                  </Link>
-                </MenuItem>
-                {isAdmin() && (
-                  <MenuItem className="p-0 dark:hover:bg-slate-800">
-                    <Link to="/dashboard/company-admin" className="block w-full px-3 py-2 text-inherit no-underline">
-                      Admin Panel
+            <div className="hidden xl:block">
+              <NavbarDropdown
+                triggerId="main-account-menu-button"
+                panelClassName="!p-1"
+                triggerClassName={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${focusRing} ${
+                  isLandingPage
+                    ? "text-gray-300 hover:text-white hover:bg-white/5"
+                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                }`}
+                trigger={
+                  <>
+                    <UserCircleIcon className="h-5 w-5" aria-hidden="true" />
+                    <span className="max-w-[14rem] truncate">{user?.email || user?.username || "Account"}</span>
+                  </>
+                }
+              >
+                {({ select }) => (
+                  <>
+                    <Link role="menuitem" to="/dashboard/simulation" onClick={select()} className={accountMenuItem}>
+                      Dashboard
                     </Link>
-                  </MenuItem>
+                    {isAdmin() && (
+                      <Link role="menuitem" to="/dashboard/company-admin" onClick={select()} className={accountMenuItem}>
+                        Admin Panel
+                      </Link>
+                    )}
+                    <button type="button" role="menuitem" onClick={select(logout)} className={accountMenuItem}>
+                      Sign Out
+                    </button>
+                  </>
                 )}
-                <MenuItem className="dark:hover:bg-slate-800" onClick={logout}>Sign Out</MenuItem>
-              </MenuList>
-            </Menu>
+              </NavbarDropdown>
+            </div>
           ) : (
             <>
               <Link
