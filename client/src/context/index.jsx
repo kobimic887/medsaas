@@ -9,6 +9,11 @@ export function reducer(state, action) {
     case "OPEN_SIDENAV": {
       return { ...state, openSidenav: action.value };
     }
+    // Crossing the dock width: the sidebar opens beside the page when docked
+    // and closes when it becomes a drawer. One action, so no render sees a mix.
+    case "SIDENAV_DOCKED": {
+      return { ...state, sidenavDocked: action.value, openSidenav: action.value };
+    }
     case "SIDENAV_TYPE": {
       return { ...state, sidenavType: action.value };
     }
@@ -31,9 +36,13 @@ export function reducer(state, action) {
 // dock the sidebar and reserve its margin at exactly this width.
 export const SIDENAV_DOCK_MIN_WIDTH = 1536;
 
+const dockQuery = () => window.matchMedia(`(min-width: ${SIDENAV_DOCK_MIN_WIDTH}px)`);
+
 export function MaterialTailwindControllerProvider({ children }) {
+  const [initiallyDocked] = React.useState(() => typeof window !== 'undefined' && dockQuery().matches);
   const initialState = {
-    openSidenav: typeof window !== 'undefined' ? window.innerWidth >= SIDENAV_DOCK_MIN_WIDTH : false, // Keep the workspace wide until the 2xl breakpoint.
+    openSidenav: initiallyDocked, // Keep the workspace wide until the 2xl breakpoint.
+    sidenavDocked: initiallyDocked,
     sidenavColor: "blue",
     sidenavType: "white",
     transparentNavbar: true,
@@ -42,25 +51,14 @@ export function MaterialTailwindControllerProvider({ children }) {
 
   const [controller, dispatch] = React.useReducer(reducer, initialState);
   
-  // Handle window resize to auto-manage sidenav on desktop/mobile
+  // Act only when the width crosses the dock point. A phone keyboard or address
+  // bar resizing the page must not close a drawer the user has open.
   React.useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth >= SIDENAV_DOCK_MIN_WIDTH) {
-        // Desktop: keep sidenav open
-        if (!controller.openSidenav) {
-          dispatch({ type: "OPEN_SIDENAV", value: true });
-        }
-      } else {
-        // Mobile: close sidenav
-        if (controller.openSidenav) {
-          dispatch({ type: "OPEN_SIDENAV", value: false });
-        }
-      }
-    };
-
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [controller.openSidenav]);
+    const query = dockQuery();
+    const handleChange = (event) => dispatch({ type: "SIDENAV_DOCKED", value: event.matches });
+    query.addEventListener('change', handleChange);
+    return () => query.removeEventListener('change', handleChange);
+  }, []);
   const value = React.useMemo(
     () => [controller, dispatch],
     [controller, dispatch]

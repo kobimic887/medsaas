@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Link, NavLink } from "react-router-dom";
 import { XMarkIcon } from "@heroicons/react/24/outline";
@@ -11,7 +11,10 @@ export function Sidenav({ brandImg, brandName, routes }) {
   const { isAdmin } = useAuth();
   const { isPyxisAdmin } = usePyxisAdmin();
   const [brandImageFailed, setBrandImageFailed] = useState(false);
-  const { sidenavType, openSidenav } = controller;
+  const { sidenavType, openSidenav, sidenavDocked } = controller;
+  const drawerOpen = openSidenav && !sidenavDocked;
+  const asideRef = useRef(null);
+  const closeButtonRef = useRef(null);
   const sidenavTypes = {
     dark: "bg-gradient-to-br from-slate-900 to-slate-950",
     white: "bg-white dark:bg-slate-900/95",
@@ -21,6 +24,32 @@ export function Sidenav({ brandImg, brandName, routes }) {
   useEffect(() => {
     setBrandImageFailed(false);
   }, [brandImg]);
+
+  const closeDrawer = () => {
+    if (window.innerWidth < SIDENAV_DOCK_MIN_WIDTH) setOpenSidenav(dispatch, false);
+  };
+
+  // As a drawer the sidebar takes focus when it opens, closes on Escape, and
+  // hands focus back to the menu button unless something else already has it.
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    const aside = asideRef.current;
+    const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus({ preventScroll: true }));
+    const handleKeyDown = (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpenSidenav(dispatch, false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", handleKeyDown);
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || aside?.contains(focused)) {
+        document.getElementById("mobile-menu-toggle")?.focus({ preventScroll: true });
+      }
+    };
+  }, [drawerOpen, dispatch]);
 
   const showBrandImage = Boolean(brandImg) && !brandImageFailed;
 
@@ -40,13 +69,18 @@ export function Sidenav({ brandImg, brandName, routes }) {
       )}
       <aside
         id="left-sidebar"
+        ref={asideRef}
+        // Off screen is not hidden: without inert, Tab walks through the closed drawer.
+        inert={!sidenavDocked && !openSidenav ? "" : undefined}
         className={`${sidenavTypes[sidenavType]} ${
           openSidenav ? "translate-x-0" : "-translate-x-80"
         } fixed inset-0 z-50 my-4 ml-4 flex h-[calc(100vh-32px)] w-72 flex-col overflow-hidden rounded-xl border border-blue-gray-100 transition-transform duration-300 dark:border-slate-800 2xl:translate-x-0`}
       >
         {/* Sidebar Header */}
         <div id="sidebar-header" className="relative z-50 shrink-0">
-          <Link to="/" className="flex min-h-[104px] flex-col items-center justify-center gap-2 px-8 py-5 text-center no-underline">
+          {/* Home inside the app. "/" is the marketing site, and going there
+              unmounts the dashboard with its searches and results. */}
+          <Link to="/dashboard/simulation" aria-label={`${brandName} home`} onClick={closeDrawer} className="flex min-h-[104px] flex-col items-center justify-center gap-2 px-8 py-5 text-center no-underline">
             {showBrandImage && (
               <img
                 src={brandImg}
@@ -64,6 +98,7 @@ export function Sidenav({ brandImg, brandName, routes }) {
             </h6>
           </Link>
           <button
+            ref={closeButtonRef}
             type="button"
             aria-label="Close navigation menu"
             id="sidebar-close-button"
@@ -115,12 +150,7 @@ export function Sidenav({ brandImg, brandName, routes }) {
                               : "text-blue-gray-500 hover:bg-blue-gray-500/10 active:bg-blue-gray-500/30 dark:text-slate-300"
                         }`
                       }
-                      onClick={() => {
-                        // Close mobile menu when item is clicked
-                        if (window.innerWidth < SIDENAV_DOCK_MIN_WIDTH) {
-                          setOpenSidenav(dispatch, false);
-                        }
-                      }}
+                      onClick={closeDrawer}
                     >
                       {icon}
                       <span className="block font-sans text-base font-medium leading-relaxed capitalize text-inherit antialiased">

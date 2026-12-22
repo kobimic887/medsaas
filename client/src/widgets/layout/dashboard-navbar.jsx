@@ -96,6 +96,10 @@ export function DashboardNavbar() {
     // Close the mobile navigation drawer so it never competes with the modal backdrop.
     if (openSidenav && typeof window !== "undefined" && window.innerWidth < SIDENAV_DOCK_MIN_WIDTH) {
       setOpenSidenav(dispatch, false);
+      // Focus cannot return into the closed (inert) drawer.
+      if (document.getElementById("left-sidebar")?.contains(previousFocus.current)) {
+        previousFocus.current = document.getElementById("mobile-menu-toggle");
+      }
     }
     setPaletteLoaded(true);
     setPaletteOpen(true);

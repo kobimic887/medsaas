@@ -267,6 +267,25 @@ const tailwind2xl = Number(read('client/tailwind.config.cjs').match(/screens: \{
 checks.push(['sidebar dock width equals the Tailwind 2xl screen', dockWidth > 0 && dockWidth === tailwind2xl]);
 checks.push(['sidenav closes on navigation using the shared dock width', read('client/src/widgets/layout/sidenav.jsx').includes('window.innerWidth < SIDENAV_DOCK_MIN_WIDTH')]);
 
+const sidenav = read('client/src/widgets/layout/sidenav.jsx');
+const shellController = read('client/src/context/index.jsx');
+checks.push(['sidebar logo opens Home inside the dashboard, never the marketing site',
+  /<Link to="\/dashboard\/simulation" aria-label=\{`\$\{brandName\} home`\} onClick=\{closeDrawer\}/.test(sidenav) && !sidenav.includes('to="/"')]);
+// Evaluate the real inert expression for every sidebar state.
+const inertFor = new Function('sidenavDocked', 'openSidenav', `return ${sidenav.match(/inert=\{(.+?)\}\n/)[1]};`);
+checks.push(['only a closed, undocked sidebar leaves the tab order',
+  inertFor(false, false) === '' && inertFor(false, true) === undefined
+  && inertFor(true, true) === undefined && inertFor(true, false) === undefined]);
+checks.push(['sidebar drawer takes focus, closes on Escape and returns focus to the menu button',
+  sidenav.includes('closeButtonRef.current?.focus(') && sidenav.includes('event.key !== "Escape"')
+  && sidenav.includes('getElementById("mobile-menu-toggle")?.focus(') && navbar.includes('id="mobile-menu-toggle"')]);
+const shellReducer = new Function(`${shellController.slice(shellController.indexOf('export function reducer'), shellController.indexOf('// Must equal')).replace('export ', '')} return reducer;`)();
+const undocked = shellReducer({ openSidenav: true, sidenavDocked: true, sidenavType: 'white' }, { type: 'SIDENAV_DOCKED', value: false });
+checks.push(['only crossing the dock width changes the drawer, not every resize',
+  undocked.openSidenav === false && undocked.sidenavDocked === false && undocked.sidenavType === 'white'
+  && shellController.includes("query.addEventListener('change', handleChange)")
+  && !shellController.includes("addEventListener('resize'")]);
+
 // --- Spotlight Command Palette executable regressions -----------------------
 const memberPages = getVisiblePageDestinations({ isAdmin: false });
 const adminPages = getVisiblePageDestinations({ isAdmin: true });
