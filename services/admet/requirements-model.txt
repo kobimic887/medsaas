@@ -11,5 +11,8 @@
 
 --extra-index-url https://download.pytorch.org/whl/cu128
 
+# Only bundled Chemprop checkpoints reach weights_only, never user models or JIT code.
+# Before changing both pins (including Dockerfile), test 2.11.0+cu128 on the 5090
+# with the safe_globals allowlist and compare predictions against this baseline.
 torch==2.7.1+cu128
 admet-ai==1.3.1

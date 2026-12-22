@@ -48,10 +48,8 @@ CMD ["python", "-m", "pytest", "-q"]
 
 
 # ── runtime: the real one ────────────────────────────────────────────────────
-# Ubuntu 22.04 ships Python 3.10 as its system interpreter, which is why 3.10 is the target
-# everywhere here: torch 2.7.1+cu128 is the last release with cp310 wheels for this line, and
-# every one of DiffDock's own 2022-era pins still has a cp310 wheel. No deadsnakes PPA, no
-# conda, no source builds.
+# Ubuntu 22.04 supplies Python 3.10. Keep torch and the four PyG extension
+# builds aligned in requirements-oss.txt when testing newer cu128 wheels.
 FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime
 ARG DIFFDOCK_REF
 
