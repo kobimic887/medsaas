@@ -27,6 +27,12 @@ import { useAuth } from "@/context/auth";
 import { useBranding } from "@/hooks/useBranding";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import {
+  memberDraftUpdates,
+  mergeDraft,
+  mergeMemberDrafts,
+  normalizeMemberDraft,
+} from "@/utils/companyAdminDrafts";
+import {
   buildLogoUploadPayload,
   DEFAULT_BRAND_PALETTE,
   isValidBrandHex,
@@ -39,6 +45,8 @@ const initialInviteForm = {
   role: "member",
   password: "",
 };
+
+const initialAuditFilters = { action: "", status: "", limit: "100" };
 
 const tabs = [
   { key: "members", label: "Members", icon: UsersIcon },
@@ -65,14 +73,6 @@ function formatNumber(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return "0";
   return number.toLocaleString();
-}
-
-function normalizeMemberDraft(member) {
-  return {
-    role: member.role || "member",
-    active: member.active !== false,
-    simulationTokens: String(Number.isFinite(Number(member.simulationTokens)) ? member.simulationTokens : 0),
-  };
 }
 
 function roleChipColor(role) {
@@ -153,11 +153,8 @@ export function CompanyAdmin() {
     defaultSimulationTokensPerUser: "50",
   });
   const [applyTokensToMembers, setApplyTokensToMembers] = React.useState(false);
-  const [auditFilters, setAuditFilters] = React.useState({
-    action: "",
-    status: "",
-    limit: "100",
-  });
+  const [auditFilters, setAuditFilters] = React.useState(initialAuditFilters);
+  const [auditLoading, setAuditLoading] = React.useState(false);
   const [brandingPalette, setBrandingPalette] = React.useState({ ...DEFAULT_BRAND_PALETTE });
   const [brandingInitialized, setBrandingInitialized] = React.useState(false);
   const [brandingDirty, setBrandingDirty] = React.useState(false);
@@ -168,6 +165,13 @@ export function CompanyAdmin() {
   const [logoInputKey, setLogoInputKey] = React.useState(0);
   const pendingLogoUrlRef = React.useRef(null);
   const messageTimerRef = React.useRef(null);
+  // Server values the open drafts started from; see companyAdminDrafts.js.
+  const baselineRef = React.useRef({ members: {}, policy: null, ligandService: null });
+  const usageSeqRef = React.useRef(0);
+  // Only the Filter button applies typed filters. Loading on each keystroke would
+  // refetch per character, and background reloads must not apply half-typed ones.
+  const appliedAuditFiltersRef = React.useRef(initialAuditFilters);
+  const auditControllerRef = React.useRef(null);
 
   const showMessage = React.useCallback((type, text) => {
     if (messageTimerRef.current) window.clearTimeout(messageTimerRef.current);
@@ -179,35 +183,58 @@ export function CompanyAdmin() {
   }, []);
 
   const loadUsage = React.useCallback(async (signal) => {
+    const requestSeq = ++usageSeqRef.current;
     const data = await companyRequest("/company/usage", signal instanceof AbortSignal ? { signal } : {});
-    setUsageData(data);
+    if (requestSeq !== usageSeqRef.current) return;
     const usagePolicy = data.usagePolicy || {};
-    setPolicyForm({
-      monthlySimulationCap: usagePolicy.monthlySimulationCap ?? "",
-      defaultSimulationTokensPerUser: String(usagePolicy.defaultSimulationTokensPerUser ?? 50),
-    });
     const ligandServiceConfig = data.company?.ligandServiceConfig || {};
-    setLigandServiceForm({
-      catalogApiBase: ligandServiceConfig.catalogApiBase || "",
-      stockApiUrl: ligandServiceConfig.stockApiUrl || "",
-      dockingApiUrl: ligandServiceConfig.dockingApiUrl || "",
-      diffdockApiUrl: ligandServiceConfig.diffdockApiUrl || "",
-    });
-    const drafts = {};
-    (data.members || []).forEach((member) => {
-      drafts[member.username] = normalizeMemberDraft(member);
-    });
-    setMemberDrafts(drafts);
+    const previous = baselineRef.current;
+    const next = {
+      policy: {
+        monthlySimulationCap: String(usagePolicy.monthlySimulationCap ?? ""),
+        defaultSimulationTokensPerUser: String(usagePolicy.defaultSimulationTokensPerUser ?? 50),
+      },
+      ligandService: {
+        catalogApiBase: ligandServiceConfig.catalogApiBase || "",
+        stockApiUrl: ligandServiceConfig.stockApiUrl || "",
+        dockingApiUrl: ligandServiceConfig.dockingApiUrl || "",
+        diffdockApiUrl: ligandServiceConfig.diffdockApiUrl || "",
+      },
+      members: Object.fromEntries(
+        (data.members || []).map((member) => [member.username, normalizeMemberDraft(member)]),
+      ),
+    };
+    baselineRef.current = next;
+    setUsageData(data);
+    setPolicyForm((current) => mergeDraft(current, previous.policy, next.policy));
+    setLigandServiceForm((current) => mergeDraft(current, previous.ligandService, next.ligandService));
+    setMemberDrafts((current) => mergeMemberDrafts(current, previous.members, next.members));
   }, []);
 
   const loadAudit = React.useCallback(async (signal) => {
+    auditControllerRef.current?.abort();
+    const controller = new AbortController();
+    auditControllerRef.current = controller;
+    if (signal instanceof AbortSignal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", () => controller.abort(), { once: true });
+    }
+    const filters = appliedAuditFiltersRef.current;
     const params = new URLSearchParams();
-    if (auditFilters.action.trim()) params.set("action", auditFilters.action.trim());
-    if (auditFilters.status) params.set("status", auditFilters.status);
-    if (auditFilters.limit) params.set("limit", auditFilters.limit);
-    const data = await companyRequest(`/company/audit-logs?${params.toString()}`, signal instanceof AbortSignal ? { signal } : {});
-    setAuditLogs(data.logs || []);
-  }, [auditFilters]);
+    if (filters.action.trim()) params.set("action", filters.action.trim());
+    if (filters.status) params.set("status", filters.status);
+    if (filters.limit) params.set("limit", filters.limit);
+    setAuditLoading(true);
+    try {
+      const data = await companyRequest(`/company/audit-logs?${params.toString()}`, { signal: controller.signal });
+      if (!controller.signal.aborted) setAuditLogs(data.logs || []);
+    } catch (error) {
+      // Replaced by a newer audit request, or the page closed.
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      if (auditControllerRef.current === controller) setAuditLoading(false);
+    }
+  }, []);
 
   const refreshAll = React.useCallback(async (signal) => {
     const abortSignal = signal instanceof AbortSignal ? signal : undefined;
@@ -244,6 +271,7 @@ export function CompanyAdmin() {
       URL.revokeObjectURL(pendingLogoUrlRef.current);
     }
     if (messageTimerRef.current) window.clearTimeout(messageTimerRef.current);
+    auditControllerRef.current?.abort();
   }, []);
 
   if (authLoading) {
@@ -368,6 +396,20 @@ export function CompanyAdmin() {
     }));
   };
 
+  const discardMemberDraft = (member) => {
+    setMemberDrafts((current) => ({ ...current, [member.username]: normalizeMemberDraft(member) }));
+  };
+
+  const handleAuditFilter = async (event) => {
+    event.preventDefault();
+    appliedAuditFiltersRef.current = auditFilters;
+    try {
+      await loadAudit();
+    } catch (error) {
+      showMessage("red", error.message);
+    }
+  };
+
   const handleInvite = async (event) => {
     event.preventDefault();
     setSaving("invite");
@@ -395,9 +437,11 @@ export function CompanyAdmin() {
             members: [...members, result.member],
           };
         });
+        const memberDraft = normalizeMemberDraft(result.member);
+        baselineRef.current.members[result.member.username] = memberDraft;
         setMemberDrafts((current) => ({
           ...current,
-          [result.member.username]: normalizeMemberDraft(result.member),
+          [result.member.username]: memberDraft,
         }));
       }
       const emailStatus = result.inviteEmailSent
@@ -420,17 +464,7 @@ export function CompanyAdmin() {
     const draft = memberDrafts[member.username];
     if (!draft) return;
 
-    const updates = {};
-    if (member.role !== "owner" && draft.role !== (member.role || "member")) {
-      updates.role = draft.role;
-    }
-
-    const nextTokens = Number(draft.simulationTokens);
-    const currentTokens = Number.isFinite(Number(member.simulationTokens)) ? Number(member.simulationTokens) : 0;
-    if (Number.isFinite(nextTokens) && Math.floor(nextTokens) !== currentTokens) {
-      updates.simulationTokens = Math.floor(nextTokens);
-    }
-
+    const updates = memberDraftUpdates(member, draft);
     if (Object.keys(updates).length === 0) {
       showMessage("blue", "No member changes to save");
       return;
@@ -442,6 +476,7 @@ export function CompanyAdmin() {
         method: "PATCH",
         body: JSON.stringify(updates),
       });
+      baselineRef.current.members[member.username] = draft;
       showMessage("green", "Member updated");
       await Promise.all([loadUsage(), loadAudit()]);
     } catch (error) {
@@ -500,6 +535,7 @@ export function CompanyAdmin() {
         method: "PATCH",
         body: JSON.stringify(payload),
       });
+      baselineRef.current.policy = policyForm;
       setApplyTokensToMembers(false);
       showMessage("green", result.message || "Usage policy updated");
       await Promise.all([loadUsage(), loadAudit()]);
@@ -535,6 +571,7 @@ export function CompanyAdmin() {
         method: "PATCH",
         body: JSON.stringify(payload),
       });
+      baselineRef.current.ligandService = ligandServiceForm;
       showMessage("green", result.message || "Ligand service config updated");
       await Promise.all([loadUsage(), loadAudit()]);
     } catch (error) {
@@ -600,7 +637,7 @@ export function CompanyAdmin() {
             disabled={loading}
           >
             <ArrowPathIcon className="h-4 w-4" />
-            Refresh
+            {loading && usageData ? "Refreshing..." : "Refresh"}
           </Button>
         </div>
       </div>
@@ -611,7 +648,8 @@ export function CompanyAdmin() {
         </Alert>
       )}
 
-      {loading ? (
+      {/* Later refreshes keep the content mounted: a spinner here would drop focus and typed text. */}
+      {loading && !usageData ? (
         <div className="flex items-center justify-center gap-3 py-16">
           <Spinner className="h-6 w-6" />
           <Typography variant="small" color="gray">
@@ -724,6 +762,10 @@ export function CompanyAdmin() {
                         const draft = memberDrafts[member.username] || normalizeMemberDraft(member);
                         const isOwner = member.role === "owner";
                         const isSelfLocked = isOwner;
+                        const savedDraft = normalizeMemberDraft(member);
+                        const isEdited = draft.role !== savedDraft.role
+                          || draft.simulationTokens !== savedDraft.simulationTokens;
+                        const canSave = Object.keys(memberDraftUpdates(member, draft)).length > 0;
                         return (
                           <tr key={member.username} className="border-b border-blue-gray-50">
                             <td className="px-5 py-4">
@@ -780,11 +822,23 @@ export function CompanyAdmin() {
                                   variant="outlined"
                                   className="flex items-center gap-2"
                                   onClick={() => handleMemberSave(member)}
-                                  disabled={saving === `member-${member.username}`}
+                                  disabled={!canSave || saving === `member-${member.username}`}
                                 >
                                   {saving === `member-${member.username}` ? <Spinner className="h-4 w-4" /> : <CheckIcon className="h-4 w-4" />}
                                   Save
                                 </Button>
+                                {isEdited && (
+                                  <Button
+                                    size="sm"
+                                    variant="text"
+                                    color="blue-gray"
+                                    aria-label={`Undo unsaved changes for ${member.username}`}
+                                    onClick={() => discardMemberDraft(member)}
+                                    disabled={saving === `member-${member.username}`}
+                                  >
+                                    Undo changes
+                                  </Button>
+                                )}
                                 {!isSelfLocked && (
                                   <Button
                                     size="sm"
@@ -1149,13 +1203,14 @@ export function CompanyAdmin() {
                       {formatNumber(auditLogs.length)} events
                     </Typography>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                  <form className="grid grid-cols-1 gap-3 md:grid-cols-4" onSubmit={handleAuditFilter}>
                     <Input
                       label="Action"
                       value={auditFilters.action}
                       onChange={(event) => setAuditFilters((current) => ({ ...current, action: event.target.value }))}
                     />
                     <select
+                      aria-label="Status"
                       className="h-11 rounded-md border border-blue-gray-200 bg-white px-3 text-sm text-blue-gray-700 outline-none focus:border-gray-900"
                       value={auditFilters.status}
                       onChange={(event) => setAuditFilters((current) => ({ ...current, status: event.target.value }))}
@@ -1173,14 +1228,14 @@ export function CompanyAdmin() {
                       onChange={(event) => setAuditFilters((current) => ({ ...current, limit: event.target.value }))}
                     />
                     <Button
+                      type="submit"
                       variant="outlined"
                       className="flex h-11 items-center justify-center gap-2"
-                      onClick={loadAudit}
                     >
-                      <ArrowPathIcon className="h-4 w-4" />
+                      {auditLoading ? <Spinner className="h-4 w-4" /> : <ArrowPathIcon className="h-4 w-4" />}
                       Filter
                     </Button>
-                  </div>
+                  </form>
                 </div>
               </CardHeader>
               <CardBody className="overflow-x-auto px-0 pt-0">

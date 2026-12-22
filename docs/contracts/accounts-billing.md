@@ -31,3 +31,9 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   `/api/pyxis-admin/status` says so. Key its access check on `accountIdentityOf`,
   never the user object: token validation replaces that object and a re-check
   wipes the open screen. Run `bun run test:pyxis-admin` (uses the server serializers).
+- Company Admin (`client/src/pages/dashboard/company-admin.jsx`) reloads all members
+  and settings after every save. Merge that reload through
+  `client/src/utils/companyAdminDrafts.js`: it keeps fields still being edited and
+  takes the server value for the rest, so an untouched row never restores an old
+  credit balance. Keep the tab content mounted during a refresh, and apply audit
+  filters only from the Filter button. Run `bun run test:company-admin`.
