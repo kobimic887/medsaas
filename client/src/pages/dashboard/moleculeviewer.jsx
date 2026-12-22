@@ -534,6 +534,8 @@ export function MoleculeViewer() {
                         <Input
                           size="lg"
                           label="Enter SMILES string"
+                          aria-label="Enter SMILES string"
+                          labelProps={{ className: "!text-gray-700 dark:!text-slate-200" }}
                           value={smilesInput}
                           onChange={(e) => setSmilesInput(e.target.value)}
                           onKeyDown={(e) => e.key === 'Enter' && visualizeMolecule()}
@@ -550,7 +552,7 @@ export function MoleculeViewer() {
                           {rdkitStatus === 'ready' && (
                             <div className="flex items-center gap-2">
                               <CheckIcon className="w-4 h-4 text-green-500" />
-                              <span className="text-sm text-green-600">RDKit ready</span>
+                              <span className="text-sm text-green-900 dark:text-green-200">RDKit ready</span>
                             </div>
                           )}
                           {rdkitStatus === 'error' && (
@@ -568,7 +570,7 @@ export function MoleculeViewer() {
                           color="blue"
                           onClick={() => visualizeMolecule()}
                           disabled={isLoading}
-                          className="flex items-center gap-2"
+                          className="flex items-center gap-2 !bg-blue-800 hover:!bg-blue-900"
                         >
                           <PlayIcon className="w-4 h-4" />
                           {isLoading ? "Processing..." : "Visualize"}
