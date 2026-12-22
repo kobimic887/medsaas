@@ -30,6 +30,14 @@ request and each provider request bounded by the remaining aggregate budget.
 - Stock uses the existing PostgreSQL RDKit cartridge in a read-only transaction,
   limited to the resolved stock dataset. Identifier fields are `ID`, `MAIN_BAS`
   and `compound_id`; exact IDs are text, so leading zeros and spaces survive.
+- Stock substructure first walks rows in ID order for up to 3 seconds. The
+  lower bound comes from the selected dataset in the same statement. Keep
+  the outer dataset filter and ORDER BY even when imported IDs look contiguous.
+  On statement timeout a savepoint rolls back the attempt and the
+  GiST query starts from scratch with 18 seconds. Its `ORDER BY id+0` keeps
+  tiny caps from selecting a primary-key walk across earlier datasets. Both use the same chiral
+  predicate and cap. A final timeout fails the batch with narrowing guidance.
+  Run `python3 services/owned-search/test_stock_sql.py` for offline plan tests.
 - Macrocycle ID/exact/graph searches use an additive immutable screen over the
   **existing indexed rows**, not excluded source rows or a different database.
   IDs are exact original `ID`/`MAIN_BAS` codes. Canonical hashes and ID hashes are

@@ -77,6 +77,36 @@ def export_ids(body):
     # that would be stale from its first query.
     print(json.dumps({'complete': after==before, 'rows': exported}))
 
+def substructure_rows(cur, dataset, condition, query, cap):
+    # OFFSET 0 keeps the graph predicate outside the ordered primary-key
+    # scan. min(id+0) aggregates the dataset index instead of walking past
+    # millions of earlier, unrelated ids to find the first stock row.
+    ordered = """
+        SELECT m.id,m.canonical_smiles,m.metadata FROM (
+            SELECT dataset_id,id,canonical_smiles,metadata,mol
+            FROM public.molecules
+            WHERE id >= (SELECT min(id+0) FROM public.molecules WHERE dataset_id=%s)
+            ORDER BY id OFFSET 0
+        ) m WHERE dataset_id=%s AND """ + condition + " ORDER BY m.id LIMIT %s"
+    try:
+        # Inside search's open transaction this is a savepoint. A cancelled
+        # statement must roll back before the original GiST plan can run.
+        with cur.connection.transaction():
+            cur.execute("SET LOCAL statement_timeout = '3s'")
+            cur.execute(ordered, [dataset, dataset, query, cap])
+            return cur.fetchall()
+    except psycopg.errors.QueryCanceled as error:
+        if 'statement timeout' not in (error.diag.message_primary or ''):
+            raise
+        # At tiny caps ORDER BY id can choose an unbounded primary-key
+        # walk from the first unrelated dataset. Sort the same integer key
+        # as an expression so the selective predicate can use GiST instead.
+        cur.execute("SET LOCAL statement_timeout = '18s'")
+        cur.execute("SELECT m.id,m.canonical_smiles,m.metadata FROM public.molecules m "
+                    "WHERE m.dataset_id=%s AND " + condition + " ORDER BY m.id+0 LIMIT %s",
+                    [dataset, query, cap])
+        return cur.fetchall()
+
 def search(body):
     mode, query, cap = body['mode'], body['query'], int(body['cap'])
     if mode not in ('id','exact','substructure') or not 1 <= cap <= 1001 or len(query)>2000:
@@ -114,9 +144,10 @@ def search(body):
                 cur.execute(f'SELECT {parse}(%s::cstring) IS NOT NULL',(query,))
                 if not cur.fetchone()[0]: raise ValueError('Invalid SMILES/SMARTS pattern')
                 condition=f'm.mol @> {parse}(%s::cstring)'
-                parameters=[query]
-            cur.execute('SELECT m.id,m.canonical_smiles,m.metadata FROM public.molecules m WHERE m.dataset_id=%s AND '+condition+' ORDER BY m.id LIMIT %s',[dataset,*parameters,cap])
-            rows=cur.fetchall()
+                rows=substructure_rows(cur, dataset, condition, query, cap)
+            if mode != "substructure":
+                cur.execute('SELECT m.id,m.canonical_smiles,m.metadata FROM public.molecules m WHERE m.dataset_id=%s AND '+condition+' ORDER BY m.id LIMIT %s',[dataset,*parameters,cap])
+                rows=cur.fetchall()
     return {'results':[{'molecule_id':r[0],'canonical_smiles':r[1],'metadata':r[2],'source':'stock'} for r in rows], 'truncated':len(rows)==cap}
 
 if __name__=='__main__':
@@ -125,4 +156,9 @@ if __name__=='__main__':
         if body.get('mode')=='export_ids':export_ids(body)
         else:print(json.dumps(search(body)))
     except ValueError as error: print(json.dumps({'error':str(error),'status':400}))
+    except psycopg.errors.QueryCanceled as error:
+        message = ('Stock search timed out. Narrow the pattern or reduce the batch and try again.'
+                   if 'statement timeout' in (error.diag.message_primary or '')
+                   else 'Stock search was cancelled. Try again.')
+        print(json.dumps({'error':message,'status':503}))
     except Exception: print(json.dumps({'error':'Owned stock query is unavailable','status':503}))
