@@ -12,12 +12,26 @@ import { CheckIcon, XMarkIcon, CheckCircleIcon } from "@heroicons/react/24/outli
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { TOKEN_PLANS } from "@/utils/tokenPlans";
 
+const PLANS_FETCH_TIMEOUT_MS = 15_000;
+
+const formatPerCredit = (plan) => {
+  if (!plan.price || !plan.credits) return null;
+  return `$${(plan.price / plan.credits).toFixed(2)} / credit`;
+};
+
 export function PaidPlans() {
-  const { user } = useAuth();
+  const { user, syncUser } = useAuth();
   const [loadingPlan, setLoadingPlan] = useState('');
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState(''); // 'success' or 'error'
+  const [trialClaimed, setTrialClaimed] = useState(false);
   const requestControllerRef = useRef(null);
+  const requestTimeoutRef = useRef(null);
+  const requestTimedOutRef = useRef(false);
+
+  const currentCredits = Number.isFinite(Number(user?.simulationTokens))
+    ? Number(user.simulationTokens)
+    : null;
 
   // Check for payment success/cancel from URL params
   useEffect(() => {
@@ -26,7 +40,7 @@ export function PaidPlans() {
       setMessage('Checkout completed. Stripe is confirming the payment; credits appear after the signed webhook is received.');
       setMessageType('success');
     } else if (urlParams.get('canceled')) {
-      setMessage('Payment was canceled. You can try again anytime.');
+      setMessage('Payment was canceled. No charge was made, and you can try again anytime.');
       setMessageType('error');
     }
 
@@ -42,15 +56,25 @@ export function PaidPlans() {
       );
     }
 
-    return () => requestControllerRef.current?.abort();
+    return () => {
+      window.clearTimeout(requestTimeoutRef.current);
+      requestControllerRef.current?.abort();
+    };
   }, []);
 
   const plans = TOKEN_PLANS;
 
   const handlePlanSelection = async (plan) => {
-    const controller = new AbortController();
+    if (loadingPlan) return;
     requestControllerRef.current?.abort();
+    window.clearTimeout(requestTimeoutRef.current);
+    const controller = new AbortController();
     requestControllerRef.current = controller;
+    requestTimedOutRef.current = false;
+    requestTimeoutRef.current = window.setTimeout(() => {
+      requestTimedOutRef.current = true;
+      controller.abort();
+    }, PLANS_FETCH_TIMEOUT_MS);
     setLoadingPlan(plan.name);
     setMessage('');
 
@@ -64,10 +88,17 @@ export function PaidPlans() {
       if (!result.url) throw new Error('Checkout did not return a redirect URL');
       window.location.assign(result.url);
     } catch (error) {
-      if (error.name === 'AbortError') return;
+      if (error.name === 'AbortError') {
+        if (requestTimedOutRef.current) {
+          setMessage('Request timed out. Please try again.');
+          setMessageType('error');
+        }
+        return;
+      }
       setMessage(`Failed to start checkout: ${error.message}`);
       setMessageType('error');
     } finally {
+      window.clearTimeout(requestTimeoutRef.current);
       if (requestControllerRef.current === controller) {
         requestControllerRef.current = null;
         setLoadingPlan('');
@@ -105,10 +136,20 @@ export function PaidPlans() {
         signal,
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 409) {
+        setTrialClaimed(true);
+        throw new Error(data.error || 'Trial tokens have already been claimed');
+      }
       if (!response.ok) {
         throw new Error(data.error || 'Failed to claim trial tokens');
       }
-      setMessage(`Trial activated. ${data.credits} simulation tokens were added.`);
+      setTrialClaimed(true);
+      const added = Number(data.credits) || 0;
+      if (user && added > 0 && typeof syncUser === 'function') {
+        const nextCredits = (Number(user.simulationTokens) || 0) + added;
+        syncUser({ ...user, simulationTokens: nextCredits }, token);
+      }
+      setMessage(`Trial activated. ${data.credits} simulation credits were added to your account.`);
       setMessageType('success');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
@@ -120,11 +161,11 @@ export function PaidPlans() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 px-4 py-12 dark:bg-slate-950">
+    <div className="min-h-screen bg-gray-50 px-4 py-8 dark:bg-slate-950 sm:py-12">
       <div className="max-w-7xl mx-auto">
         {/* Success/Error Messages */}
         {message && (
-          <div className="mb-8">
+          <div className="mb-8" role={messageType === 'error' ? 'alert' : 'status'}>
             <Alert
               color={messageType === 'success' ? 'green' : 'red'}
               icon={messageType === 'success' ? <CheckCircleIcon className="h-5 w-5" /> : <XMarkIcon className="h-5 w-5" />}
@@ -137,90 +178,125 @@ export function PaidPlans() {
         )}
 
         {/* Header Section */}
-        <div className="text-center mb-16">
-          <Typography variant="h1" className="mb-4 text-4xl font-bold text-gray-900 dark:text-slate-50 lg:text-5xl">
-            Choose Your Plan
+        <div className="text-center mb-10 sm:mb-14">
+          <Typography variant="h1" className="mb-3 text-3xl font-bold text-gray-900 dark:text-slate-50 sm:text-4xl lg:text-5xl">
+            Plans &amp; Credits
           </Typography>
-          <Typography variant="lead" className="mx-auto mb-8 max-w-3xl text-xl text-gray-600 dark:text-slate-400">
-            Elevate your molecular research without breaking the bank! Our pricing options make 
-            advanced computational tools accessible to every researcher and scientist.
+          <Typography variant="lead" className="mx-auto mb-6 max-w-3xl text-base text-gray-600 dark:text-slate-300 sm:text-lg">
+            Purchase one-time simulation credit packs via Stripe Checkout. There is no recurring subscription.
           </Typography>
-          
-
+          {currentCredits !== null && (
+            <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm font-medium text-slate-700 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              <span>Current balance:</span>
+              <span className="font-bold text-slate-900 tabular-nums dark:text-brand-300">
+                {currentCredits} credits
+              </span>
+            </div>
+          )}
         </div>
+
+        {/* Demo notice (once, above the grid instead of repeated inside every card) */}
+        {user?.demo && (
+          <div
+            role="status"
+            className="mx-auto mb-8 max-w-3xl rounded-xl border border-brand-200 bg-brand-50 px-5 py-4 text-center text-sm text-slate-800 dark:border-brand-800 dark:bg-slate-900 dark:text-slate-200"
+          >
+            You are viewing a shared demo session. Sign in with a personal account to claim trial credits or buy a credit pack.
+          </div>
+        )}
 
         {/* Pricing Cards */}
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
-          {plans.map((plan) => (
-            <div key={plan.name} className="relative">
-              <Card className="h-full shadow-lg transition-all duration-300 hover:shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900">
-                <CardBody className="p-8">
-                  <div className="text-center mb-8">
-                    <Typography variant="h4" className="mb-2 font-bold text-gray-900 dark:text-slate-100">
-                      {plan.name}
-                    </Typography>
-                    <Typography className="mb-6 text-gray-600 dark:text-slate-300">
-                      {plan.subtitle}
-                    </Typography>
-                    
-                    <div className="mb-4">
-                      <div className="flex items-baseline justify-center">
-                        <Typography variant="h2" className="text-4xl font-bold text-gray-900 dark:text-slate-100">
-                          {plan.price ? `$${plan.price}` : 'Free'}
-                        </Typography>
-                        {plan.price ? (
-                          <Typography className="ml-1 text-gray-500 dark:text-slate-400">one-time</Typography>
-                        ) : null}
-                      </div>
+          {plans.map((plan) => {
+            const perCredit = formatPerCredit(plan);
+            const isTrialDone = plan.name === 'Trial' && trialClaimed;
+            return (
+              <div key={plan.name} className="relative flex">
+                <Card className="flex h-full w-full flex-col shadow-lg transition-all duration-300 hover:shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900">
+                  <CardBody className="flex h-full flex-col p-6 sm:p-8">
+                    <div className="text-center mb-6">
+                      <Typography variant="h4" className="mb-2 font-bold text-gray-900 dark:text-slate-100">
+                        {plan.name}
+                      </Typography>
+                      <Typography className="mb-5 min-h-[3rem] text-sm text-gray-600 dark:text-slate-300">
+                        {plan.subtitle}
+                      </Typography>
 
-                    </div>
-                    
-                    <Typography className="mb-6 text-sm text-gray-600 dark:text-slate-300">
-                      {plan.description}
-                    </Typography>
-                  </div>
-
-                  <div className="space-y-4 mb-8">
-                    {plan.features.map((feature, idx) => (
-                      <div key={idx} className="flex items-start gap-3">
-                        <CheckIcon className="h-5 w-5 text-green-500 mt-0.5 flex-shrink-0" />
-                        <Typography className="text-sm text-gray-700 dark:text-slate-200">
-                          {feature}
-                        </Typography>
-                      </div>
-                    ))}
-                  </div>
-                  {user?.demo ? (
-                    <p className="text-sm">Sign in with a personal account to claim credits or buy a pack.</p>
-                  ) : (
-                    <Button
-                      onClick={() => handlePlanSelection(plan)}
-                      aria-label={plan.name === 'Trial' ? 'Claim Trial credits' : `Purchase ${plan.name} credit pack`}
-                      color={plan.buttonColor}
-                      size="lg"
-                      className="w-full"
-                      variant="outlined"
-                      disabled={Boolean(loadingPlan)}
-                    >
-                      {loadingPlan === plan.name ? (
-                        <div className="flex items-center justify-center">
-                          <Spinner className="h-4 w-4 mr-2" />
-                          Processing...
+                      <div className="mb-3">
+                        <div className="flex items-baseline justify-center">
+                          <Typography variant="h2" className="text-4xl font-bold text-gray-900 tabular-nums dark:text-slate-100">
+                            {plan.price ? `$${plan.price}` : 'Free'}
+                          </Typography>
+                          {plan.price ? (
+                            <Typography className="ml-1.5 text-sm text-gray-500 dark:text-slate-400">one-time</Typography>
+                          ) : null}
                         </div>
+                        <p className="mt-1 text-xs font-medium text-brand-700 tabular-nums dark:text-brand-300">
+                          {plan.credits} simulation credits{perCredit ? ` · ${perCredit}` : ' · one-time claim'}
+                        </p>
+                      </div>
+
+                      <Typography className="text-sm text-gray-600 dark:text-slate-300">
+                        {plan.description}
+                      </Typography>
+                    </div>
+
+                    <div className="flex-1 space-y-3 mb-8">
+                      {plan.features.map((feature, idx) => (
+                        <div key={idx} className="flex items-start gap-3">
+                          <CheckIcon aria-hidden="true" className="h-5 w-5 text-green-500 mt-0.5 flex-shrink-0" />
+                          <Typography className="text-sm text-gray-700 dark:text-slate-200">
+                            {feature}
+                          </Typography>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-auto">
+                      {user?.demo ? (
+                        <p className="text-center text-xs text-slate-600 dark:text-slate-300">
+                          Sign in with a personal account to claim credits or buy a pack.
+                        </p>
                       ) : (
-                        plan.buttonText
+                        <>
+                          <Button
+                            onClick={() => handlePlanSelection(plan)}
+                            aria-label={plan.name === 'Trial' ? 'Claim Trial credits' : `Purchase ${plan.name} credit pack`}
+                            color={plan.buttonColor}
+                            size="lg"
+                            className="w-full"
+                            variant="outlined"
+                            disabled={Boolean(loadingPlan) || isTrialDone}
+                          >
+                            {loadingPlan === plan.name ? (
+                              <div className="flex items-center justify-center">
+                                <Spinner className="h-4 w-4 mr-2" />
+                                {plan.name === 'Trial' ? 'Claiming...' : 'Redirecting...'}
+                              </div>
+                            ) : isTrialDone ? (
+                              'Trial claimed'
+                            ) : (
+                              plan.buttonText
+                            )}
+                          </Button>
+                          {plan.price > 0 && (
+                            <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">
+                              Opens Stripe Checkout; credits apply automatically on confirmation.
+                            </p>
+                          )}
+                        </>
                       )}
-                    </Button>
-                  )}
-                </CardBody>
-              </Card>
-            </div>
-          ))}
+                    </div>
+                  </CardBody>
+                </Card>
+              </div>
+            );
+          })}
         </div>
 
         {/* Additional Info Section */}
-        <div className="mt-16 text-center">
-          <Typography className="mb-4 text-gray-600 dark:text-slate-400">
+        <div className="mt-14 text-center">
+          <Typography className="mb-4 text-sm text-gray-600 dark:text-slate-400 sm:text-base">
             New customers receive 50 credits automatically at signup. The Trial adds 4 more credits when claimed, once per account. Paid packs are added automatically after payment.
           </Typography>
           <Typography className="text-sm text-gray-500 dark:text-slate-400">
