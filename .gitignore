@@ -56,3 +56,6 @@ ds-bundle/
 
 # graphify knowledge-graph output — regenerated, not source
 graphify-out/
+
+# Screenshots and logs of failed browser tests
+e2e/artifacts/

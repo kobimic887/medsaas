@@ -140,6 +140,7 @@ bun --cwd=server run test:folding-history # normal-app history, privacy and rest
 bun --cwd=server run test:compound-searches # Home search history: uniqueness, ownership, 400/503
 bun --cwd=server run test:workspace # projects and saved sets: ownership, limits, project deletion
 bun run test:workspace-ui    # saved-set payloads against the server validator, reselection, reopen steps
+bun run test:e2e             # main user flows in installed Chrome (E2E_BROWSER picks another) on the built client; run after a build
 bun run test:result-views    # Home sort/filter/columns, charts/comparisons, annotated reports & privacy
 bun --cwd=server run test:owned-search # owned ID/exact/substructure/batch merge + precompressed assets
 ```
