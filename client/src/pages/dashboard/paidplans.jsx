@@ -16,8 +16,8 @@ const PLAN_BUTTON =
   "align-middle select-none font-sans font-bold text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none rounded-lg text-sm py-3.5 px-7 border hover:opacity-75 focus:ring active:opacity-[0.85] w-full";
 const PLAN_BUTTON_COLORS = {
   gray: "border-gray-900 text-gray-900 focus:ring-gray-300",
-  blue: "border-blue-500 text-blue-500 focus:ring-blue-200",
-  purple: "border-purple-500 text-purple-500 focus:ring-purple-200",
+  blue: "border-blue-500 text-blue-800 focus:ring-blue-200 dark:text-blue-200",
+  purple: "border-purple-500 text-purple-700 focus:ring-purple-200 dark:text-purple-200",
 };
 
 const formatPerCredit = (plan) => {
@@ -254,7 +254,7 @@ export function PaidPlans() {
                             {plan.price ? `$${plan.price}` : 'Free'}
                           </h2>
                           {plan.price ? (
-                            <p className={`${TEXT} ml-1.5 text-gray-500 dark:text-slate-400`}>one-time</p>
+                            <p className={`${TEXT} ml-1.5 text-gray-700 dark:text-slate-400`}>one-time</p>
                           ) : null}
                         </div>
                         <p className="mt-1 text-xs font-medium text-brand-700 tabular-nums dark:text-brand-300">
@@ -323,8 +323,8 @@ export function PaidPlans() {
           <p className={`${TEXT} mb-4 text-gray-600 dark:text-slate-400 sm:text-base`}>
             New customers receive 50 credits automatically at signup. The Trial adds 4 more credits when claimed, once per account. Paid packs are added automatically after payment.
           </p>
-          <p className={`${TEXT} text-gray-500 dark:text-slate-400`}>
-            Questions about our plans? <a href="mailto:sales@asinex.com?subject=Plan%20inquiry" className="text-blue-600 hover:underline dark:text-blue-300">Contact our sales team</a>
+          <p className={`${TEXT} text-gray-700 dark:text-slate-400`}>
+            Questions about our plans? <a href="mailto:sales@asinex.com?subject=Plan%20inquiry" className="text-blue-800 hover:underline dark:text-blue-300">Contact our sales team</a>
           </p>
         </div>
       </div>

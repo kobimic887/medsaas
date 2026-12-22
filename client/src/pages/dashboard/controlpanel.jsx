@@ -239,6 +239,7 @@ function CopySmiles({ text }) {
 // behind it from screen readers. The parent mounts it only while it is open.
 function AdmetDialog({ onClose, returnFocusTo, children }) {
   const ref = React.useRef(null);
+  const pressedOutside = React.useRef(false);
   React.useEffect(() => {
     ref.current.showModal();
     return () => {
@@ -253,7 +254,9 @@ function AdmetDialog({ onClose, returnFocusTo, children }) {
       ref={ref}
       aria-labelledby="history-admet-heading"
       onClose={onClose}
-      onClick={(event) => { if (event.target === event.currentTarget) ref.current.close(); }}
+      // Dragging a text selection past the edge also ends in a click on the dialog.
+      onPointerDown={(event) => { pressedOutside.current = event.target === event.currentTarget; }}
+      onClick={(event) => { if (pressedOutside.current && event.target === event.currentTarget) ref.current.close(); }}
       className="m-auto max-h-[80vh] w-full max-w-[min(72rem,calc(100vw-2rem))] overflow-auto rounded-lg bg-white p-0 text-gray-900 shadow-xl backdrop:bg-black/50 dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30"
     >
       <div className="p-6">
@@ -280,23 +283,25 @@ export function ControlPanel() {
   const focusKind = searchParams.get("focus") || sectionOfHash(location.hash);
   const focusId = searchParams.get("id") || "";
   const focusNonce = location.state?.paletteFocusNonce || "";
+  // Back returns to where the reader was, not to what the link named. Only for the
+  // restored entry: a later palette jump on this page has its own location key.
+  const atRestoredView = returnedTo?.key === location.key;
   const workspaceFocusTarget = React.useMemo(
-    () => ((focusKind === "project" || focusKind === "set") && focusId
+    () => (!atRestoredView && (focusKind === "project" || focusKind === "set") && focusId
       ? { kind: focusKind, id: focusId, nonce: focusNonce }
       : null),
-    [focusKind, focusId, focusNonce]
+    [atRestoredView, focusKind, focusId, focusNonce]
   );
 
   React.useEffect(() => {
-    // Back returns to where the reader was, not to the section the link named.
-    if (!HISTORY_SECTIONS[focusKind] || returnedTo) return undefined;
+    if (!HISTORY_SECTIONS[focusKind] || atRestoredView) return undefined;
     let stop;
     const frame = window.requestAnimationFrame(() => { stop = jumpToSection(focusKind, "instant"); });
     return () => {
       window.cancelAnimationFrame(frame);
       stop?.();
     };
-  }, [focusKind, focusNonce, returnedTo]);
+  }, [focusKind, focusNonce, location.key, atRestoredView]);
   const [userSimulationLogs, setUserSimulationLogs] = React.useState([]);
   const [filter, setFilter] = React.useState(returnedTo?.filter || "");
   const [visibleCount, setVisibleCount] = React.useState(returnedTo?.visibleCount || HISTORY_BATCH);

@@ -1087,7 +1087,7 @@ export function PyxisAdmin() {
               <div className="mt-5 flex flex-wrap gap-3">
                 <Link
                   to="/dashboard/simulation"
-                  className="inline-flex items-center rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white no-underline transition-colors hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+                  className="inline-flex items-center rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white no-underline transition-colors hover:bg-brand-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
                   Return to Home
                 </Link>
@@ -1197,7 +1197,7 @@ export function PyxisAdmin() {
 
       {/* Master-detail responsive workspace. Hidden, not unmounted, so open edits survive a look at the queue. */}
       <div hidden={view !== "accounts"}>
-      <div className="grid gap-6 lg:grid-cols-[minmax(320px,400px)_1fr] lg:items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(320px,400px)_1fr] lg:items-start">
         {/* Accounts directory panel */}
         <section
           aria-label="Customer accounts"
@@ -1243,7 +1243,7 @@ export function PyxisAdmin() {
                 </div>
                 <button
                   type="submit"
-                  className="shrink-0 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+                  className="shrink-0 rounded-lg bg-brand-700 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-brand-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
                   Search
                 </button>

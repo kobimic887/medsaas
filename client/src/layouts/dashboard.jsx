@@ -172,7 +172,7 @@ function DashboardShell() {
                   ))
                 : []
             )}
-            <Route path="*" element={<Navigate to="simulation" replace />} />
+            <Route path="*" element={<Navigate to="/dashboard/simulation" replace />} />
           </Routes>
         </main>
 

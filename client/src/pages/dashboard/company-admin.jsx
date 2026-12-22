@@ -75,6 +75,15 @@ function formatNumber(value) {
   return number.toLocaleString();
 }
 
+// Material Tailwind's own 500-step chips put white text on colours too light to read.
+const CHIP_CLASS = {
+  amber: "w-fit bg-amber-500 text-gray-900",
+  blue: "w-fit bg-blue-800 text-white",
+  green: "w-fit bg-green-800 text-white",
+  red: "w-fit bg-red-800 text-white",
+  gray: "w-fit",
+};
+
 function roleChipColor(role) {
   if (role === "owner") return "amber";
   if (role === "admin") return "blue";
@@ -612,15 +621,16 @@ export function CompanyAdmin() {
           </Typography>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-blue-gray-100 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
+          <div className="flex max-w-full flex-wrap rounded-lg border border-blue-gray-100 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
             {tabs.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setActiveTab(key)}
+                aria-pressed={activeTab === key}
                 className={`flex min-h-[40px] items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors ${
                   activeTab === key
-                    ? "bg-brand-500 text-white"
+                    ? "bg-brand-700 text-white"
                     : "text-blue-gray-700 hover:bg-blue-gray-50 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
@@ -778,7 +788,7 @@ export function CompanyAdmin() {
                             </td>
                             <td className="px-5 py-4">
                               {isOwner ? (
-                                <Chip value="owner" color="amber" size="sm" className="w-fit" />
+                                <Chip value="owner" color="amber" size="sm" className={CHIP_CLASS.amber} />
                               ) : (
                                 <select
                                   className="h-10 w-32 rounded-md border border-blue-gray-200 bg-white px-2 text-sm text-blue-gray-700 outline-none focus:border-gray-900"
@@ -794,6 +804,7 @@ export function CompanyAdmin() {
                               <input
                                 type="number"
                                 min="0"
+                                aria-label={`Credits for ${member.username}`}
                                 className="h-10 w-24 rounded-md border border-blue-gray-200 px-2 text-sm text-blue-gray-700 outline-none focus:border-gray-900"
                                 value={draft.simulationTokens}
                                 onChange={(event) => updateMemberDraft(member.username, "simulationTokens", event.target.value)}
@@ -805,9 +816,9 @@ export function CompanyAdmin() {
                                   value={member.active === false ? "disabled" : "active"}
                                   color={member.active === false ? "red" : "green"}
                                   size="sm"
-                                  className="w-fit"
+                                  className={CHIP_CLASS[member.active === false ? "red" : "green"]}
                                 />
-                                <Chip value={member.role || "member"} color={roleChipColor(member.role)} size="sm" className="w-fit" />
+                                <Chip value={member.role || "member"} color={roleChipColor(member.role)} size="sm" className={CHIP_CLASS[roleChipColor(member.role)]} />
                               </div>
                             </td>
                             <td className="px-5 py-4">
@@ -844,6 +855,7 @@ export function CompanyAdmin() {
                                     size="sm"
                                     variant="text"
                                     color={member.active === false ? "green" : "amber"}
+                                    className={member.active === false ? "text-green-800 dark:text-green-300" : "text-deep-orange-900 dark:text-amber-300"}
                                     onClick={() => handleMemberActive(member, member.active === false)}
                                     disabled={saving === `active-${member.username}`}
                                   >
@@ -855,7 +867,7 @@ export function CompanyAdmin() {
                                     size="sm"
                                     variant="text"
                                     color="red"
-                                    className="flex items-center gap-2"
+                                    className="flex items-center gap-2 text-red-800 dark:text-red-300"
                                     onClick={() => setPendingRemoval(member.username)}
                                   >
                                     <TrashIcon className="h-4 w-4" />
@@ -1040,7 +1052,7 @@ export function CompanyAdmin() {
                   </Typography>
                   <Button
                     type="button"
-                    className="flex w-full items-center justify-center gap-2 !bg-brand-500 sm:w-auto"
+                    className="flex w-full items-center justify-center gap-2 !bg-brand-700 sm:w-auto"
                     onClick={handleBrandingSave}
                     disabled={
                       !brandingDirty
@@ -1285,7 +1297,7 @@ export function CompanyAdmin() {
                             value={log.status || "success"}
                             color={statusChipColor(log.status)}
                             size="sm"
-                            className="w-fit"
+                            className={CHIP_CLASS[statusChipColor(log.status)]}
                           />
                         </td>
                         <td className="px-5 py-4">

@@ -117,7 +117,9 @@ const checks = [
     requireAuth.includes("const signedOut = !isAuthenticated && wasSignedInRef.current;")
     && requireAuth.includes('to={signedOut ? "/auth/sign-in" : signInPathFor(location)}')
     && !read("client/src/widgets/layout/dashboard-navbar.jsx").includes("signInPathFor")],
-  ["dashboard default and unknown routes land on Home", (dashboardLayout.match(/<Navigate to="simulation" replace \/>/g) || []).length === 2],
+  // A relative target on the "*" route resolves below the unknown address and redirects forever.
+  ["dashboard default and unknown routes land on Home", dashboardLayout.includes('<Route index element={<Navigate to="simulation" replace />} />')
+    && dashboardLayout.includes('<Route path="*" element={<Navigate to="/dashboard/simulation" replace />} />')],
   ["Tab from the username reaches the password before Forgot password?",
     signIn.indexOf('id="signin-password"') > 0 && signIn.indexOf('id="signin-password"') < signIn.lastIndexOf("Forgot password?")
     && signIn.indexOf('id="signin-username"') < signIn.indexOf('id="signin-password"')],
