@@ -381,6 +381,13 @@ export function Simulation({ active = true }) {
     }
   }, [searchLoading, topLoading, topMolecules.length]);
 
+  // TPSA cells and previews need RDKit (about 2 MB compressed). Fetch it alongside
+  // a running search, never on Home mount. The loader shares one promise and clears
+  // it on failure, so later cells still retry.
+  useEffect(() => {
+    if (searchLoading) void window.loadRDKit?.().catch(() => {});
+  }, [searchLoading]);
+
   useEffect(() => {
     if (!active) {
       setShowClipboardPopup(false);

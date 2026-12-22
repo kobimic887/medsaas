@@ -27,6 +27,10 @@ assert.deepEqual(smilesFile(listRows, [3, 1, 0]), { text: 'CC\tA 1\nC[C@H](O)F\t
 assert.deepEqual(smilesFile([{ smiles: 'CC extra' }, { smiles: 'N' }], [0, 1]), { text: 'N\n', skipped: 1 });
 assert.deepEqual(smilesFile(listRows, [2]), { text: '', skipped: 1 });
 
+// RDKit is fetched with a running search only; loading it on Home mount would add ~2 MB to login.
+const homeSource = readFileSync(path.join(root, 'client/src/pages/dashboard/simulation.jsx'), 'utf8');
+assert.deepEqual(homeSource.match(/^.*loadRDKit.*$/gm), ['    if (searchLoading) void window.loadRDKit?.().catch(() => {});']);
+
 const React = clientRequire('react');
 
 const {

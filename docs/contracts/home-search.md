@@ -27,7 +27,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   Home query controls and result tables live in `client/src/pages/dashboard/simulation/`.
   Keep Home and the dashboard shell free of eager Material Tailwind imports.
   Structure previews and the SMARTS worker load the same pinned client RDKit
-  on demand via `client/src/utils/rdkitLoader.js`. Ship both hashed JS and WASM
+  on demand via `client/src/utils/rdkitLoader.js`. A running search is that demand: Home starts the
+  download when the search starts, never on mount. Ship both hashed JS and WASM
   with the frontend. Structure previews depict exact SMILES with browser RDKit. Checkout currency is
   automatic from the browser time zone (EU pays EUR, others USD). Stock uses
   Dmitry’s December 2025 USD list (1–10 tier, not LAS / LAS / PRO). Macrocycles

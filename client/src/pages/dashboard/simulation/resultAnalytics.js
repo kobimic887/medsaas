@@ -9,6 +9,7 @@ export {
   extractRowMinPackPrice,
   extractRowSnapshotMg,
   extractSortValue,
+  codesNotLoaded,
   filterAndSortIndices,
   listActiveNumericFilters,
   parseLeadTimeDays,
