@@ -91,6 +91,13 @@ export function PyxisAdminManualOrder({ account, defaultAddresses = null, disabl
       // Network, timeout and 5xx failures keep the key so a retry cannot duplicate.
       const status = submitError?.status || 0;
       if (status >= 400 && status < 500 && status !== 409) keyRef.current = newIdempotencyKey();
+      if (submitError?.code === "IDEMPOTENCY_CONFLICT") {
+        // An earlier attempt got through although its answer was lost, and the form
+        // was edited since. Say so, and let a deliberate next submit go ahead.
+        keyRef.current = newIdempotencyKey();
+        setError("An earlier version of this order was already recorded. Refresh this account and check its orders first. Record again only if you need a second order.");
+        return;
+      }
       setError(submitError?.message || "Could not record the order.");
     } finally {
       setSaving(false);
