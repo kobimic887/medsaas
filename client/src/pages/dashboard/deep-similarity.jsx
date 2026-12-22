@@ -22,6 +22,8 @@ import {
 // interceptor treats as a dead session and signs the user out.
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 
+import { downloadText, similarityCsv } from "../../utils/scientificDownloads";
+
 export function DeepSimilarity() {
   const [searchType, setSearchType] = useState("exact");
   const [searchQuery, setSearchQuery] = useState("");
@@ -38,7 +40,8 @@ export function DeepSimilarity() {
   const [error, setError] = useState("");
   // idle | ok | empty | error
   const [searchStatus, setSearchStatus] = useState("idle");
-  const [searchedFor, setSearchedFor] = useState("");
+  const [submitted, setSubmitted] = useState({});
+  const queryForm = useRef(null);
   const searchControllerRef = useRef(null);
 
   useEffect(() => () => searchControllerRef.current?.abort(), []);
@@ -79,7 +82,10 @@ export function DeepSimilarity() {
     setError("");
     setResults([]);
     setSearchStatus("idle");
-    setSearchedFor(query);
+    setSubmitted({
+      query, mode: searchType, datasetId,
+      ...(searchType === "similarity" && { fingerprint: fingerprintType, metric: similarityMetric, threshold }),
+    });
 
     try {
       let url = "";
@@ -186,7 +192,7 @@ export function DeepSimilarity() {
               <p className="text-sm text-blue-gray-500">No datasets are available yet.</p>
             )}
           </div>
-          <form
+          <form ref={queryForm}
             className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_10rem_auto]"
             onSubmit={(event) => {
               event.preventDefault();
@@ -295,18 +301,22 @@ export function DeepSimilarity() {
           )}
 
           {searchStatus === "ok" && (
-            <div className="flex items-center justify-between border-b border-blue-gray-100 pb-3 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-gray-100 pb-3 dark:border-slate-800">
               <Typography variant="small" color="blue-gray" className="font-medium dark:text-slate-300">
                 {results.length} result{results.length !== 1 ? "s" : ""}
               </Typography>
-              <Typography variant="small" color="gray" className="dark:text-slate-500">Ranked by your selected search mode</Typography>
+              <Typography variant="small" color="gray" className="dark:text-slate-500">{submitted.mode} · <span className="break-all">{submitted.query}</span></Typography>
+              <button type="button" className="text-sm font-medium text-blue-700 dark:text-blue-300"
+                onClick={() => downloadText("similarity-results.csv", similarityCsv(results, submitted), "text/csv")}>
+                Download CSV
+              </button>
             </div>
           )}
 
           {searchStatus === "empty" && (
             <Alert color="amber" className="border border-amber-200 dark:border-amber-900/60">
-              No matches for <span className="font-mono font-semibold">{searchedFor}</span>. The query parsed successfully, but nothing in the catalogue matched it.
-              {searchType === "similarity" && " Try lowering the similarity threshold."}
+              No matches for <span className="font-mono font-semibold">{submitted.query}</span>. The query parsed successfully, but nothing in the catalogue matched it.
+              {submitted.mode === "similarity" && " Try lowering the similarity threshold."}
             </Alert>
           )}
 
@@ -327,12 +337,21 @@ export function DeepSimilarity() {
                   <code className="mt-3 block max-h-16 overflow-auto break-all rounded-lg bg-blue-gray-50 px-3 py-2 text-xs leading-relaxed text-blue-gray-700 dark:bg-slate-900 dark:text-slate-300">
                     {item.canonical_smiles || "No canonical SMILES returned"}
                   </code>
-                  {(item.metadata?.compound_id || item.metadata?.molecular_formula || item.metadata?.monoisotopic_mass || item.metadata?.activity_score) && (
+                  {item.canonical_smiles && (
+                    <button type="button" className="mt-2 text-sm font-medium text-blue-700 dark:text-blue-300"
+                      onClick={() => {
+                        setSearchQuery(item.canonical_smiles);
+                        queryForm.current?.querySelector("input")?.focus();
+                      }}>
+                      Use as query
+                    </button>
+                  )}
+                  {(item.metadata?.compound_id || item.metadata?.molecular_formula || item.metadata?.monoisotopic_mass || item.metadata?.activity_score != null) && (
                     <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-blue-gray-100 pt-3 text-xs dark:border-slate-800">
                       {item.metadata?.compound_id && <div><dt className="text-blue-gray-500 dark:text-slate-500">Compound</dt><dd className="truncate font-medium text-blue-gray-800 dark:text-slate-300">{item.metadata.compound_id}</dd></div>}
                       {item.metadata?.molecular_formula && <div><dt className="text-blue-gray-500 dark:text-slate-500">Formula</dt><dd className="truncate font-medium text-blue-gray-800 dark:text-slate-300">{item.metadata.molecular_formula}</dd></div>}
                       {item.metadata?.monoisotopic_mass && <div><dt className="text-blue-gray-500 dark:text-slate-500">Mass</dt><dd className="truncate font-medium text-blue-gray-800 dark:text-slate-300">{item.metadata.monoisotopic_mass}</dd></div>}
-                      {item.metadata?.activity_score && <div><dt className="text-blue-gray-500 dark:text-slate-500">Activity</dt><dd className="truncate font-medium text-blue-gray-800 dark:text-slate-300">{item.metadata.activity_score}</dd></div>}
+                      {item.metadata?.activity_score != null && <div><dt className="text-blue-gray-500 dark:text-slate-500">Activity</dt><dd className="truncate font-medium text-blue-gray-800 dark:text-slate-300">{item.metadata.activity_score}</dd></div>}
                     </dl>
                   )}
                 </article>

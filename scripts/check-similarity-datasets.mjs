@@ -58,6 +58,24 @@ try {
   tree = render(); picker().props.onChange({ target: { value: '' } });
   tree = render(); find(tree, n => n.type === 'form').props.onSubmit({ preventDefault() {} }); await flush();
   assert.equal(new URL(requests.at(-1).url, 'http://test').searchParams.has('dataset_id'), false);
+  responder = async () => Response.json({ results: [{ molecule_id: 'M"1', canonical_smiles: 'F/C=C/F', similarity: 0, metadata: { activity_score: 0 } }, {}] });
+  find(render(), n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  await flush();
+  const reuse = nodes(render()).filter(n => n.props?.children === 'Use as query');
+  assert.equal(reuse.length, 1);
+  const count = requests.length;
+  reuse[0].props.onClick();
+  assert.equal(find(render(), n => n.type === 'Input').props.value, 'F/C=C/F');
+  assert.equal(requests.length, count);
+  let download;
+  globalThis.document = { body: { appendChild() {} }, createElement: () => ({ click() { download = fetchBlob(this.href); }, remove() {} }) };
+  const fetchBlob = url => realFetch(url).then(res => res.text());
+  globalThis.window = { setTimeout: fn => fn() };
+  find(render(), n => n.props?.children === 'Download CSV').props.onClick();
+  const csv = await download;
+  assert.ok(csv.includes('"C[NH3+]","substructure","","","","","M""1","F/C=C/F","0","","","","0"'));
+  delete globalThis.document;
+  delete globalThis.window;
   // Re-mount into a failed listing, then retry successfully.
   state.length = effects.length = refs.length = 0;
   responder = async () => Response.json({ error: 'unavailable' }, { status: 503 });
