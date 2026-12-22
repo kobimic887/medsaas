@@ -47,7 +47,7 @@ await assert.rejects(checkDockingResponse(new Response('', { status: 401 })), er
 // Execute the real backfill boundary; runtime defaults must never be written to Atlas.
 let savedCompanyPatch;
 const company = { _id: 'company', companyId: 'company', usagePolicy: {}, monthlyUsage: { monthKey: 'current' } };
-const companySource = source.slice(source.indexOf('async function getCompanyRecord('), source.indexOf('async function incrementCompanyMonthlyUsage('));
+const companySource = source.slice(source.indexOf('async function getCompanyRecord('), source.indexOf('async function getRequestLigandServiceConfig('));
 const loadCompany = new Function('companiesCollection', 'toObjectIdSafe', 'normalizeUsagePolicy', 'normalizeMonthlyUsage', 'normalizeLigandServiceConfig', 'normalizeBrandPalette', companySource + '; return getCompanyRecord;')({
   async findOne() { return company; }, async updateOne(_query, update) { savedCompanyPatch = update.$set; },
 }, () => null, x => x, x => x, x => ({ dockingApiUrl: 'http://127.0.0.1:18000/docking', ...x }), x => x);

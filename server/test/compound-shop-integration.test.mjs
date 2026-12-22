@@ -46,7 +46,7 @@ try {
   mongo = new MongoClient(memory.getUri(dbName));
   await mongo.connect();
   const db = mongo.db(dbName);
-  await db.collection('users').insertMany([user, peer].map(u => ({ ...u, active: true, verified: true, email: `${u.username}@example.test`, simulationTokens: 17 })));
+  await db.collection('users').insertMany([user, peer].map(({ userId, ...u }) => ({ ...u, _id: userId, active: true, verified: true, email: `${u.username}@example.test`, simulationTokens: 17 })));
   await db.collection('companies').insertOne({ companyId: user.companyId, active: true, name: 'Shop fixture' });
   const runtime = process.env.SERVER_RUNTIME || 'bun';
   child = spawn(runtime === 'bun' ? (process.env.BUN_PATH || `${process.env.HOME}/.bun/bin/bun`) : process.execPath, ['index.js'], {

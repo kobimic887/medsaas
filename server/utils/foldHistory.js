@@ -97,6 +97,10 @@ export function validateSavePayload(payload) {
   if (!payload || typeof payload !== "object") {
     throw Object.assign(new Error("Missing history payload."), { status: 400 });
   }
+  const entities = payload.request?.entities;
+  if (Array.isArray(entities) && entities.some((entity) => !entity || typeof entity !== "object")) {
+    throw Object.assign(new Error("Each entity must be an object."), { status: 400 });
+  }
   const name = typeof payload.name === "string" ? payload.name.trim() : "";
   if (!name) {
     throw Object.assign(new Error("Give this prediction a name."), { status: 400, code: "FOLD_NAME_REQUIRED" });

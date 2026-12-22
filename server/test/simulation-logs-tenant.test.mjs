@@ -38,8 +38,8 @@ await test('company user filter ORs companyId with both username shapes', () => 
     {
       $or: [
         { companyId: 'co-1' },
-        { username: 'alice' },
-        { 'user.username': 'alice' },
+        { username: 'alice', companyId: null },
+        { 'user.username': 'alice', companyId: null },
       ],
     },
   );
@@ -136,6 +136,16 @@ await test('username-only filter finds maintained row that lacks nested user', a
   const dual = await logs.find(buildTenantFilter({ username: 'bob' })).toArray();
   assert.equal(dual.length, 1);
   assert.equal(dual[0].simulationKey, 'topLevelOnly1');
+});
+
+await test('a reused username never reaches rows of another company', async () => {
+  await logs.deleteMany({});
+  await logs.insertMany([
+    { simulationKey: 'otherco000001', ...buildSimulationLogOwnership({ username: 'john', companyId: 'co-1' }) },
+    { simulationKey: 'legacy0000002', user: { username: 'john' } },
+  ]);
+  const keys = (await logs.find(buildTenantFilter({ username: 'john', companyId: 'co-2' })).toArray()).map((doc) => doc.simulationKey);
+  assert.deepEqual(keys, ['legacy0000002']);
 });
 
 await test('cache lookup with dual filter hits a legacy-shaped prior dock', async () => {
