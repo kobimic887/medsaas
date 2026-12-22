@@ -235,4 +235,8 @@ assert.ok(panel.includes('getProject(id,') && panel.includes('getSet(id,'), 'Wor
 assert.ok(panel.includes('startEditProject(project)') && panel.includes('Could not load project links before editing'), 'WorkspacePanel never opens ProjectForm before loading links');
 assert.ok(panel.includes("handleSetLaunch(set, 'reopen')") && panel.includes("handleSetLaunch(set, 'restore')"), 'WorkspacePanel loads full set on demand for reopen and refill-only restore');
 
+const saveDialog = read('components/workspace/SaveSetDialog.jsx');
+assert.ok(saveDialog.includes('onClose={handleClose}') && saveDialog.includes('if (saving) dialogRef.current?.showModal();'),
+  'repeated Escape during a save cannot hide a failure and leave Save unusable');
+
 console.log('✓ Saved sets and reopen checks passed');

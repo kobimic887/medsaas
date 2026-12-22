@@ -58,8 +58,15 @@ export default function SaveSetDialog({ draft, onClose, onSaved }) {
     }
   };
 
+  // A browser closes a dialog on repeated Escape even when cancel is prevented.
+  // Reopen it during a save, or a failed save would go unseen.
+  const handleClose = () => {
+    if (saving) dialogRef.current?.showModal();
+    else onClose();
+  };
+
   return (
-    <dialog ref={dialogRef} aria-labelledby={headingId} onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
+    <dialog ref={dialogRef} aria-labelledby={headingId} onClose={handleClose} onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
       className="m-auto max-h-[90vh] w-[min(30rem,calc(100vw-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-[1.25rem] text-slate-900 shadow-xl backdrop:bg-black/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50">
       <form onSubmit={submit} className="flex flex-col gap-[1rem]">
         <div>
