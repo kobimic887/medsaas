@@ -11,6 +11,7 @@ import {
   isAuthorizedPyxisAdmin,
   isCanonicalObjectId,
   parseAccountsListQuery,
+  orderStatusCondition,
   parseOrdersListQuery,
   parsePyxisAdminUserIds,
   parseStaffManualOrderBody,
@@ -409,9 +410,8 @@ export function createPyxisAdminRouter({
       }
 
       const orderFilterConditions = [buildAccountOrdersFilter(user)];
-      if (ordersQuery.status !== 'all') {
-        orderFilterConditions.push({ status: ordersQuery.status });
-      }
+      const accountOrderStatus = orderStatusCondition(ordersQuery.status);
+      if (accountOrderStatus) orderFilterConditions.push(accountOrderStatus);
       const orderFilter = orderFilterConditions.length === 1
         ? orderFilterConditions[0]
         : { $and: orderFilterConditions };
@@ -773,7 +773,8 @@ export function createPyxisAdminRouter({
         conditions.push(buildAccountOrdersFilter(targetUser));
       }
 
-      if (parsed.status !== 'all') conditions.push({ status: parsed.status });
+      const statusCondition = orderStatusCondition(parsed.status);
+      if (statusCondition) conditions.push(statusCondition);
       if (parsed.fulfillmentStatus === 'pending') {
         conditions.push({
           $or: [

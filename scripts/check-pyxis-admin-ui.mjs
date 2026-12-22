@@ -49,6 +49,7 @@ import {
   buildPaginationMeta,
   evaluateAccountStatusTarget,
   parseAccountsListQuery,
+  orderStatusCondition,
   parseOrdersListQuery,
   parseStatusUpdateBody,
   serializeStaffAccount,
@@ -603,6 +604,11 @@ console.log('\n[pyxis-admin-ui] 7. Orders queue across customers');
     options('PAYMENT_OPTIONS').length > 1 && options('FULFILLMENT_OPTIONS').length > 1
       && options('PAYMENT_OPTIONS').every((status) => !parseOrdersListQuery({ status }).error)
       && options('FULFILLMENT_OPTIONS').every((fulfillmentStatus) => !parseOrdersListQuery({ fulfillmentStatus }).error));
+  check('the queue opens on pending submitted or paid orders, without unpaid card checkouts',
+    queue.includes('DEFAULT_FILTERS = Object.freeze({ q: "", status: "needs_action", fulfillmentStatus: "pending", page: 1 })')
+      && queue.includes('useState(DEFAULT_FILTERS)') && options('PAYMENT_OPTIONS')[0] === 'needs_action'
+      && JSON.stringify(orderStatusCondition(parse(PYXIS_ADMIN_ENDPOINTS.orders({ status: 'needs_action' })).status)) === '{"status":{"$in":["submitted","paid"]}}'
+      && orderStatusCondition('all') === null && orderStatusCondition('expired').status === 'expired');
   check('queue data is dropped on account switch and 403, and stale responses are ignored',
     /<PyxisAdminOrdersQueue\s+key=\{accountKey\}/.test(page) && page.includes('onAccessRevoked={markDenied}')
       && queue.includes('isAdminAccessRevokedError(requestError)') && queue.includes('canCommitPyxisAdminResponse('));

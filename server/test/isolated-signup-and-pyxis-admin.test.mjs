@@ -1011,6 +1011,21 @@ async function main() {
     const filteredOrders = await api(B, '/api/pyxis-admin/orders?status=paid&currency=eur&q=LAS123', { token: staff1Token });
     check('staff orders list supports status, currency, and q filtering',
       filteredOrders.status === 200 && filteredOrders.body.orders.length === 1 && filteredOrders.body.orders[0].orderId === acme1OrderId);
+    const idsFor = async (query) => (await api(B, `/api/pyxis-admin/orders?${query}`, { token: staff1Token })).body.orders?.map((order) => order.orderId);
+    const submittedOrderId = compoundOrderId({ username: 'legacyowner', companyId: legacyCompanyId }, 'order-needs-action');
+    await orders.insertOne({ _id: submittedOrderId, username: 'legacyowner', companyId: legacyCompanyId, status: 'submitted', orderMethod: 'manual', fulfillmentStatus: 'pending', items: [], totalCents: null, currency: null, createdAt: now, updatedAt: now });
+    const needsAction = await idsFor('status=needs_action');
+    check('needs_action lists submitted and paid orders and leaves out unpaid checkouts',
+      needsAction.length === 3 && !needsAction.includes(acme2OrderId) && [acme1OrderId, legacyOrderId, submittedOrderId].every((id) => needsAction.includes(id)));
+    check('needs_action combines with fulfillment and search',
+      JSON.stringify(await idsFor('status=needs_action&fulfillmentStatus=pending')) === JSON.stringify([submittedOrderId])
+      && JSON.stringify(await idsFor('status=needs_action&q=LAS123')) === JSON.stringify([acme1OrderId]));
+    const accountNeedsAction = await api(B, `/api/pyxis-admin/accounts/${signupAcme2.body.user.userId}?orderStatus=needs_action`, { token: staff1Token });
+    check('account order history accepts the same filter', accountNeedsAction.status === 200 && accountNeedsAction.body.orders.length === 0);
+    check('a single payment status and an unknown one behave as before',
+      JSON.stringify(await idsFor('status=submitted')) === JSON.stringify([submittedOrderId])
+      && (await api(B, '/api/pyxis-admin/orders?status=submitted,paid', { token: staff1Token })).status === 400);
+    await orders.deleteOne({ _id: submittedOrderId });
     const singleOrder = await api(B, `/api/pyxis-admin/orders/${legacyOrderId}`, { token: staff1Token });
     check('staff single order detail returns order and safe account summary',
       singleOrder.status === 200

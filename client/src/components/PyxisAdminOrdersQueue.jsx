@@ -16,6 +16,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 const MAX_VISIBLE_LINES = 5;
 
 const PAYMENT_OPTIONS = [
+  { value: "needs_action", label: "Needs action: submitted or paid" },
   { value: "all", label: "All" },
   { value: "submitted", label: "Submitted (unpaid, manual)" },
   { value: "paid", label: "Paid" },
@@ -31,7 +32,7 @@ const FULFILLMENT_OPTIONS = [
   { value: "all", label: "All" },
 ];
 
-const DEFAULT_FILTERS = Object.freeze({ q: "", status: "all", fulfillmentStatus: "pending", page: 1 });
+const DEFAULT_FILTERS = Object.freeze({ q: "", status: "needs_action", fulfillmentStatus: "pending", page: 1 });
 
 const CHIP = "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold";
 const SELECT =
@@ -206,7 +207,9 @@ export function PyxisAdminOrdersQueue({ active, accountKey, reloadNonce, onOpenO
   const orders = result?.orders || [];
   const pagination = result?.pagination;
   const firstShown = pagination ? (pagination.page - 1) * pagination.pageSize + 1 : 0;
-  const isDefaultView = !filters.q && filters.status === "all" && filters.fulfillmentStatus === "pending";
+  const isDefaultView = !filters.q
+    && filters.status === DEFAULT_FILTERS.status
+    && filters.fulfillmentStatus === DEFAULT_FILTERS.fulfillmentStatus;
 
   let summary = "";
   if (loading) summary = "Loading orders…";
@@ -225,7 +228,7 @@ export function PyxisAdminOrdersQueue({ active, accountKey, reloadNonce, onOpenO
       <div>
         <h2 className="m-0 text-lg font-bold text-slate-900 dark:text-slate-50">Orders from all customers</h2>
         <p className="mb-0 mt-1 text-sm text-slate-600 dark:text-slate-300">
-          Card checkouts appear here before they are paid. Those have a dashed border and say Not paid. Open an order to complete it or change its addresses.
+          Starts with submitted and paid orders that are still pending. Choose another payment filter to see card checkouts nobody has paid; those say Not paid. Open an order to complete it or change its addresses.
         </p>
       </div>
 
@@ -316,7 +319,7 @@ export function PyxisAdminOrdersQueue({ active, accountKey, reloadNonce, onOpenO
 
       {result && !loading && orders.length === 0 && (
         <p className="m-0 rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
-          {isDefaultView ? "No pending orders." : "No orders match the current search or filters."}
+          {isDefaultView ? "No orders need action." : "No orders match the current search or filters."}
         </p>
       )}
 

@@ -19,7 +19,10 @@ const ALLOWED_ACCOUNT_SORTS = Object.freeze({
   credits_desc: { simulationTokens: -1, _id: -1 },
   credits_asc: { simulationTokens: 1, _id: 1 },
 });
-const ALLOWED_ORDER_STATUSES = new Set(['all', 'submitted', 'awaiting_payment', 'paid', 'expired', 'payment_failed']);
+// Orders staff can act on: sent to Pyxis or paid. Card checkouts are stored
+// before payment, so awaiting_payment, payment_failed and expired never qualify.
+const NEEDS_ACTION_ORDER_STATUSES = Object.freeze(['submitted', 'paid']);
+const ALLOWED_ORDER_STATUSES = new Set(['all', 'needs_action', 'submitted', 'awaiting_payment', 'paid', 'expired', 'payment_failed']);
 const ALLOWED_FULFILLMENT_STATUSES = new Set(['all', 'pending', 'processing', 'shipped', 'delivered', 'cancelled', 'completed']);
 const ALLOWED_ORDER_CURRENCIES = new Set(['all', 'usd', 'eur']);
 
@@ -272,6 +275,12 @@ export function parseAccountsListQuery(query = {}) {
     page: pageCheck.value,
     pageSize: pageSizeCheck.value,
   };
+}
+
+/** Mongo condition for a parsed order `status` filter, or null for every status. */
+export function orderStatusCondition(status) {
+  if (status === 'all') return null;
+  return { status: status === 'needs_action' ? { $in: [...NEEDS_ACTION_ORDER_STATUSES] } : status };
 }
 
 export function parseOrdersListQuery(query = {}, { defaultPageSize = PYXIS_ADMIN_DEFAULT_PAGE_SIZE } = {}) {
