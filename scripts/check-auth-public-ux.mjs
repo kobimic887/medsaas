@@ -19,6 +19,12 @@ const mainLayout = read("client/src/layouts/mainpage.jsx");
 const clientIndex = read("client/index.html");
 const branding = read("client/src/config/branding.js");
 const mainHome = read("client/src/pages/main/mainhome.jsx");
+const aboutUs = read("client/src/pages/main/about-us.jsx");
+const services = read("client/src/pages/main/services.jsx");
+const servicesImages = read("client/src/data/servicesImages.js");
+const insights = read("client/src/pages/main/insights.jsx");
+const contactUs = read("client/src/pages/main/contact-us.jsx");
+const tailwindCss = read("client/src/tailwind.css");
 const navbar = read("client/src/widgets/layout/main-navbar.jsx");
 const blog = read("client/src/pages/main/blog.jsx");
 const blogContext = read("client/src/context/blog.jsx");
@@ -74,6 +80,21 @@ const checks = [
   ["public pages do not eagerly initialize RDKit", !clientIndex.includes("window.loadRDKit().then")],
   ["marketing home contains no invented usage totals", !mainHome.includes("Labs Onboarded") && !mainHome.includes("Simulations Run") && !mainHome.includes("1M+")],
   ["marketing home omits unverified template claims", ["1B enumerated", "Revenue analytics", "growing network", "Score: 9.2", "ΔG: −8.4"].every((claim) => !mainHome.includes(claim))],
+  ["marketing home honors reduced motion and renders hero immediately without scroll reveal lag",
+    mainHome.includes("prefers-reduced-motion: reduce")
+    && tailwindCss.includes("@media (prefers-reduced-motion: reduce)")
+    && !mainHome.includes("Register Your Lab")],
+  ["public marketing assets are base-aware with intrinsic dimensions and dark-mode styling",
+    aboutUs.includes('withAppBase("/img/pyxis-hero.jpg")')
+    && aboutUs.includes('loading="lazy"')
+    && aboutUs.includes("width={2560}")
+    && servicesImages.includes("withAppBase(")
+    && services.includes("aspect-[16/10]")
+    && services.includes("/main/contact-us?subject=")
+    && insights.includes("dark:bg-slate-900")
+    && contactUs.includes('API_CONFIG.buildApiUrl("/send-email")')
+    && contactUs.includes('searchParams.get("subject")')
+    && !contactUs.includes("-950/")],
   ["public signup creates isolated member accounts, never company owners", signupServer.includes("buildIsolatedCustomerRecords") && !signupServer.includes("const userRole = existingCompanyUsers === 0 ? 'owner' : 'member';")],
   ["owners are recognized as dashboard admins", authContext.includes('role === "owner" || role === "admin"')],
   ["demo sessions cannot open company-admin chrome", authContext.includes('if (user?.demo) return false;')],

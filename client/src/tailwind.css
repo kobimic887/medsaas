@@ -430,7 +430,7 @@
 
 .cb-hero-subtitle {
   font-size: clamp(1rem, 2vw, 1.2rem);
-  color: #648b85;
+  color: #bccfcb;
   max-width: 620px;
   margin: 0 auto 2rem;
   line-height: 1.7;
@@ -458,7 +458,7 @@
 .cb-stat-label {
   display: block;
   font-size: 0.8rem;
-  color: #456f68;
+  color: #93aeaa;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
@@ -489,6 +489,11 @@
   box-shadow: 0 0 40px rgba(180,178,57,0.4);
   color: #fff;
   text-decoration: none;
+}
+.cb-btn-primary:focus-visible,
+.cb-btn-ghost:focus-visible {
+  outline: 2px solid var(--cb-purple);
+  outline-offset: 3px;
 }
 .cb-btn-ghost {
   display: inline-flex;
@@ -535,7 +540,7 @@
   margin-bottom: 0.5rem;
 }
 .cb-section-subtitle {
-  color: #456f68;
+  color: #93aeaa;
   font-size: 1.05rem;
   max-width: 540px;
   margin: 0 auto;
@@ -698,17 +703,32 @@
 /* When the landing page is active inside the main layout, override the
    light background so our dark landing page shines.                       */
 .cb-landing {
-  margin: -1rem; /* counteract the p-4 from mainpage layout */
+  margin: 0;
 }
 
 /* ═══════════════════════════════ RESPONSIVE ═════════════════════════════ */
 @media (max-width: 768px) {
-  .cb-hero { padding: 4rem 1rem 3rem; min-height: auto; }
+  .cb-hero { padding: 5.5rem 1rem 3rem; min-height: auto; }
   .cb-hero-stats { gap: 1.25rem; }
+  .cb-stat-divider { display: none; }
   .cb-stat-number { font-size: 1.5rem; }
   .cb-section { padding: 3rem 1rem; }
   .cb-showcase-inner { min-height: 240px; padding: 1.5rem; }
   .cb-molecule-cell { width: 56px; height: 56px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .cb-orb,
+  .cb-btn-primary,
+  .cb-auth-submit,
+  .cb-molecule-cell {
+    animation: none;
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

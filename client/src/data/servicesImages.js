@@ -1,7 +1,9 @@
-// Image URLs for the Services page sections.
+import { withAppBase } from "@/utils/appEnv";
+
+// Image URLs for the Services page sections (base-aware for /staging/ builds).
 export const servicesImages = {
-  structureBased: "/img/structure-based-selection.jpg", // Use local public image
-  queryBased: "/img/query-based-selection.jpeg", // Replace with actual if available
-  propertyBased: "/img/property-based-filtering.gif", // Replace with actual if available
-  synthesisOnDemand: "/img/synthesis-on-demand.jpeg", // Replace with actual if available
+  structureBased: withAppBase("/img/structure-based-selection.jpg"),
+  queryBased: withAppBase("/img/query-based-selection.jpeg"),
+  propertyBased: withAppBase("/img/property-based-filtering.gif"),
+  synthesisOnDemand: withAppBase("/img/synthesis-on-demand.jpeg"),
 };
