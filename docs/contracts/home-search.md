@@ -47,6 +47,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   the other currency at the fixed rate per pack. A checkout key never switches
   currency and each order allows at most three distinct compounds. Shipping is
   included. Review order submits to `/api/compound-shop/checkout/manual`.
+  Only a submission disables the cart and address fields; a re-quote must not, or
+  changing a quantity drops keyboard focus.
   Signup addresses are optional private defaults from `/api/compound-shop/addresses`.
   Pyxis Admin can PATCH `/api/pyxis-admin/accounts/:userId/profile` with
   `profileVersion` to change customer contact details and either address default.

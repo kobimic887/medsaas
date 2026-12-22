@@ -22,6 +22,9 @@ export default function ReviewOrder() {
   const requestRef = useRef(null);
   const requestIdRef = useRef(0);
   const [busy, setBusy] = useState(false);
+  // Only a submission locks the cart and addresses. A quote is replaced when the cart
+  // changes, and disabling the control being used would drop keyboard focus.
+  const [submitting, setSubmitting] = useState(false);
   // One message, shown once: beside the buttons when a button there caused it,
   // otherwise above the cart. The form is long, so the other place is off screen.
   const [notice, setNotice] = useState({ text: '', place: 'cart' });
@@ -58,6 +61,7 @@ export default function ReviewOrder() {
       setReviewed(null);
     }
     setBusy(true);
+    setSubmitting(!reviewOnly);
     setMessage('', place);
     try {
       const result = await requestCompoundCheckout({ storage: localStorage, manualAddresses: addresses ?? {}, reviewed: reviewedRef.current, reviewOnly, signal: controller.signal, buildApiUrl: API_CONFIG.buildApiUrl, authToken: getAuthToken() });
@@ -90,7 +94,7 @@ export default function ReviewOrder() {
       }
     } finally {
       window.clearTimeout(timeout);
-      if (requestId === requestIdRef.current) { requestRef.current = null; setBusy(false); }
+      if (requestId === requestIdRef.current) { requestRef.current = null; setBusy(false); setSubmitting(false); }
     }
   };
 
@@ -103,6 +107,7 @@ export default function ReviewOrder() {
       reviewedRef.current = null;
       setReviewed(null);
       setBusy(false);
+      setSubmitting(false);
       setCart(next);
     };
     const onStorage = (event) => { if (event.key === null || event.key === (IS_STAGING_BUILD ? 'pxstg__moleculeCart' : 'moleculeCart')) sync(); };
@@ -136,7 +141,7 @@ export default function ReviewOrder() {
     {busy && <p role="status">Checking your order…</p>}
     {!cart.length ? <p>Your cart is empty. Add a pack from Home to get started.</p> : <>
       <div className="space-y-3">{cart.map((item, index) => <article key={item.entryId || index} className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-        <div className="min-w-0 flex-1"><strong className="break-all">{item.code || item.name || 'Unavailable item'}</strong><p className="text-sm">{item.catalogSource} · {item.amountMg || item.amount} mg per pack</p><div className="mt-2 flex items-center gap-3"><label className="text-sm">Quantity <select aria-label={`Quantity for ${item.code || item.name}${item.amountMg || item.amount ? ` (${item.amountMg || item.amount} mg)` : ''}`} value={item.quantity || 1} disabled={busy} onChange={(event) => updateCart(readShopCart(localStorage).map((line) => line.entryId === item.entryId ? { ...line, quantity: Number(event.target.value) } : line))} className="ml-2 rounded border bg-white p-2 text-slate-900">{Array.from({ length: 10 }, (_, n) => <option key={n + 1}>{n + 1}</option>)}</select></label><button type="button" disabled={busy} className="text-sm text-red-700 underline dark:text-red-300" onClick={() => updateCart(readShopCart(localStorage).filter((_, lineIndex) => lineIndex !== index))}>Remove</button></div></div>
+        <div className="min-w-0 flex-1"><strong className="break-all">{item.code || item.name || 'Unavailable item'}</strong><p className="text-sm">{item.catalogSource} · {item.amountMg || item.amount} mg per pack</p><div className="mt-2 flex items-center gap-3"><label className="text-sm">Quantity <select aria-label={`Quantity for ${item.code || item.name}${item.amountMg || item.amount ? ` (${item.amountMg || item.amount} mg)` : ''}`} value={item.quantity || 1} disabled={submitting} onChange={(event) => updateCart(readShopCart(localStorage).map((line) => line.entryId === item.entryId ? { ...line, quantity: Number(event.target.value) } : line))} className="ml-2 rounded border bg-white p-2 text-slate-900">{Array.from({ length: 10 }, (_, n) => <option key={n + 1}>{n + 1}</option>)}</select></label><button type="button" disabled={submitting} className="text-sm text-red-700 underline dark:text-red-300" onClick={() => updateCart(readShopCart(localStorage).filter((_, lineIndex) => lineIndex !== index))}>Remove</button></div></div>
       </article>)}</div>
       {quote && quoteSummary && <section aria-label="Verified order quote" className="space-y-4 rounded-xl border border-teal-500 p-4">
         <h2 className="text-xl font-semibold">Verified order quote</h2>
@@ -162,7 +167,7 @@ export default function ReviewOrder() {
         event.preventDefault();
         if (quote && !busy) loadQuoteOrCheckout();
       }}>
-        <fieldset disabled={busy} className="min-w-0 rounded-xl border border-slate-300 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
+        <fieldset disabled={submitting} className="min-w-0 rounded-xl border border-slate-300 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
           <legend className="px-2 font-semibold">Order addresses</legend>
           <OrderAddresses key={prefilled ? 'saved' : 'new'} value={addresses} onChange={(next) => { edited.current = true; setAddresses(next); }} />
         </fieldset>

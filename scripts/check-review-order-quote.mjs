@@ -434,5 +434,14 @@ await test('review-order.jsx shows each message once: button results beside the 
   assert.ok(reviewPage.includes("cart.every(isOwnedCartItem)) loadQuoteOrCheckout(true, 'cart')"));
 });
 
+await test('changing a quantity keeps keyboard focus: only a submission locks the cart and addresses', () => {
+  assert.ok(reviewPage.includes('setSubmitting(!reviewOnly);'));
+  assert.ok(reviewPage.includes('value={item.quantity || 1} disabled={submitting}'));
+  assert.ok(reviewPage.includes('<button type="button" disabled={submitting}'));
+  assert.ok(reviewPage.includes('<fieldset disabled={submitting}'));
+  assert.ok(reviewPage.includes('type="submit" disabled={busy || !quote}'));
+  assert.equal(reviewPage.split('setBusy(false); setSubmitting(false);').length - 1, 1);
+});
+
 console.log(`\nreview-order quote verification: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
