@@ -135,6 +135,12 @@ const checks = [
     && !viewerStorage.includes('clearResultViewStorage')
     && constants.includes('clearCommandPaletteStorage()')
     && constants.includes('clearResultViewStorage()')],
+  ['navbar avatar is a small bundled image, not the full-size public photo',
+    navbar.includes('import avatarUrl from "@/assets/avatar-72.jpeg"') && navbar.includes('src={avatarUrl}')
+    && !navbar.includes('/img/team-1.jpeg')
+    && readFileSync(path.join(root, 'client/src/assets/avatar-72.jpeg')).length < 4096],
+  ['navbar shortcut glyph uses the system font instead of the Roboto symbols file',
+    navbar.includes('<span style={{ fontFamily: "system-ui, sans-serif" }}>{shortcutLabel}</span>')],
   ['cart actions use non-blocking status UI', navbar.includes('showActionMessage') && !navbar.includes('alert(')],
   ['cart actions cannot be double-submitted', navbar.includes('disabled={cartAction !== null}')],
   ['cart actions abort on shell exit', navbar.includes('cartRequestControllerRef.current?.abort()') && navbar.includes('signal: controller.signal')],
