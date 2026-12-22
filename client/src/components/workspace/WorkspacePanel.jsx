@@ -109,7 +109,7 @@ function SetForm({ set, projects, onSubmit, onCancel }) {
 function ConfirmDelete({ name, detail, onConfirm, onCancel }) {
   const { busy, error, run } = useSubmit(onConfirm);
   return (
-    <fieldset aria-label={`Confirm deleting ${name}`} className="mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-red-300 p-3 dark:border-red-800">
+    <fieldset aria-label={`Confirm deleting ${name}`} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) onCancel(); }} className="mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-red-300 p-3 dark:border-red-800">
       <p className="min-w-0 flex-1 break-words text-sm">Delete “{name}”? {detail}</p>
       <button type="button" className={DANGER} disabled={busy} onClick={run}>{busy ? 'Deleting…' : 'Delete'}</button>
       {/* biome-ignore lint/a11y/noAutofocus: focus moves to the safe choice of a prompt the user opened */}

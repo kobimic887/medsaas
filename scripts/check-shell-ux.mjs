@@ -324,6 +324,9 @@ const faintClasses = ['widgets/layout/dashboard-navbar', 'widgets/layout/main-na
 if (faintClasses.length) console.error('faint text:', faintClasses);
 checks.push(['History, top bar and public buttons and links use readable colour steps', faintClasses.length === 0
   && /html\.dark \.text-white\.dark\\:text-slate-950 \{\s*color: #03120f !important;/.test(read('client/src/tailwind.css'))]);
+checks.push(['Escape cancels a delete prompt and closes the public menu without losing focus',
+  /Confirm deleting \$\{name\}`\} onKeyDown=\{\(event\) => \{ if \(event\.key === 'Escape' && !busy\) onCancel\(\)/.test(workspacePanel)
+  && /menuToggleRef\.current\?\.focus\(\);\s*setMobileOpen\(false\);/.test(read('client/src/widgets/layout/main-navbar.jsx'))]);
 checks.push(['Tab stays inside the open sidebar drawer',
   sidenav.includes('if (event.key === "Tab") {') && sidenav.includes('!aside.contains(document.activeElement)')]);
 checks.push(['sidebar drawer takes focus, closes on Escape and returns focus to the menu button',

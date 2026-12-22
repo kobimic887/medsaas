@@ -11,7 +11,7 @@ import { getPlatformName } from "@/config/branding";
 import { useThemeMode } from "@/context/theme";
 // Not Material Tailwind: its 650 KB chunk used to load on every landing visit.
 import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function MainNavbar() {
   const { pathname } = useLocation();
@@ -19,6 +19,7 @@ export function MainNavbar() {
   const { isLoggedIn, logout, user, isAdmin } = useAuth();
   const { isDark, toggleTheme } = useThemeMode();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuToggleRef = useRef(null);
 
   const isLandingPage = page === "mainHome";
 
@@ -30,6 +31,8 @@ export function MainNavbar() {
     if (!mobileOpen) return undefined;
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
+        // The focused link is about to be removed; keep the keyboard in the header.
+        menuToggleRef.current?.focus();
         setMobileOpen(false);
       }
     };
@@ -201,6 +204,7 @@ export function MainNavbar() {
 
           {/* Mobile Menu Toggle */}
           <button
+            ref={menuToggleRef}
             type="button"
             aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileOpen}
