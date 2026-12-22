@@ -76,5 +76,16 @@ check('usage reloads merge all three sets of drafts',
   page.includes('mergeDraft(current, previous.policy') && page.includes('mergeDraft(current, previous.ligandService')
     && page.includes('mergeMemberDrafts(current, previous.members'));
 
+check('a failed reload after a save says the change was saved',
+  page.includes('Your change was saved, but the page could not be refreshed.')
+    && page.split('await Promise.all([loadUsage(), loadAudit()]);').length === 2
+    && page.split('await reloadAfterSave();').length === 6);
+check('a failed first load says so instead of showing an empty team',
+  page.includes('!usageData && (activeTab === "members" || activeTab === "usage") ?'));
+check('row feedback stays in view on a long team, and a long name cannot push the actions away',
+  page.includes('className="sticky top-24 z-20 text-sm"') && page.includes('minmax(0,1fr)') && page.includes('max-w-[260px] break-words'));
+check('row actions name the member they act on',
+  ['Role for ${member.username}', 'Save ${member.username}', 'Remove ${member.username}'].every((label) => page.includes(label)));
+
 console.log(`\n[company-admin-ui] ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

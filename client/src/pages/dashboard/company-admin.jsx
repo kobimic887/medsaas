@@ -258,6 +258,15 @@ export function CompanyAdmin() {
     }
   }, [loadAudit, loadUsage, showMessage]);
 
+  // The change is already saved here, so a failed reload must not read as a failed save.
+  const reloadAfterSave = async () => {
+    try {
+      await Promise.all([loadUsage(), loadAudit()]);
+    } catch {
+      showMessage("amber", "Your change was saved, but the page could not be refreshed. Select Refresh to see it.");
+    }
+  };
+
   React.useEffect(() => {
     if (authLoading || !canManageCompany) return undefined;
     const controller = new AbortController();
@@ -454,9 +463,9 @@ export function CompanyAdmin() {
         }));
       }
       const emailStatus = result.inviteEmailSent
-        ? " Invite email sent."
+        ? ". Invite email sent."
         : result.inviteEmailQueued
-          ? " Invite email is being sent."
+          ? ". Invite email is being sent."
           : "";
       showMessage("green", `${result.message || "Member invited"}${emailStatus}`);
       Promise.all([loadUsage(), loadAudit()]).catch((refreshError) => {
@@ -487,7 +496,7 @@ export function CompanyAdmin() {
       });
       baselineRef.current.members[member.username] = draft;
       showMessage("green", "Member updated");
-      await Promise.all([loadUsage(), loadAudit()]);
+      await reloadAfterSave();
     } catch (error) {
       showMessage("red", error.message);
     } finally {
@@ -503,7 +512,7 @@ export function CompanyAdmin() {
         body: JSON.stringify({ active }),
       });
       showMessage("green", active ? "Member enabled" : "Member disabled");
-      await Promise.all([loadUsage(), loadAudit()]);
+      await reloadAfterSave();
     } catch (error) {
       showMessage("red", error.message);
     } finally {
@@ -519,7 +528,7 @@ export function CompanyAdmin() {
       });
       setPendingRemoval("");
       showMessage("green", "Member removed");
-      await Promise.all([loadUsage(), loadAudit()]);
+      await reloadAfterSave();
     } catch (error) {
       showMessage("red", error.message);
     } finally {
@@ -547,7 +556,7 @@ export function CompanyAdmin() {
       baselineRef.current.policy = policyForm;
       setApplyTokensToMembers(false);
       showMessage("green", result.message || "Usage policy updated");
-      await Promise.all([loadUsage(), loadAudit()]);
+      await reloadAfterSave();
     } catch (error) {
       showMessage("red", error.message);
     } finally {
@@ -582,7 +591,7 @@ export function CompanyAdmin() {
       });
       baselineRef.current.ligandService = ligandServiceForm;
       showMessage("green", result.message || "Ligand service config updated");
-      await Promise.all([loadUsage(), loadAudit()]);
+      await reloadAfterSave();
     } catch (error) {
       showMessage("red", error.message);
     } finally {
@@ -612,11 +621,11 @@ export function CompanyAdmin() {
   return (
     <div className="mt-8 space-y-6 dark:text-slate-100">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-        <div>
+        <div className="min-w-0">
           <Typography variant="h3" color="blue-gray" className="dark:text-slate-50">
             Admin Panel
           </Typography>
-          <Typography variant="small" className="mt-1 font-normal text-blue-gray-600 dark:text-slate-400">
+          <Typography variant="small" className="mt-1 break-words font-normal text-blue-gray-600 dark:text-slate-400">
             {company?.name || "Company"}
           </Typography>
         </div>
@@ -652,8 +661,9 @@ export function CompanyAdmin() {
         </div>
       </div>
 
+      {/* Stays in view: Save, Disable and Remove can be hundreds of rows down. */}
       {message && (
-        <Alert color={message.type} className="text-sm">
+        <Alert color={message.type} className="sticky top-24 z-20 text-sm">
           {message.text}
         </Alert>
       )}
@@ -666,19 +676,24 @@ export function CompanyAdmin() {
             Loading company data...
           </Typography>
         </div>
+      ) : !usageData && (activeTab === "members" || activeTab === "usage") ? (
+        // Never show zeros and an empty team for numbers that did not load.
+        <Typography variant="small" color="gray" className="py-16 text-center">
+          Company data could not be loaded. Select Refresh to try again.
+        </Typography>
       ) : (
         <>
           {activeTab === "members" && (
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[380px_1fr]">
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[380px_minmax(0,1fr)]">
               <Card className="border border-blue-gray-100 shadow-sm">
                 <CardHeader floated={false} shadow={false} className="rounded-none">
                   <div className="flex items-center gap-3">
                     <UserPlusIcon className="h-6 w-6 text-[#8c8a22]" />
-                    <div>
+                    <div className="min-w-0">
                       <Typography variant="h5" color="blue-gray">
                         Invite Member
                       </Typography>
-                      <Typography variant="small" color="gray" className="font-normal">
+                      <Typography variant="small" color="gray" className="break-words font-normal">
                         {company?.name || "Company"}
                       </Typography>
                     </div>
@@ -688,12 +703,14 @@ export function CompanyAdmin() {
                   <form className="space-y-4" onSubmit={handleInvite}>
                     <Input
                       label="Username"
+                      aria-label="Username"
                       value={inviteForm.username}
                       onChange={(event) => updateInviteForm("username", event.target.value)}
                       required
                     />
                     <Input
                       label="Email"
+                      aria-label="Email"
                       type="email"
                       value={inviteForm.email}
                       onChange={(event) => updateInviteForm("email", event.target.value)}
@@ -704,6 +721,7 @@ export function CompanyAdmin() {
                         Role
                       </Typography>
                       <select
+                        aria-label="Role"
                         className="h-11 w-full rounded-md border border-blue-gray-200 bg-white px-3 text-sm text-blue-gray-700 outline-none focus:border-gray-900"
                         value={inviteForm.role}
                         onChange={(event) => updateInviteForm("role", event.target.value)}
@@ -714,6 +732,7 @@ export function CompanyAdmin() {
                     </div>
                     <Input
                       label="Initial password"
+                      aria-label="Initial password"
                       type="password"
                       value={inviteForm.password}
                       onChange={(event) => updateInviteForm("password", event.target.value)}
@@ -778,7 +797,7 @@ export function CompanyAdmin() {
                         const canSave = Object.keys(memberDraftUpdates(member, draft)).length > 0;
                         return (
                           <tr key={member.username} className="border-b border-blue-gray-50">
-                            <td className="px-5 py-4">
+                            <td className="max-w-[260px] break-words px-5 py-4">
                               <Typography variant="small" color="blue-gray" className="font-semibold">
                                 {member.username}
                               </Typography>
@@ -791,6 +810,7 @@ export function CompanyAdmin() {
                                 <Chip value="owner" color="amber" size="sm" className={CHIP_CLASS.amber} />
                               ) : (
                                 <select
+                                  aria-label={`Role for ${member.username}`}
                                   className="h-10 w-32 rounded-md border border-blue-gray-200 bg-white px-2 text-sm text-blue-gray-700 outline-none focus:border-gray-900"
                                   value={draft.role}
                                   onChange={(event) => updateMemberDraft(member.username, "role", event.target.value)}
@@ -832,6 +852,7 @@ export function CompanyAdmin() {
                                   size="sm"
                                   variant="outlined"
                                   className="flex items-center gap-2"
+                                  aria-label={`Save ${member.username}`}
                                   onClick={() => handleMemberSave(member)}
                                   disabled={!canSave || saving === `member-${member.username}`}
                                 >
@@ -856,6 +877,7 @@ export function CompanyAdmin() {
                                     variant="text"
                                     color={member.active === false ? "green" : "amber"}
                                     className={member.active === false ? "text-green-800 dark:text-green-300" : "text-deep-orange-900 dark:text-amber-300"}
+                                    aria-label={`${member.active === false ? "Enable" : "Disable"} ${member.username}`}
                                     onClick={() => handleMemberActive(member, member.active === false)}
                                     disabled={saving === `active-${member.username}`}
                                   >
@@ -868,6 +890,7 @@ export function CompanyAdmin() {
                                     variant="text"
                                     color="red"
                                     className="flex items-center gap-2 text-red-800 dark:text-red-300"
+                                    aria-label={`Remove ${member.username}`}
                                     onClick={() => setPendingRemoval(member.username)}
                                   >
                                     <TrashIcon className="h-4 w-4" />
@@ -894,6 +917,8 @@ export function CompanyAdmin() {
                                       size="sm"
                                       variant="text"
                                       color="blue-gray"
+                                      // The Remove button that had focus is gone; do not send keyboard users to the top.
+                                      autoFocus
                                       onClick={() => setPendingRemoval("")}
                                       disabled={saving === `remove-${member.username}`}
                                     >
@@ -1110,6 +1135,7 @@ export function CompanyAdmin() {
                   <form className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1fr_auto] xl:items-end" onSubmit={handleUsagePolicySave}>
                     <Input
                       label="Monthly simulation cap"
+                      aria-label="Monthly simulation cap"
                       type="number"
                       min="1"
                       value={policyForm.monthlySimulationCap}
@@ -1117,6 +1143,7 @@ export function CompanyAdmin() {
                     />
                     <Input
                       label="Default user tokens"
+                      aria-label="Default user tokens"
                       type="number"
                       min="0"
                       value={policyForm.defaultSimulationTokensPerUser}
@@ -1155,6 +1182,7 @@ export function CompanyAdmin() {
                   <form className="grid grid-cols-1 gap-4" onSubmit={handleLigandServiceConfigSave}>
                     <Input
                       label="Catalog API Base URL"
+                      aria-label="Catalog API Base URL"
                       value={ligandServiceForm.catalogApiBase}
                       onChange={(event) =>
                         setLigandServiceForm((current) => ({ ...current, catalogApiBase: event.target.value }))
@@ -1163,6 +1191,7 @@ export function CompanyAdmin() {
                     />
                     <Input
                       label="Stock API URL"
+                      aria-label="Stock API URL"
                       value={ligandServiceForm.stockApiUrl}
                       onChange={(event) =>
                         setLigandServiceForm((current) => ({ ...current, stockApiUrl: event.target.value }))
@@ -1171,6 +1200,7 @@ export function CompanyAdmin() {
                     />
                     <Input
                       label="Docking API URL"
+                      aria-label="Docking API URL"
                       value={ligandServiceForm.dockingApiUrl}
                       onChange={(event) =>
                         setLigandServiceForm((current) => ({ ...current, dockingApiUrl: event.target.value }))
@@ -1179,6 +1209,7 @@ export function CompanyAdmin() {
                     />
                     <Input
                       label="DiffDock API URL"
+                      aria-label="DiffDock API URL"
                       value={ligandServiceForm.diffdockApiUrl}
                       onChange={(event) =>
                         setLigandServiceForm((current) => ({ ...current, diffdockApiUrl: event.target.value }))
@@ -1218,6 +1249,7 @@ export function CompanyAdmin() {
                   <form className="grid grid-cols-1 gap-3 md:grid-cols-4" onSubmit={handleAuditFilter}>
                     <Input
                       label="Action"
+                      aria-label="Action"
                       value={auditFilters.action}
                       onChange={(event) => setAuditFilters((current) => ({ ...current, action: event.target.value }))}
                     />
@@ -1233,6 +1265,7 @@ export function CompanyAdmin() {
                     </select>
                     <Input
                       label="Limit"
+                      aria-label="Limit"
                       type="number"
                       min="1"
                       max="500"
