@@ -368,10 +368,6 @@ export function Molstar3D() {
         loadStructuresWhenReady();
       } else if (messageType === 'resultLoadError') {
         showMessage('The result files loaded, but the 3D viewer could not render them', 'error');
-      } else if (messageType === 'smilesLoaded') {
-        showMessage(`Successfully loaded ${event.data.name || 'molecule'} into Molstar viewer`, 'success', 3000);
-      } else if (messageType === 'smilesLoadError') {
-        showMessage(`Failed to load molecule: ${event.data.error}`, 'error', 5000);
       } else if (messageType === 'viewerClearedByUser') {
         // The iframe already emptied the plugin and said so in its own status line.
         handleClearViewer({ announce: false });

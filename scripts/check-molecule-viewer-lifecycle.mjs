@@ -20,6 +20,8 @@ const checks = [
     return [page + ' keeps structure rendering local', !/pubchem|cactus/i.test(source)
       && (page === 'moleculeviewer' ? !/fetch\s*\(/.test(source) : source.includes('<CompoundStructure'))];
   }),
+  ['the embedded viewer never looks a structure up on a public site',
+    !/pubchem|cactus/i.test(readFileSync(path.join(root, 'client/public/molstar/index.html'), 'utf8'))],
   ['local loader supports retry and timeout', viewer.includes('window.loadRDKit()') && viewer.includes('"Retry"') && viewer.includes('TimeoutError')],
   ['pre-readiness structures are queued with their formats', viewer.includes('pendingMolDataRef.current = { data: molData, formats }')],
   ['DiffDock rendering preserves format fallback', viewer.includes("renderStructure(structureData, ['sdf', 'pdb', 'mol'])")],

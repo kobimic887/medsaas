@@ -28,7 +28,6 @@ const onMac = Object.entries({ chrome: 'Google Chrome', msedge: 'Microsoft Edge'
 const chosen = process.env.E2E_BROWSER || onMac || 'chrome';
 const BROWSER = path.isAbsolute(chosen) ? { executablePath: chosen } : { channel: chosen };
 const WEBHOOK_SECRET = 'whsec_browser_flows';
-const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 export const TIMEOUT = 15_000;
 
 const serverRequire = createRequire(path.join(ROOT, 'server/package.json'));
@@ -172,8 +171,6 @@ async function openVisitor(app, { as, width = 1440, height = 900 } = {}) {
     problems.push(`the page tried to reach ${route.request().url()}`);
     return route.abort();
   });
-  // Docking results draw their ligands as PubChem pictures. Answer those here.
-  await context.route(/^https:\/\/pubchem\.ncbi\.nlm\.nih\.gov\/.*\/PNG\?/, (route) => route.fulfill({ contentType: 'image/png', body: PIXEL }));
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(`uncaught page error: ${error.stack || error}`));
   page.on('response', (response) => {
