@@ -21,7 +21,10 @@
    compound list, pack sizes and quantities. A confirmed submission clears only
    matching cart lines. Changing the order does not update the signup defaults.
 5. Open **Compound orders** for saved orders and line-item CSV.
-   Submitted orders remain unpaid. Only verified card orders are marked paid.
+   **Order again** looks each line up by code, checks that the structure is the
+   same, and adds current offers to the cart for review. It never submits an order
+   or reuses an old price. Lines that are gone, changed price or do not fit the
+   cart are named. Submitted orders remain unpaid. Only verified card orders are marked paid.
    Open compounds/ChEMBL is discovery-only.
 
 Staff can record an offline order in **Pyxis Admin → customer → Orders** with

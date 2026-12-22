@@ -50,6 +50,13 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   and `server/utils/{customerSignup,orderAddresses,pyxisAdmin}.js` together.
   Manual orders keep both addresses and amounts with status `submitted`, never
   paid. Staff can also record unpriced orders under Pyxis Admin → account → Orders.
+  Order again (`client/src/utils/orderAgain.js`) turns a past order into fresh signed
+  offers through `/api/owned-search` `mode=id`, one request per collection, then opens
+  review. Saved orders hold no offer; never rebuild one from an order. Match code and
+  RDKit-canonical structure, not SMILES text: macrocycle similarity returns canonical
+  SMILES, ID lookup returns the source text. For the same reason `/quote` refuses one
+  compound under two spellings, so such a line is reported and not added. Existing cart
+  lines are never removed. `test:catalog-ui` runs `scripts/check-order-again.mjs`.
   Preserve existing Stripe checkout for card clients. Ship `server/utils/orderAddresses.js`.
   Run `bun run test:compound-shop` and both Pyxis Admin suites.
   Home starts loading alongside the authenticated dashboard only on Home entry.
