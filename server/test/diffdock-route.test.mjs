@@ -73,6 +73,7 @@ const credits = new Function('usersCollection', 'recordAuditEvent', `${creditSou
 let mode = 'success';
 const submitted = [];
 const fixture = http.createServer(async (req, res) => {
+  if (mode === 'source-down' && req.url === '/pdb') return req.socket.destroy();
   if (req.url === '/pdb') return res.end('ATOM      1  N   MET A   1       0.000   0.000   0.000\nEND\n');
   if (req.url === '/ligand') return res.end(pose.ligand);
   let raw = '';
@@ -128,6 +129,7 @@ async function run(setting, scenario, expectedStatus, charged, expectedCalls = 1
     assert.match(result.error, /No credits were charged/);
     assert.match(result.requestId, /^[a-f0-9-]{36}$/);
   }
+  if (scenario === 'source-down') assert.equal(result.error, 'The protein or ligand structure could not be downloaded. Please try again shortly.');
   if (scenario === 'refund-failed') {
     assert.equal(result.refundStatus, 'unconfirmed');
     assert.match(result.error, /refund could not be confirmed/);
@@ -157,6 +159,7 @@ try {
   await run('10', 'engine-timeout', 502, 0);
   await run('10', 'refund-failed', 503, 1);
   await run('10', 'retry', 200, 1, 2);
+  await run('10', 'source-down', 502, 0, 0);
 } finally {
   if (previous === undefined) delete process.env.DIFFDOCK_NUM_POSES;
   else process.env.DIFFDOCK_NUM_POSES = previous;

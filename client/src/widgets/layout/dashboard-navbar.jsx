@@ -314,9 +314,8 @@ export function DashboardNavbar() {
       });
 
       // Use the existing /api/send-email endpoint with the correct format.
-      // It requires a bearer token — without one it answers 401, and the global
-      // interceptor reads any same-origin 401 as a dead session, so submitting a
-      // cart enquiry signed the customer out instead of sending the enquiry.
+      // The route is public (it is the contact form); the token is sent like on
+      // every other dashboard request.
       const emailToken = getAuthToken();
       const response = await fetch(API_CONFIG.buildApiUrl('/send-email'), {
         method: 'POST',
@@ -342,7 +341,7 @@ export function DashboardNavbar() {
       if (response.ok && result?.success) {
         showActionMessage('Enquiry sent. We will contact you soon.');
       } else {
-        throw new Error(result?.error || `Failed to send enquiry (HTTP ${response.status})`);
+        throw new Error(result?.error || `The server did not accept it (HTTP ${response.status}). Please try again.`);
       }
     } catch (error) {
       if (error.name === "AbortError") {
@@ -350,7 +349,7 @@ export function DashboardNavbar() {
         return;
       }
       console.error('Error sending enquiry:', error);
-      showActionMessage(`Failed to send enquiry: ${error.message}. Please try again.`, 'error');
+      showActionMessage(`Your enquiry was not sent. ${error.message}`, 'error');
     } finally {
       window.clearTimeout(cartTimeoutRef.current);
       if (cartRequestControllerRef.current === controller) {

@@ -4189,7 +4189,7 @@ app.patch('/api/company/usage-policy', ensureMongoConnected, authenticateToken, 
       if (capRaw === null || capRaw === '' || capRaw === undefined) {
         updates.monthlySimulationCap = null;
       } else if (!Number.isFinite(Number(capRaw)) || Number(capRaw) <= 0) {
-        return res.status(400).json({ error: 'monthlySimulationCap must be a positive number or null' });
+        return res.status(400).json({ error: 'The monthly simulation cap must be a positive number, or empty for no cap' });
       } else {
         updates.monthlySimulationCap = Math.floor(Number(capRaw));
       }
@@ -4198,7 +4198,7 @@ app.patch('/api/company/usage-policy', ensureMongoConnected, authenticateToken, 
     if (Object.hasOwn(req.body, 'defaultSimulationTokensPerUser')) {
       const defaultTokensRaw = req.body.defaultSimulationTokensPerUser;
       if (!Number.isFinite(Number(defaultTokensRaw)) || Number(defaultTokensRaw) < 0) {
-        return res.status(400).json({ error: 'defaultSimulationTokensPerUser must be 0 or a positive number' });
+        return res.status(400).json({ error: 'Default user tokens must be 0 or a positive number' });
       }
       updates.defaultSimulationTokensPerUser = Math.floor(Number(defaultTokensRaw));
     }
@@ -4518,7 +4518,7 @@ app.patch('/api/company/members/:username', ensureMongoConnected, authenticateTo
     if (Object.hasOwn(req.body, 'simulationTokens')) {
       const tokens = Number(req.body.simulationTokens);
       if (!Number.isFinite(tokens) || tokens < 0) {
-        return res.status(400).json({ error: 'simulationTokens must be 0 or a positive number' });
+        return res.status(400).json({ error: 'Tokens must be 0 or a positive number' });
       }
       updates.simulationTokens = Math.floor(tokens);
     }
@@ -5382,7 +5382,9 @@ app.post('/api/diffdock/generate', ensureMongoConnected, authenticateToken, requ
         }
     } 
     catch (error) {
-      return res.status(400).json({ error: `Failed to fetch protein PDB or ligand SDF file: ${error.message}` });
+      // The source did not answer. Not the customer's input, and never raw socket text.
+      logToFile(`DIFFDOCK INPUT ERROR: id=${requestId} ${error.message}`);
+      return res.status(502).json({ error: 'The protein or ligand structure could not be downloaded. Please try again shortly.' });
     }
 
     
@@ -5573,6 +5575,130 @@ app.get('/api/asinex/health', ensureMongoConnected, authenticateToken, requireAc
 
 // The worker authenticates with its callback secret, not a browser session.
 app.put('/api/simulation/:simulationKey/admet', ensureMongoConnected, requireAdmetCallbackAuth, saveAdmetResult);
+
+/**
+ * @swagger
+ * /api/send-email:
+ *   post:
+ *     summary: Send an email using the configured email service
+ *     tags: [Email]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 description: Name of the sender/recipient for email formatting
+ *                 example: "John Doe"
+ *               subject:
+ *                 type: string
+ *                 description: Email subject line
+ *                 example: "Welcome to Pyxis Discovery"
+ *               message:
+ *                 type: string
+ *                 description: Email body/content
+ *                 example: "Thank you for joining our platform!"
+ *               recipientEmail:
+ *                 type: string
+ *                 format: email
+ *                 description: Email address of the recipient
+ *                 example: "user@example.com"
+ *             required:
+ *               - name
+ *               - subject
+ *               - message
+ *               - recipientEmail
+ *     responses:
+ *       200:
+ *         description: Email sent successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Email sent successfully"
+ *       400:
+ *         description: Missing required fields
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 error:
+ *                   type: string
+ *                   example: "All fields including recipient email are required"
+ *       500:
+ *         description: Email sending failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 error:
+ *                   type: string
+ *                   example: "Your message could not be sent right now. Please try again later."
+ */
+// The public contact form. Keep it above the authenticated /api mount below: every
+// /api route declared after that mount answers a signed-out visitor with 401.
+app.post('/api/send-email', publicEmailRateLimit, async (req, res) => {
+  try {
+    const { name, subject, message, recipientEmail } = req.body;
+    if (!name || !subject || !message) {
+      return res.status(400).json({
+        success: false,
+        error: 'name, subject, and message are required'
+      });
+    }
+
+    // SECURITY: this endpoint is public (contact form). The destination is
+    // server-controlled — NOT taken from the request — so it cannot be abused
+    // as an open relay to send mail to arbitrary recipients. Any client-supplied
+    // recipientEmail is treated only as the visitor's own contact address and
+    // surfaced in the body for the support team to reply to.
+    const destination = process.env.CONTACT_RECIPIENT || process.env.EMAIL_USER;
+    if (!destination) {
+      console.error('send-email: no CONTACT_RECIPIENT/EMAIL_USER configured');
+      return res.status(500).json({ success: false, error: 'Email destination is not configured' });
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const senderContact = typeof recipientEmail === 'string' && emailRegex.test(recipientEmail.trim())
+      ? recipientEmail.trim()
+      : null;
+
+    const bodyWithContact = senderContact
+      ? `From: ${name} <${senderContact}>\n\n${message}`
+      : `From: ${name}\n\n${message}`;
+
+    await sendTitanEmail({
+      name,
+      subject: `[Contact] ${subject}`,
+      message: bodyWithContact,
+      recipientEmail: destination
+    });
+    res.json({ success: true, message: 'Email sent successfully' });
+  } catch (error) {
+    console.error('Email sending error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Your message could not be sent right now. Please try again later.'
+    });
+  }
+});
 
 // Require a valid session for the scientific microservice proxies. These were
 // previously mounted with no auth, exposing compute (GROMACS/glioblastoma) and
@@ -5924,130 +6050,6 @@ app.post('/api/send-test-email', ensureMongoConnected, authenticateToken, requir
     });
   }
 });
-
-/**
- * @swagger
- * /api/send-email:
- *   post:
- *     summary: Send an email using the configured email service
- *     tags: [Email]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               name:
- *                 type: string
- *                 description: Name of the sender/recipient for email formatting
- *                 example: "John Doe"
- *               subject:
- *                 type: string
- *                 description: Email subject line
- *                 example: "Welcome to Pyxis Discovery"
- *               message:
- *                 type: string
- *                 description: Email body/content
- *                 example: "Thank you for joining our platform!"
- *               recipientEmail:
- *                 type: string
- *                 format: email
- *                 description: Email address of the recipient
- *                 example: "user@example.com"
- *             required:
- *               - name
- *               - subject
- *               - message
- *               - recipientEmail
- *     responses:
- *       200:
- *         description: Email sent successfully
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: true
- *                 message:
- *                   type: string
- *                   example: "Email sent successfully"
- *       400:
- *         description: Missing required fields
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 error:
- *                   type: string
- *                   example: "All fields including recipient email are required"
- *       500:
- *         description: Email sending failed
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 error:
- *                   type: string
- *                   example: "Failed to send email. Please check email configuration."
- */
-// Email sending endpoint
-app.post('/api/send-email', publicEmailRateLimit, async (req, res) => {
-  try {
-    const { name, subject, message, recipientEmail } = req.body;
-    if (!name || !subject || !message) {
-      return res.status(400).json({
-        success: false,
-        error: 'name, subject, and message are required'
-      });
-    }
-
-    // SECURITY: this endpoint is public (contact form). The destination is
-    // server-controlled — NOT taken from the request — so it cannot be abused
-    // as an open relay to send mail to arbitrary recipients. Any client-supplied
-    // recipientEmail is treated only as the visitor's own contact address and
-    // surfaced in the body for the support team to reply to.
-    const destination = process.env.CONTACT_RECIPIENT || process.env.EMAIL_USER;
-    if (!destination) {
-      console.error('send-email: no CONTACT_RECIPIENT/EMAIL_USER configured');
-      return res.status(500).json({ success: false, error: 'Email destination is not configured' });
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const senderContact = typeof recipientEmail === 'string' && emailRegex.test(recipientEmail.trim())
-      ? recipientEmail.trim()
-      : null;
-
-    const bodyWithContact = senderContact
-      ? `From: ${name} <${senderContact}>\n\n${message}`
-      : `From: ${name}\n\n${message}`;
-
-    await sendTitanEmail({
-      name,
-      subject: `[Contact] ${subject}`,
-      message: bodyWithContact,
-      recipientEmail: destination
-    });
-    res.json({ success: true, message: 'Email sent successfully' });
-  } catch (error) {
-    console.error('Email sending error:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to send email. Please check email configuration.'
-    });
-  }
-});
-
 
 /**
  * @swagger
