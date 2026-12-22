@@ -20,7 +20,10 @@ import {
 import {
   PYXIS_ADMIN_ENDPOINTS,
   PyxisAdminApiError,
+  accountFromOrder,
   createPyxisAdminManualOrder,
+  getUnpaidCheckoutNote,
+  listPyxisAdminOrders,
   validateManualOrderLines,
   formatAddressLines,
   formatAdminMoney,
@@ -551,6 +554,60 @@ console.log('\n[pyxis-admin-ui] 6. Customer details and order addresses');
       && editors.includes('Saved orders keep their own addresses') && editors.includes('Changes this order only')
       && page.includes('<PyxisAdminCustomerProfile') && page.includes('<PyxisAdminOrderAddresses')
       && page.includes('defaultAddresses={activeProfile?.orderAddresses}'));
+}
+
+console.log('\n[pyxis-admin-ui] 7. Orders queue across customers');
+{
+  const summary = { userId: 'c'.repeat(24), username: 'alice', email: 'alice@acme.test', companyId: 'cust_c', companyName: 'Acme Therapeutics', active: true };
+  const wire = (extra, account) => JSON.parse(JSON.stringify(serializeStaffOrder(orderDoc(extra), account)));
+  const calls = [];
+  const result = await listPyxisAdminOrders({
+    q: ' RPX-101 ', page: 2, status: 'paid', fulfillmentStatus: 'pending',
+    ...request({
+      orders: [
+        wire({}, summary),
+        wire({ _id: `pc_${'3'.repeat(64)}`, status: 'awaiting_payment' }, { ...summary, userId: null, username: 'gone', email: null, companyName: null, active: null }),
+      ],
+      pagination: buildPaginationMeta({ page: 2, pageSize: 25, total: 27 }),
+    }, calls),
+  });
+  const parse = (endpoint) => parseOrdersListQuery(Object.fromEntries(new URL(endpoint, 'http://x').searchParams));
+  const sent = parse(calls[0].url);
+  const defaults = parse(PYXIS_ADMIN_ENDPOINTS.orders());
+  check('search, filters and page reach the server query parser',
+    calls[0].method === 'GET' && calls[0].url.startsWith('/staging/api/pyxis-admin/orders?')
+      && !sent.error && sent.q === 'RPX-101' && sent.page === 2 && sent.status === 'paid' && sent.fulfillmentStatus === 'pending'
+      && defaults.status === 'all' && defaults.fulfillmentStatus === 'all' && defaults.page === 1
+      && read('server/routes/pyxisAdmin.js').includes("get('/orders'"));
+
+  const [known, orphan] = result.orders;
+  check('each order carries its customer, lines, total and paging',
+    known.account.username === 'alice' && known.account.companyName === 'Acme Therapeutics'
+      && known.items[0].code === 'RPX-101' && known.totalCents === 45000
+      && result.pagination.hasPrevPage && !result.pagination.hasNextPage && result.pagination.total === 27);
+  check('an order opens its own account, and one without a login cannot be opened',
+    accountFromOrder(known).id === 'c'.repeat(24) && accountFromOrder(known).email === 'alice@acme.test'
+      && accountFromOrder(known).canToggleActive === false
+      && accountFromOrder(orphan) === null && orphan.account.username === 'gone');
+  check('never-paid card checkouts are flagged; paid and submitted orders are not',
+    ['awaiting_payment', 'payment_failed', 'expired'].every((status) => getUnpaidCheckoutNote({ paymentStatus: status }) !== null)
+      && ['paid', 'submitted'].every((status) => getUnpaidCheckoutNote({ paymentStatus: status }) === null)
+      && getUnpaidCheckoutNote(orphan).includes('Do not ship'));
+  const malformed = await listPyxisAdminOrders(request({})).catch((error) => error);
+  check('a malformed queue response is an error, never an empty queue', malformed?.code === 'INVALID_RESPONSE');
+
+  const queue = read('client/src/components/PyxisAdminOrdersQueue.jsx');
+  const page = read('client/src/pages/dashboard/pyxis-admin.jsx');
+  const options = (name) => [...queue.match(new RegExp(`${name} = \\[([\\s\\S]*?)\\];`))[1].matchAll(/value: "(\w+)"/g)].map((m) => m[1]);
+  check('every filter option is accepted by the server',
+    options('PAYMENT_OPTIONS').length > 1 && options('FULFILLMENT_OPTIONS').length > 1
+      && options('PAYMENT_OPTIONS').every((status) => !parseOrdersListQuery({ status }).error)
+      && options('FULFILLMENT_OPTIONS').every((fulfillmentStatus) => !parseOrdersListQuery({ fulfillmentStatus }).error));
+  check('queue data is dropped on account switch and 403, and stale responses are ignored',
+    /<PyxisAdminOrdersQueue\s+key=\{accountKey\}/.test(page) && page.includes('onAccessRevoked={markDenied}')
+      && queue.includes('isAdminAccessRevokedError(requestError)') && queue.includes('canCommitPyxisAdminResponse('));
+  check('the queue is read-only: order changes keep one write path',
+    !/setPyxisAdmin|updatePyxisAdmin|createPyxisAdmin|type="checkbox"/.test(queue));
 }
 
 console.log(`\n[pyxis-admin-ui] ${passed} passed, ${failed} failed`);

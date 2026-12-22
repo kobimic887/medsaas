@@ -2,6 +2,7 @@
 //
 //   GET   /api/pyxis-admin/accounts?q&page&pageSize&active&accountType
 //   GET   /api/pyxis-admin/accounts/:id?ordersPage   -> account + its orders + audit
+//   GET   /api/pyxis-admin/orders?q&page&status&fulfillmentStatus -> all customers, newest first
 //   PATCH /api/pyxis-admin/accounts/:id/status          { active }
 //   PATCH /api/pyxis-admin/accounts/:id/profile         { profileVersion, contactName, phone, billing, shipping }
 //   PATCH /api/pyxis-admin/orders/:id/addresses         { addressVersion, billing, shipping }
@@ -37,6 +38,13 @@ export const PYXIS_ADMIN_ENDPOINTS = Object.freeze({
   accountOrders(accountId) {
     return `/pyxis-admin/accounts/${encodeURIComponent(String(accountId))}/orders`;
   },
+  orders({ q = '', page = 1, status = 'all', fulfillmentStatus = 'all' } = {}) {
+    const params = new URLSearchParams({ page: String(page) });
+    if (q.trim()) params.set('q', q.trim());
+    if (status !== 'all') params.set('status', status);
+    if (fulfillmentStatus !== 'all') params.set('fulfillmentStatus', fulfillmentStatus);
+    return `/pyxis-admin/orders?${params.toString()}`;
+  },
   orderFulfillment(orderId) {
     return `/pyxis-admin/orders/${encodeURIComponent(String(orderId))}/fulfillment`;
   },
@@ -64,6 +72,20 @@ export const PAYMENT_STATUS_META = Object.freeze({
   payment_failed: { label: 'Payment failed', tone: 'rose' },
   expired: { label: 'Checkout expired', tone: 'slate' },
 });
+
+const UNPAID_CHECKOUT_NOTES = Object.freeze({
+  awaiting_payment: 'The customer started a card checkout but has not paid. Do not ship.',
+  payment_failed: 'The card payment failed. Do not ship.',
+  expired: 'The card checkout expired without payment. Do not ship.',
+});
+
+/**
+ * Card checkouts are stored as pending orders before anyone pays. Returns the
+ * warning for one that was never paid, or null for a paid or submitted order.
+ */
+export function getUnpaidCheckoutNote(order) {
+  return UNPAID_CHECKOUT_NOTES[order?.paymentStatus] || null;
+}
 
 const MONEY_FORMATTERS = new Map();
 
@@ -266,6 +288,31 @@ export function normalizeAdminOrder(raw) {
   };
 }
 
+/** The customer summary the orders list attaches to each order. */
+function normalizeOrderAccount(raw) {
+  return {
+    userId: trimString(raw?.userId),
+    username: trimString(raw?.username),
+    email: trimString(raw?.email),
+    companyId: trimString(raw?.companyId),
+    companyName: trimString(raw?.companyName),
+    active: raw?.active !== false,
+  };
+}
+
+/** Placeholder account shown while its full record loads; null when no login matches the order. */
+export function accountFromOrder(order) {
+  const { userId, username, email, companyId, companyName, active } = order?.account || {};
+  return normalizeAccount({
+    userId,
+    username,
+    contact: { email },
+    company: { companyId, name: companyName },
+    accountType: 'customer',
+    active,
+  });
+}
+
 /** Why customer details on this account are read-only here, or null (mirrors the server). */
 export function getCustomerEditBlockReason(account) {
   if (!account) return 'Select an account first.';
@@ -424,6 +471,19 @@ export async function getPyxisAdminAccount(accountId, { ordersPage = 1, ...reque
       },
     },
     auditTrail: Array.isArray(data.recentStatusAudit) ? data.recentStatusAudit : [],
+  };
+}
+
+/** One page of compound orders across every customer. */
+export async function listPyxisAdminOrders({ q, page, status, fulfillmentStatus, ...request }) {
+  const data = await pyxisAdminRequest(PYXIS_ADMIN_ENDPOINTS.orders({ q, page, status, fulfillmentStatus }), request);
+  if (!Array.isArray(data?.orders)) throw invalidResponse();
+  return {
+    orders: data.orders.flatMap((raw) => {
+      const order = normalizeAdminOrder(raw);
+      return order ? [{ ...order, account: normalizeOrderAccount(raw.account) }] : [];
+    }),
+    pagination: normalizePagination(data.pagination),
   };
 }
 
