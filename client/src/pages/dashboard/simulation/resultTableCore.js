@@ -212,6 +212,19 @@ export function listActiveNumericFilters(numericFilters, allowedFieldIds) {
   return { active, errors };
 }
 
+/** Codes from a pasted list that match no loaded row, as the user typed them. */
+export function codesNotLoaded(codeFilter, topMolecules) {
+  if (!codeFilter.includes(',')) return [];
+  const normalize = (code) => code.replace(/\s+/g, '').toLowerCase();
+  const loaded = new Set(topMolecules.map((mol, index) => normalize(rowDisplayCode(mol, index))));
+  const missing = new Map();
+  for (const code of codeFilter.split(',')) {
+    const key = normalize(code);
+    if (key && !loaded.has(key) && !missing.has(key)) missing.set(key, code.trim());
+  }
+  return [...missing.values()];
+}
+
 /**
  * Filter and sort server-result indices without mutating rows or losing
  * original index alignment.

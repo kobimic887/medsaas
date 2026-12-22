@@ -50,6 +50,7 @@ export function ResultToolbar({
   availableCollections,
   collectionFilter,
   codeFilter = '',
+  missingCodes = [],
   onCodeFilterChange,
   onToggleCollection,
   onClearAllFilters,
@@ -354,6 +355,11 @@ export function ResultToolbar({
       {totalExcludedMissing > 0 && (
         <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
           {totalExcludedMissing} {totalExcludedMissing === 1 ? 'row' : 'rows'} with missing or unparseable values excluded by active numeric filters. Enable “Include missing” inside Filters to retain them.
+        </p>
+      )}
+      {missingCodes.length > 0 && (
+        <p role="status" className="break-words text-xs text-amber-900 dark:text-amber-100">
+          {missingCodes.length} listed {missingCodes.length === 1 ? 'code is' : 'codes are'} not in the loaded results: {missingCodes.slice(0, 10).join(', ')}{missingCodes.length > 10 ? ` and ${missingCodes.length - 10} more` : ''}
         </p>
       )}
       {hiddenSelectedCount > 0 && (

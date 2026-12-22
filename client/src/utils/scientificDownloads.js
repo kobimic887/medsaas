@@ -32,6 +32,6 @@ export function pubmedRis(articles) {
     ];
     return fields.filter(([, value]) => value)
       .map(([tag, value]) => tag + "  - " + String(value).replace(/[\r\n]+/g, " "))
-      .join("\r\n") + "\r\nER  -\r\n";
+      .join("\r\n") + "\r\nER  - \r\n";
   }).join("\r\n");
 }

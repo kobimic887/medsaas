@@ -17,6 +17,7 @@ import {
   shouldRevealMoreOnScroll,
 } from './progressiveRows';
 import {
+  codesNotLoaded,
   describeSearchSource,
   filterAndSortIndices,
   readPinnedBaseline,
@@ -1088,6 +1089,7 @@ export default function SimulationResultTables({
   );
 
   const filteredIndices = viewResult.indices;
+  const missingCodes = useMemo(() => codesNotLoaded(codeFilter, topMolecules), [codeFilter, topMolecules]);
   const hasLocalViewTransform = viewResult.hasActiveFilter || viewResult.hasActiveSort;
 
   const descriptorTransformActive = useMemo(() => {
@@ -1433,6 +1435,7 @@ export default function SimulationResultTables({
         availableCollections={viewResult.availableCollections}
         collectionFilter={collectionFilter}
         codeFilter={codeFilter}
+        missingCodes={missingCodes}
         onCodeFilterChange={setCodeFilter}
         onToggleCollection={handleToggleCollection}
         onClearAllFilters={handleClearAllFilters}

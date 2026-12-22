@@ -18,6 +18,6 @@ const ris = pubmedRis([
 ]);
 assert.ok(ris.includes("TI  - α β\r\nAU  - A\r\nAU  - B\r\nPY  - 2025\r\nDO  - 10.1/test"));
 assert.equal(ris.split("ER  -").length, 3);
-assert.ok(ris.endsWith("TI  - Second\r\nDB  - PubMed\r\nAN  - 23\r\nER  -\r\n"));
+assert.ok(ris.endsWith("TI  - Second\r\nDB  - PubMed\r\nAN  - 23\r\nER  - \r\n"));
 assert.ok(!pubmedRis([{ title: "(no title)", pmid: "42" }]).includes("TI  -"));
 console.log("Generated SMILES and PubMed RIS checks passed");
