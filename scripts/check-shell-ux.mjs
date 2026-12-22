@@ -40,6 +40,7 @@ import { documentTitleFor, pageTitleFor } from '../client/src/utils/pageTitles.j
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { initialsOf } from '../client/src/utils/initials.js';
 import { routeScrollTarget } from '../client/src/utils/settleScroll.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -139,10 +140,9 @@ const checks = [
     && !viewerStorage.includes('clearResultViewStorage')
     && constants.includes('clearCommandPaletteStorage()')
     && constants.includes('clearResultViewStorage()')],
-  ['navbar avatar is a small bundled image, not the full-size public photo',
-    navbar.includes('import avatarUrl from "@/assets/avatar-72.jpeg"') && navbar.includes('src={avatarUrl}')
-    && !navbar.includes('/img/team-1.jpeg')
-    && readFileSync(path.join(root, 'client/src/assets/avatar-72.jpeg')).length < 4096],
+  ['navbar avatar shows the signed-in user\'s own initials, not a shared stock photo',
+    navbar.includes('{initialsOf(user.name) || <UserIcon') && !/<img\b/.test(navbar) && !navbar.includes('avatar-72')
+    && [['maria.jansen', 'MJ'], ['alice@lab.com', 'A'], ['Jan de Vries', 'JV'], ['élodie_o', 'ÉO'], ['', ''], [null, ''], ['...', '']].every(([name, want]) => initialsOf(name) === want)],
   ['navbar shortcut glyph uses the system font instead of the Roboto symbols file',
     navbar.includes('<span style={{ fontFamily: "system-ui, sans-serif" }}>{shortcutLabel}</span>')],
   ['cart actions use non-blocking status UI', navbar.includes('showActionMessage') && !navbar.includes('alert(')],

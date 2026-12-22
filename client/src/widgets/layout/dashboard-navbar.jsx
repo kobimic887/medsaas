@@ -8,6 +8,7 @@ import {
   TrashIcon,
   MoonIcon,
   SunIcon,
+  UserIcon,
 } from "@heroicons/react/24/solid";
 import {
   useMaterialTailwindController,
@@ -30,7 +31,7 @@ import {
   recordRecentPagePath,
   shouldHandleCommandPaletteShortcut,
 } from "@/utils/commandPaletteStorage";
-import avatarUrl from "@/assets/avatar-72.jpeg";
+import { initialsOf } from "@/utils/initials";
 import { pageTitleFor } from "@/utils/pageTitles";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
@@ -637,11 +638,12 @@ export function DashboardNavbar() {
             panelClassName="bg-white p-1 dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
             trigger={
               <>
-                <img
-                  alt="User Avatar"
-                  src={avatarUrl}
-                  className="relative inline-block h-9 w-9 !rounded-full border border-gray-900 object-cover object-center p-0.5"
-                />
+                <span
+                  aria-hidden="true"
+                  className="grid h-9 w-9 shrink-0 place-items-center !rounded-full bg-brand-700 font-sans text-sm font-semibold text-white"
+                >
+                  {initialsOf(user.name) || <UserIcon className="h-5 w-5" />}
+                </span>
                 <span className="hidden font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-100 lg:block">
                   {user.name}
                 </span>
