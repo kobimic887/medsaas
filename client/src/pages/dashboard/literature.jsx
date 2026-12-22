@@ -1,3 +1,4 @@
+import { downloadText, pubmedRis } from "../../utils/scientificDownloads";
 import React from "react";
 import {
   Card,
@@ -209,7 +210,7 @@ export function Literature() {
       {status === "ok" && !loading && (
         <Card className="border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
           <CardHeader floated={false} shadow={false} className="rounded-none bg-white dark:bg-slate-900">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Typography variant="h6" color="blue-gray" className="dark:text-slate-100">
                 Results
               </Typography>
@@ -219,6 +220,10 @@ export function Literature() {
                 variant="ghost"
                 className="cb-activity-chip"
               />
+              <button type="button" className="text-sm font-medium text-blue-700 dark:text-blue-300"
+                onClick={() => downloadText("pubmed.ris", pubmedRis(articles), "application/x-research-info-systems")}>
+                Export shown citations (.ris)
+              </button>
             </div>
           </CardHeader>
           <CardBody className="flex flex-col gap-4 pt-0">

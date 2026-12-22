@@ -21,3 +21,17 @@ export function similarityCsv(results, search) {
   ]);
   return [headers, ...rows].map(row => row.map(compoundCsvCell).join(",")).join("\r\n") + "\r\n";
 }
+
+export function pubmedRis(articles) {
+  return articles.map(article => {
+    const fields = [
+      ["TY", "JOUR"], ["TI", article.title === "(no title)" ? null : article.title],
+      ...(article.authors || []).map(author => ["AU", author]),
+      ["JO", article.journal], ["PY", article.pubdate?.match(/^\d{4}/)?.[0]],
+      ["DO", article.doi], ["DB", "PubMed"], ["AN", article.pmid], ["UR", article.url],
+    ];
+    return fields.filter(([, value]) => value)
+      .map(([tag, value]) => tag + "  - " + String(value).replace(/[\r\n]+/g, " "))
+      .join("\r\n") + "\r\nER  -\r\n";
+  }).join("\r\n");
+}
