@@ -30,7 +30,7 @@ request and each provider request bounded by the remaining aggregate budget.
 - Stock uses the existing PostgreSQL RDKit cartridge in a read-only transaction,
   limited to the resolved stock dataset. Identifier fields are `ID`, `MAIN_BAS`
   and `compound_id`; exact IDs are text, so leading zeros and spaces survive.
-- Stock substructure first walks rows in ID order for up to 3 seconds. The
+- Stock substructure first walks rows in ID order for up to 1 second. The
   lower bound comes from the selected dataset in the same statement. Keep
   the outer dataset filter and ORDER BY even when imported IDs look contiguous.
   On statement timeout a savepoint rolls back the attempt and the

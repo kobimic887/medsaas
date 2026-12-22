@@ -182,7 +182,7 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
 - Home's compound code filter ignores letter case and whitespace in display codes
   only. Apply it to all loaded SMARTS matches before sorting, CSV and selection.
   Keep code-only sorts independent of descriptor hydration. Run `bun run test:result-views`.
-- Stock substructure uses a 3-second ordered scan then, on timeout, a fresh
+- Stock substructure uses a 1-second ordered scan then, on timeout, a fresh
   18-second indexed query. Never merge partial scans. Preserve timeout guidance
   through the provider 503 → app 502 response and do not retry JSON failures.
 - Home ID/exact/substructure/batch search: `services/owned-search/README.md`.

@@ -26,7 +26,7 @@ class StockPlanTest(unittest.TestCase):
     def test_ordered_cap(self):
         self.assertEqual(self.run_query(), self.rows)
         timeout, select = self.cur.execute.call_args_list
-        self.assertIn("'3s'", timeout.args[0])
+        self.assertIn("'1s'", timeout.args[0])
         sql, args = select.args
         self.assertIn('ORDER BY id OFFSET 0', sql)
         self.assertIn('ORDER BY m.id LIMIT %s', sql)

@@ -92,7 +92,7 @@ def substructure_rows(cur, dataset, condition, query, cap):
         # Inside search's open transaction this is a savepoint. A cancelled
         # statement must roll back before the original GiST plan can run.
         with cur.connection.transaction():
-            cur.execute("SET LOCAL statement_timeout = '3s'")
+            cur.execute("SET LOCAL statement_timeout = '1s'")
             cur.execute(ordered, [dataset, dataset, query, cap])
             return cur.fetchall()
     except psycopg.errors.QueryCanceled as error:
