@@ -47,6 +47,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   the other currency at the fixed rate per pack. A checkout key never switches
   currency and each order allows at most three distinct compounds. Shipping is
   included. Review order submits to `/api/compound-shop/checkout/manual`.
+  Only a submission disables the cart and address fields; a re-quote must not, or
+  changing a quantity drops keyboard focus.
   Signup addresses are optional private defaults from `/api/compound-shop/addresses`.
   Pyxis Admin can PATCH `/api/pyxis-admin/accounts/:userId/profile` with
   `profileVersion` to change customer contact details and either address default.
@@ -170,6 +172,9 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   `shared/compoundPriceBook.js` in server releases. See `docs/COMPOUND-SHOP.md`.
   Price/availability source mapping and the offline weekly stock snapshot tool:
   `docs/STOCK-AVAILABILITY.md`; activating a validated snapshot on the scientific host and configuring the app lookup enables stock checks on search, new quotes and checkout. See `services/owned-search/README.md` for activation and rollback. Live since 2026-11-24 on 84; `stockAvailability.mjs deactivate` is the no-restart rollback, and the weekly timer (`docs/STOCK-AVAILABILITY.md`) must never override a guard or a deactivation.
+- Per page never discards a search: its rows stay and the next page uses the new size.
+  Load more and the open-compound downloads follow the query and method that produced
+  the rows (`lastSearchQueryRef`, `lastOpenMethodRef`), not later form edits.
 - DBeaver exposes released pack prices in `pricing.pack_prices`. Refresh the reporting view from the deployed price book on pricing releases (see `services/catalog-sql/README.md`).
 
 - Scientific SQL inspection: `services/catalog-sql/README.md`. The additive

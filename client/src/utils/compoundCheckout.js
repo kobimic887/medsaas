@@ -19,9 +19,11 @@ export async function requestCompoundCheckout({ storage, reviewed, manualAddress
       idempotencyKey: checkoutAttempt(storage, currency === 'usd' ? signature : `${currency}:${signature}`, randomId),
     } : { items, currency }),
   });
-  const result = await response.json();
+  // A gateway answers 502/504 with HTML; that is an outage, not a readable result.
+  const result = await response.json().catch(() => null);
   if (signal?.aborted) throw new DOMException('Request canceled', 'AbortError');
   if (basketSignature(readShopCart(storage)) !== signature) throw new Error('Your cart changed. Review the updated order before continuing.');
+  if (!result) throw new Error('Checkout is unavailable. Your cart is saved.');
   if (response.status === 409 && result.code === 'SHOP_PRICES_CHANGED' && result.quote) return { kind: 'prices_changed', reviewed: { signature, quote: result.quote } };
   if (response.status === 409 && result.code === 'SHOP_CHECKOUT_EXPIRED') {
     // Only verified expiration permits a new key. Network failures retain it.

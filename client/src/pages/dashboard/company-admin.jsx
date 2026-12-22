@@ -26,6 +26,7 @@ import { BrandingPreview } from "@/components/BrandingPreview";
 import { useAuth } from "@/context/auth";
 import { useBranding } from "@/hooks/useBranding";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
+import { notifyCreditsChanged } from "@/utils/sessionQueues";
 import {
   memberDraftUpdates,
   mergeDraft,
@@ -144,6 +145,9 @@ export function CompanyAdmin() {
   const [activeTab, setActiveTab] = React.useState("members");
   const [usageData, setUsageData] = React.useState(null);
   const [auditLogs, setAuditLogs] = React.useState([]);
+  // Stay on screen, unlike the 5 second message: a failed load is not "0 accounts".
+  const [usageError, setUsageError] = React.useState("");
+  const [auditError, setAuditError] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState("");
   const [message, setMessage] = React.useState(null);
@@ -193,8 +197,15 @@ export function CompanyAdmin() {
 
   const loadUsage = React.useCallback(async (signal) => {
     const requestSeq = ++usageSeqRef.current;
-    const data = await companyRequest("/company/usage", signal instanceof AbortSignal ? { signal } : {});
+    let data;
+    try {
+      data = await companyRequest("/company/usage", signal instanceof AbortSignal ? { signal } : {});
+    } catch (error) {
+      if (requestSeq === usageSeqRef.current && error.name !== "AbortError") setUsageError(error.message);
+      throw error;
+    }
     if (requestSeq !== usageSeqRef.current) return;
+    setUsageError("");
     const usagePolicy = data.usagePolicy || {};
     const ligandServiceConfig = data.company?.ligandServiceConfig || {};
     const previous = baselineRef.current;
@@ -236,10 +247,16 @@ export function CompanyAdmin() {
     setAuditLoading(true);
     try {
       const data = await companyRequest(`/company/audit-logs?${params.toString()}`, { signal: controller.signal });
-      if (!controller.signal.aborted) setAuditLogs(data.logs || []);
+      if (!controller.signal.aborted) {
+        setAuditLogs(data.logs || []);
+        setAuditError("");
+      }
     } catch (error) {
       // Replaced by a newer audit request, or the page closed.
-      if (!controller.signal.aborted) throw error;
+      if (!controller.signal.aborted) {
+        setAuditError(error.message);
+        throw error;
+      }
     } finally {
       if (auditControllerRef.current === controller) setAuditLoading(false);
     }
@@ -485,6 +502,7 @@ export function CompanyAdmin() {
         method: "PATCH",
         body: JSON.stringify(updates),
       });
+      if (updates.simulationTokens !== undefined) notifyCreditsChanged();
       baselineRef.current.members[member.username] = draft;
       showMessage("green", "Member updated");
       await Promise.all([loadUsage(), loadAudit()]);
@@ -544,6 +562,7 @@ export function CompanyAdmin() {
         method: "PATCH",
         body: JSON.stringify(payload),
       });
+      if (applyTokensToMembers) notifyCreditsChanged();
       baselineRef.current.policy = policyForm;
       setApplyTokensToMembers(false);
       showMessage("green", result.message || "Usage policy updated");
@@ -668,8 +687,19 @@ export function CompanyAdmin() {
         </div>
       ) : (
         <>
-          {activeTab === "members" && (
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[380px_1fr]">
+          {!usageData && usageError && (activeTab === "members" || activeTab === "usage") && (
+            <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/40 dark:text-red-100">
+              <p>Members and usage could not be loaded: {usageError}</p>
+              <button type="button" onClick={refreshAll} disabled={loading} className="mt-2 font-semibold underline">
+                Try again
+              </button>
+            </div>
+          )}
+
+          {activeTab === "members" && usageData && (
+            // minmax(0,1fr) lets the wide member table scroll inside its card. With 1fr
+            // it grew past the page, which clips, and Save and Remove were unreachable.
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[380px_minmax(0,1fr)]">
               <Card className="border border-blue-gray-100 shadow-sm">
                 <CardHeader floated={false} shadow={false} className="rounded-none">
                   <div className="flex items-center gap-3">
@@ -1068,7 +1098,7 @@ export function CompanyAdmin() {
             )
           )}
 
-          {activeTab === "usage" && (
+          {activeTab === "usage" && usageData && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
                 {statCards.map((stat) => (
@@ -1119,6 +1149,7 @@ export function CompanyAdmin() {
                       label="Default user tokens"
                       type="number"
                       min="0"
+                      required // a cleared field is not a balance of 0
                       value={policyForm.defaultSimulationTokensPerUser}
                       onChange={(event) => setPolicyForm((current) => ({ ...current, defaultSimulationTokensPerUser: event.target.value }))}
                     />
@@ -1212,7 +1243,7 @@ export function CompanyAdmin() {
                       Audit Log
                     </Typography>
                     <Typography variant="small" color="gray" className="font-normal">
-                      {formatNumber(auditLogs.length)} events
+                      {auditError && auditLogs.length === 0 ? "Not loaded" : `${formatNumber(auditLogs.length)} events`}
                     </Typography>
                   </div>
                   <form className="grid grid-cols-1 gap-3 md:grid-cols-4" onSubmit={handleAuditFilter}>
@@ -1251,6 +1282,11 @@ export function CompanyAdmin() {
                 </div>
               </CardHeader>
               <CardBody className="overflow-x-auto px-0 pt-0">
+                {auditError && (
+                  <p role="alert" className="mx-5 mb-3 text-sm text-red-800 dark:text-red-200">
+                    Audit events could not be loaded: {auditError}{auditLogs.length > 0 ? " Earlier results are shown." : ""}
+                  </p>
+                )}
                 <table className="w-full min-w-[980px] table-auto">
                   <thead>
                     <tr>
@@ -1312,7 +1348,7 @@ export function CompanyAdmin() {
                         </td>
                       </tr>
                     ))}
-                    {auditLogs.length === 0 && (
+                    {auditLogs.length === 0 && !auditError && !auditLoading && (
                       <tr>
                         <td colSpan={7} className="px-5 py-8 text-center">
                           <Typography variant="small" color="gray">

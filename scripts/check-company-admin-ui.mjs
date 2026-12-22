@@ -76,5 +76,21 @@ check('usage reloads merge all three sets of drafts',
   page.includes('mergeDraft(current, previous.policy') && page.includes('mergeDraft(current, previous.ligandService')
     && page.includes('mergeMemberDrafts(current, previous.members'));
 
+console.log('\n[company-admin-ui] Failures, credits and reach');
+const between = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
+check('a failed first load says so and offers a retry instead of 0 accounts and an unlimited cap',
+  page.includes('setUsageError(error.message)') && page.includes('Members and usage could not be loaded: {usageError}')
+    && page.includes('activeTab === "members" && usageData && (') && page.includes('activeTab === "usage" && usageData && ('));
+check('a failed audit request is not reported as an empty log',
+  page.includes('setAuditError(error.message)') && page.includes('Audit events could not be loaded: {auditError}')
+    && page.includes('auditLogs.length === 0 && !auditError'));
+check('clearing the default credits cannot save 0 for everyone',
+  /\brequired\b/.test(between('label="Default user tokens"', '/>')));
+check('changing credits refreshes the balance in the top bar',
+  between('const handleMemberSave =', 'const handleMemberActive =').includes('notifyCreditsChanged()')
+    && between('const handleUsagePolicySave =', 'const handleLigandServiceConfigSave =').includes('notifyCreditsChanged()'));
+check('the wide member table scrolls inside its card, so Save and Remove stay reachable',
+  page.includes('xl:grid-cols-[380px_minmax(0,1fr)]') && !page.includes('[380px_1fr]'));
+
 console.log(`\n[company-admin-ui] ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

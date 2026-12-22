@@ -5,11 +5,12 @@ export const HISTORY_BATCH = 25;
 /** Sent by History's "Refresh all"; every section on the page reloads itself. */
 export const HISTORY_REFRESH_EVENT = 'historyRefresh';
 
-// Helper function to decode URL-encoded SMILES
+// Decode URL-encoded SMILES. %10-%19 in a stored raw SMILES are ring closures,
+// not escapes: decoding them would put control characters in the structure.
 export const decodeSmiles = (smiles) => {
   if (!smiles || smiles === 'N/A') return 'N/A';
   try {
-    return decodeURIComponent(smiles);
+    return decodeURIComponent(String(smiles).replace(/%1(\d)/g, '%251$1'));
   } catch {
     return String(smiles);
   }

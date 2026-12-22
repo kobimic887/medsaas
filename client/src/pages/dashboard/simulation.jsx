@@ -1087,6 +1087,7 @@ export function Simulation({ active = true }) {
 
   const runMacrocycleSearch = async (offsetStart, append, { token, rawQuery, controller, requestId }) => {
     const source = searchSourceRef.current;
+    const activePageSize = pageSizeRef.current;
     if (!MACROCYCLE_SOURCES[source] || macrocycleStatusRef.current?.[source]?.state !== 'available') {
       throw new Error('Macrocycle search is not available yet. See the availability note above.');
     }
@@ -1095,7 +1096,7 @@ export function Simulation({ active = true }) {
       smiles: rawQuery,
       threshold: String(similarityThresholdRef.current),
       offset: String(offsetStart),
-      limit: String(pageSizeRef.current),
+      limit: String(activePageSize),
       fingerprint_type: 'morgan',
       similarity_metric: macrocycleSimilarityMetricRef.current,
     });
@@ -1133,7 +1134,7 @@ export function Simulation({ active = true }) {
       setSelectedMolecules(new Set());
     }
     const engineRowCount = Array.isArray(payload.results) ? payload.results.length : 0;
-    setHasMore(engineRowCount >= pageSizeRef.current && rows.length > 0);
+    setHasMore(engineRowCount >= activePageSize && rows.length > 0);
     stockOffsetRef.current = offsetStart + engineRowCount;
     setStockOffset(stockOffsetRef.current);
     return true;
@@ -1200,7 +1201,7 @@ export function Simulation({ active = true }) {
     }
     // A page exactly as large as requested may have a successor; a short or empty
     // page is the end of the ranking. The engine exposes no total count.
-    const fullPage = rows.length >= pageSizeRef.current;
+    const fullPage = rows.length >= activePageSize;
     setHasMore(fullPage);
     stockOffsetRef.current = offsetStart + rows.length;
     setStockOffset(stockOffsetRef.current);
@@ -1260,8 +1261,7 @@ export function Simulation({ active = true }) {
       setTopMolecules(rows);
       setSelectedMolecules(new Set());
     }
-    const fullPage = rows.length >= pageSizeRef.current && Boolean(payload.hasMore);
-    setHasMore(fullPage || (Boolean(payload.hasMore) && rows.length > 0));
+    setHasMore(Boolean(payload.hasMore) && rows.length > 0);
     stockOffsetRef.current = offsetStart + rows.length;
     setStockOffset(stockOffsetRef.current);
     return true;
@@ -1370,7 +1370,8 @@ export function Simulation({ active = true }) {
 
   const downloadOpenExport = async (format) => {
     if (openExportKind || searchSourceRef.current !== 'open') return;
-    const rawQuery = (searchCode || '').trim();
+    // The query that produced the rows on screen, never an unsent edit.
+    const rawQuery = (lastSearchQueryRef.current || '').trim();
     if (!rawQuery) {
       showMessage('Enter a SMILES query before exporting.', 'error');
       return;
@@ -1764,7 +1765,8 @@ export function Simulation({ active = true }) {
         return;
       }
       if (searchSourceRef.current === 'open') {
-        if (openUseAiRef.current) {
+        // The method that produced these rows, not the current AI switch.
+        if (lastOpenMethodRef.current?.openUseAi) {
           await runOpenAiSearch({
             token,
             rawQuery,
@@ -2117,53 +2119,62 @@ export function Simulation({ active = true }) {
     if (!active || !diffDockResult || diffDockHandoffRef.current === diffDockResult) return;
     if (diffDockResult) {
       diffDockHandoffRef.current = diffDockResult;
-      // Store DiffDock result data in localStorage for the molecule viewer
-      localStorage.setItem('diffdock_result', JSON.stringify(diffDockResult));
-      localStorage.setItem('diffdock_pdb_id', diffDockResult.submittedPdbId);
-      localStorage.setItem('diffdock_ligand_id', diffDockSubmittedLigandRef.current);
-      localStorage.setItem('diffdock_timestamp', new Date().toISOString());
+      try {
+        // Store DiffDock result data in localStorage for the molecule viewer
+        // The receptor has its own key below; a second copy could fill the storage quota.
+        localStorage.setItem('diffdock_result', JSON.stringify({ ...diffDockResult, protein: undefined }));
+        localStorage.setItem('diffdock_pdb_id', diffDockResult.submittedPdbId);
+        localStorage.setItem('diffdock_ligand_id', diffDockSubmittedLigandRef.current);
+        localStorage.setItem('diffdock_timestamp', new Date().toISOString());
       
-      // Extract and store protein and ligand data for Molstar3D
-      if (diffDockResult.protein) {
-        localStorage.setItem('diffdock_protein', diffDockResult.protein);
-      }
-      if (diffDockResult.ligand) {
-        localStorage.setItem('diffdock_ligand', diffDockResult.ligand);
-      }
-      // Keep the submitted ligand as a preview fallback because DiffDock pose SDFs
-      // generally contain coordinates but no SMILES property.
-      localStorage.setItem('diffdock_ligand_input', diffDockSubmittedLigandRef.current);
-      const firstPose = Array.isArray(diffDockResult.ligand_positions)
-        ? diffDockResult.ligand_positions.find((pose) => typeof pose === 'string' && pose.trim())
-        : null;
-      if (firstPose) {
-        localStorage.setItem('diffdock_ligand_position', firstPose);
-      }
-      // Name the Molstar tree entry after the receptor. Without this the iframe falls
-      // back to a blob URL / host label (e.g. app.pyxis…) instead of 44HP.
-      const pdbLabel = String(diffDockResult.submittedPdbId || '').trim().toUpperCase();
-      if (pdbLabel) {
-        localStorage.setItem('molstar_pdb_name', `PDB ${pdbLabel} · DiffDock`);
-      }
-      // DiffDock owns this view; drop AutoDock share-link sticky codes so a prior
-      // ?pdb=1cx7 cannot outrank the receptor that was just docked.
-      localStorage.removeItem('molstar_pdb_code');
-      localStorage.removeItem('molstar_display_pdb_id');
-      localStorage.removeItem('molstar_pdb_url');
-      localStorage.removeItem('molstar_sdf_url');
-      localStorage.removeItem('molstar_simulation_key');
-      if (diffDockResult.position_confidence && diffDockResult.position_confidence.length > 0) {
-        // Index 0, to match the pose stored above. DiffDock returns both arrays ranked
-        // best-first and index-aligned: in every captured production response
-        // (deploy/box/diffdock/reference/) position_confidence is strictly descending —
-        // a 100-pose run ran -0.10 down to -4.89. Reading the LAST element, as this did,
-        // labelled the best pose with the worst pose's confidence.
-        const confidenceScore = diffDockResult.position_confidence[0];
-        if (confidenceScore !== null && confidenceScore !== undefined) {
-          localStorage.setItem('diffdock_confidence_score', confidenceScore.toString());
+        // Extract and store protein and ligand data for Molstar3D
+        if (diffDockResult.protein) {
+          localStorage.setItem('diffdock_protein', diffDockResult.protein);
         }
+        if (diffDockResult.ligand) {
+          localStorage.setItem('diffdock_ligand', diffDockResult.ligand);
+        }
+        // Keep the submitted ligand as a preview fallback because DiffDock pose SDFs
+        // generally contain coordinates but no SMILES property.
+        localStorage.setItem('diffdock_ligand_input', diffDockSubmittedLigandRef.current);
+        const firstPose = Array.isArray(diffDockResult.ligand_positions)
+          ? diffDockResult.ligand_positions.find((pose) => typeof pose === 'string' && pose.trim())
+          : null;
+        if (firstPose) {
+          localStorage.setItem('diffdock_ligand_position', firstPose);
+        }
+        // Name the Molstar tree entry after the receptor. Without this the iframe falls
+        // back to a blob URL / host label (e.g. app.pyxis…) instead of 44HP.
+        const pdbLabel = String(diffDockResult.submittedPdbId || '').trim().toUpperCase();
+        if (pdbLabel) {
+          localStorage.setItem('molstar_pdb_name', `PDB ${pdbLabel} · DiffDock`);
+        }
+        // DiffDock owns this view; drop AutoDock share-link sticky codes so a prior
+        // ?pdb=1cx7 cannot outrank the receptor that was just docked.
+        localStorage.removeItem('molstar_pdb_code');
+        localStorage.removeItem('molstar_display_pdb_id');
+        localStorage.removeItem('molstar_pdb_url');
+        localStorage.removeItem('molstar_sdf_url');
+        localStorage.removeItem('molstar_simulation_key');
+        if (diffDockResult.position_confidence && diffDockResult.position_confidence.length > 0) {
+          // Index 0, to match the pose stored above. DiffDock returns both arrays ranked
+          // best-first and index-aligned: in every captured production response
+          // (deploy/box/diffdock/reference/) position_confidence is strictly descending —
+          // a 100-pose run ran -0.10 down to -4.89. Reading the LAST element, as this did,
+          // labelled the best pose with the worst pose's confidence.
+          const confidenceScore = diffDockResult.position_confidence[0];
+          if (confidenceScore !== null && confidenceScore !== undefined) {
+            localStorage.setItem('diffdock_confidence_score', confidenceScore.toString());
+          }
+        }
+      } catch (error) {
+        // A large receptor can exceed browser storage. Keep Home and the paid result.
+        console.error('Failed to hand the DiffDock result to the viewer:', error);
+        clearViewerStorage();
+        setDiffDockError('The run finished, but its result is too large to open in the viewer. It is available below under “DiffDock result”.');
+        return;
       }
-      
+
       // Query + one-shot flag + TTL stamp (~5 min bare-nav restore).
       // Do not pass ?pdb= here: that path is the RCSB/share-link loader and would
       // overwrite DiffDock's in-memory receptor handoff.
@@ -3208,7 +3219,7 @@ export function Simulation({ active = true }) {
           )}
           {diffDockError && (
             <Alert color="red">
-              <p className="text-sm"><strong>DiffDock failed:</strong> {diffDockError}</p>
+              <p className="text-sm"><strong>{diffDockResult ? 'DiffDock:' : 'DiffDock failed:'}</strong> {diffDockError}</p>
             </Alert>
           )}
           {simResult && (
@@ -3301,16 +3312,15 @@ export function Simulation({ active = true }) {
               onChange={(e) => {
                 const nextPageSize = Number(e.target.value);
                 setPageSize(nextPageSize);
-                // Reset to first page when changing page size
+                pageSizeRef.current = nextPageSize;
+                // A search keeps its rows: pages continue by offset, so the new
+                // size applies to the next page. Only catalog browsing reloads.
+                if (searchSource !== 'asinex' || isSearchActive) return;
                 setCurrentPage(0);
                 setAllMolecules([]);
                 setTopMolecules([]);
                 setHasMore(true);
-                // Refetch with new page size
-                if (!isSearchActive) {
-                  pageSizeRef.current = nextPageSize;
-                  fetchAllMolecules(0, false, nextPageSize);
-                }
+                fetchAllMolecules(0, false, nextPageSize);
               }}
               className="h-8 cursor-pointer rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 dark:border-slate-600 dark:text-slate-50"
             >
@@ -3448,7 +3458,9 @@ export function Simulation({ active = true }) {
             <div className="rounded-xl border-2 border-dashed border-slate-200 px-6 py-14 text-center dark:border-slate-700" role="status" aria-live="polite">
               <MagnifyingGlassIcon className="mx-auto mb-3 h-8 w-8 text-slate-300 dark:text-slate-600" aria-hidden="true" />
               <p className="text-sm mx-auto max-w-md text-slate-500 dark:text-slate-400">
-                {searchSource === "stock"
+                {isSearchActive && searchSource !== 'asinex' && searchType !== 'similarity'
+                  ? "No compounds in this collection matched this search. Check the query, or choose another collection or search type."
+                  : searchSource === "stock"
                   ? isSearchActive
                     ? `No stock compounds matched this structure at the current ${stockMetricLabel} threshold (${similarityThreshold.toFixed(1)}) with ${stockFpLabel}. Lower the similarity threshold or try another molecule.`
                     : "Search stock compounds: enter a SMILES or draw a molecule, then select Search."

@@ -28,6 +28,9 @@ const checks = [
     && !marketing.includes('-950/')
     && marketing.includes('formatPerCredit')],
   ['checkout return parameters are removed after display', dashboard.includes("urlParams.delete('session_id')")],
+  ['a failed or timed-out purchase scrolls to its message, which sits above the plans',
+    /Request timed out\. Please try again\.'\);\s*setMessageType\('error'\);\s*window\.scrollTo\(\{ top: 0/.test(dashboard)
+    && /Failed to start checkout: [^\n]*\n\s*setMessageType\('error'\);\s*(\/\/[^\n]*\s*)?window\.scrollTo\(\{ top: 0/.test(dashboard)],
   ['only the selected plan shows a progress state', dashboard.includes('loadingPlan === plan.name')],
   ['plan buttons have plan-specific accessible names', /aria-label=\{plan\.name.*Purchase.*plan\.name.*credit pack/s.test(dashboard)],
   ['both server plan routes use the canonical builder', (server.match(/buildPlanCheckoutSessionParams\(\{/g) || []).length === 2],

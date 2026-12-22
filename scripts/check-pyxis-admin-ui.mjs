@@ -487,6 +487,8 @@ console.log('\n[pyxis-admin-ui] 5. Staff manual orders (submitted, unpriced)');
   check('manual order form uses the shared OrderAddresses contract and carries no price/payment inputs',
     /import \{[^}]*\bOrderAddresses\b[^}]*\} from "@\/components\/OrderAddresses"/.test(form) && form.includes('value={addresses}') && form.includes('onChange={setAddressDraft}')
       && !/<input[^>]*(price|currency|total|amountCents)/i.test(form));
+  check('an edited retry of an already recorded order explains itself and does not block the form for good',
+    /code === "IDEMPOTENCY_CONFLICT"\) \{[^}]*newIdempotencyKey\(\);[^}]*already recorded/.test(form));
   check('Pyxis Admin page mounts the manual order form per account',
     pageSrc.includes('<PyxisAdminManualOrder') && pageSrc.includes('key={activeAccount.id}'));
 }

@@ -198,11 +198,13 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
         listSets({ controller, summary: true, token }),
       ]);
       if (controllerRef.current !== controller || loadVersionRef.current !== version || getAuthToken() !== token) return;
+      controllerRef.current = null;
       setState({ status: 'ready', projects, sets, error: '' });
       setProjectFilter((current) => (current === 'all' || current === 'none' || projects.some(({ id }) => id === current) ? current : 'all'));
     } catch (error) {
       if (controllerRef.current !== controller || loadVersionRef.current !== version || getAuthToken() !== token) return;
       controller.abort();
+      controllerRef.current = null;
       setState((previous) => ({ ...previous, status: 'failed', error: error.message }));
     }
   }, [abortDetailFetches]);
@@ -412,13 +414,23 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
 
   const isOpen = (kind, action, id) => open?.kind === kind && open.action === action && open.id === id;
   const close = (focusId) => { setOpen(null); focusSoon(focusId); };
+  // A list or detail read that started before this change would bring the old
+  // name, or a deleted item, back.
+  const dropOlderReads = (key, id) => {
+    const detailKey = `${key === 'projects' ? 'project' : 'set'}:${id}`;
+    detailControllersRef.current.get(detailKey)?.abort();
+    detailControllersRef.current.delete(detailKey);
+    if (controllerRef.current) load();
+  };
   const store = (key, saved, message, focusId) => {
     setState((previous) => ({ ...previous, [key]: [saved, ...previous[key].filter(({ id }) => id !== saved.id)] }));
+    dropOlderReads(key, saved.id);
     setNotice(message);
     close(focusId);
   };
   const drop = (key, item) => {
     setState((previous) => ({ ...previous, [key]: previous[key].filter(({ id }) => id !== item.id) }));
+    dropOlderReads(key, item.id);
     if (item.id === projectFilter) setProjectFilter('all');
     setNotice(`Deleted “${item.name}”.`);
     close('workspace-heading');
@@ -503,7 +515,13 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
                             onToggle={(event) => {
                               if (event.currentTarget.open) {
                                 setExpandedProjectLinks((prev) => new Set(prev).add(project.id));
-                                fetchProjectDetail(project.id);
+                                // The loaded links replace this control, so keep keyboard focus on the project.
+                                const hadFocus = event.currentTarget.contains(document.activeElement);
+                                fetchProjectDetail(project.id).then((loadedProject) => {
+                                  if (loadedProject && hadFocus) window.requestAnimationFrame(() => {
+                                    if (document.activeElement === document.body) document.getElementById(`project-item-${project.id}`)?.focus();
+                                  });
+                                });
                               }
                             }}
                           >

@@ -51,7 +51,9 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   credit balance. Keep the tab content mounted during a refresh, and apply audit
   filters only from the Filter button. The audit action filter matches any part of the
   action as the table shows it: letter case is ignored, and spaces, dots and underscores
-  are the same. Run `bun run test:company-admin`.
+  are the same. A failed first load shows its error and a retry, never 0 accounts or an
+  empty audit log, and credit edits call `notifyCreditsChanged()`.
+  Run `bun run test:company-admin`.
 - A session belongs to the account it was issued for: `sessionMatchesAccount` compares the
   token's `userId` with the Mongo `_id`, because a removed member's username can be reused.
   Ownership by username must also check the company, and orders must match `userId` when they
