@@ -123,6 +123,8 @@ export default function ResultReportModal({
 }) {
   const uid = useId();
   const titleInputRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const defaultTitle = useMemo(() => {
     const sourceText = describeSearchSource(searchSource, macrocycleLabel);
     const date = new Date().toISOString().slice(0, 10);
@@ -154,6 +156,8 @@ export default function ResultReportModal({
   const [includeCharts, setIncludeCharts] = useState(true);
   const [includeTable, setIncludeTable] = useState(true);
 
+  // Runs once per opening. Every keystroke re-renders the parent with a new onClose;
+  // depending on it moved focus to the title in the middle of a note.
   useEffect(() => {
     if (!open) return undefined;
     const priorFocus = document.activeElement;
@@ -161,7 +165,7 @@ export default function ResultReportModal({
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -169,7 +173,7 @@ export default function ResultReportModal({
       document.removeEventListener('keydown', onKeyDown);
       if (priorFocus && typeof priorFocus.focus === 'function') priorFocus.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   const computedComparison = useMemo(() => {
     if (!open || (providedComparisonOptions && providedComparisonSummary)) return null;

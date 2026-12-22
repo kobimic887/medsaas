@@ -1412,5 +1412,13 @@ test('Load more parent view reconciliation never exposes unfiltered/unsorted cou
   assert.notEqual(clamped.scatterYFieldId, 'similarity');
 });
 
+test('typing in the report dialog never moves focus back to the title', () => {
+  const src = readFileSync(path.join(simDir, 'ResultReportModal.jsx'), 'utf8');
+  const start = src.indexOf('titleInputRef.current?.focus()');
+  assert.ok(start > 0);
+  const deps = src.slice(start).match(/\n  \}, \[([^\]]*)\]\);/);
+  assert.equal(deps[1], 'open', 'onClose is a new function on every keystroke and must not re-run the focus effect');
+});
+
 console.log(`\nresult views verification: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
