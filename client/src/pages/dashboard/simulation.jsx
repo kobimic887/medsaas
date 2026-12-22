@@ -2745,7 +2745,7 @@ export function Simulation({ active = true }) {
                     onChange={(e) => handleCollectionsChange(collections, e.target.checked)} className="mt-0.5 h-4 w-4 accent-teal-700" />
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold leading-5 text-slate-900 dark:text-slate-50">{title}</span>
-                    <span className="block text-xs text-slate-500 dark:text-slate-400">{detail}</span>
+                    <span className="block text-xs text-slate-700 dark:text-slate-200">{detail}</span>
                   </span>
                 </label>
                 <div className="mt-2 flex flex-wrap gap-1.5 pl-6">

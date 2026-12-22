@@ -73,7 +73,7 @@ const GlioblastomaPredict = () => {
 
       <form onSubmit={handleSingle} className="max-w-2xl space-y-4">
         <Typography variant="h6" className="dark:text-slate-100">Single compound</Typography>
-        <Input label="SMILES" value={smiles} onChange={(e) => setSmiles(e.target.value)} />
+        <Input label="SMILES" aria-label="SMILES" value={smiles} onChange={(e) => setSmiles(e.target.value)} />
         <Button type="submit" disabled={loading || !smiles}>
           {loading ? "Predicting..." : "Predict sensitivity"}
         </Button>
@@ -82,7 +82,7 @@ const GlioblastomaPredict = () => {
       <form onSubmit={handleBatch} className="max-w-2xl space-y-4">
         <Typography variant="h6" className="dark:text-slate-100">Batch (one SMILES per line)</Typography>
         <Textarea
-          label="SMILES list"
+          label="SMILES list" aria-label="SMILES list"
           rows={6}
           value={batchSmiles}
           onChange={(e) => setBatchSmiles(e.target.value)}

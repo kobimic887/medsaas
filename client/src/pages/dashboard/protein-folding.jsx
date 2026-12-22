@@ -3,15 +3,15 @@ import ProteinFoldViewer from "@/components/ProteinFoldViewer";
 import FoldHistoryPanel from "@/components/folding/FoldHistoryPanel";
 import { buildFoldRequest, foldInputIssues, foldStructures, isGlueComplex, finiteFoldScores, foldHistoryEntities } from "@/utils/openfold";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { withAppBase } from "@/utils/appEnv";
+import { IS_STAGING_BUILD, withAppBase } from "@/utils/appEnv";
 import { notifyCreditsChanged } from "@/utils/sessionQueues";
 import { FOLDING_INPUT_SAMPLES, FOLDING_STRUCTURE_SAMPLES } from "@/data/foldingSamples";
 
 const ENTITY_COLORS = {
-  protein: { border: "border-blue-400", bg: "bg-blue-50 dark:bg-blue-950/40", label: "bg-blue-500", text: "Protein" },
-  dna: { border: "border-green-400", bg: "bg-green-50 dark:bg-green-950/40", label: "bg-green-500", text: "DNA" },
-  rna: { border: "border-orange-400", bg: "bg-orange-50 dark:bg-orange-950/40", label: "bg-orange-500", text: "RNA" },
-  ligand: { border: "border-purple-400", bg: "bg-purple-50 dark:bg-purple-950/40", label: "bg-purple-500", text: "Ligand" },
+  protein: { border: "border-blue-400", bg: "bg-blue-50 dark:bg-blue-900/40", label: "bg-blue-500", text: "Protein" },
+  dna: { border: "border-green-400", bg: "bg-green-50 dark:bg-green-900/40", label: "bg-green-500", text: "DNA" },
+  rna: { border: "border-orange-400", bg: "bg-orange-50 dark:bg-orange-900/40", label: "bg-orange-500", text: "RNA" },
+  ligand: { border: "border-purple-400", bg: "bg-purple-50 dark:bg-purple-900/40", label: "bg-purple-500", text: "Ligand" },
 };
 
 const CHAIN_IDS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -135,10 +135,10 @@ const ProteinFolding = () => {
     // history capability separately. Keep the in-flight promise for early saves.
     historyProbeRef.current = (async () => {
       const [staging, history] = await Promise.allSettled([
-        fetch(API_CONFIG.buildApiUrl("/staging/status"), { signal: controller.signal, headers: apiHeaders() }),
+        IS_STAGING_BUILD ? fetch(API_CONFIG.buildApiUrl("/staging/status"), { signal: controller.signal, headers: apiHeaders() }) : null,
         fetch(API_CONFIG.buildApiUrl("/folding-history/status"), { signal: controller.signal, headers: apiHeaders() }),
       ]);
-      const stagingData = staging.status === "fulfilled" && staging.value.ok ? await staging.value.json() : null;
+      const stagingData = staging.status === "fulfilled" && staging.value?.ok ? await staging.value.json() : null;
       let available = stagingData?.historyAvailable === true;
       if (!available && history.status === "fulfilled" && history.value.ok) {
         available = (await history.value.json()).historyAvailable === true;
@@ -498,7 +498,7 @@ const ProteinFolding = () => {
         proteins with DNA, RNA, ligands and additional chains — using hosted NVIDIA NIM OpenFold3.
       </p>
       {isDemo && (
-        <p role="note" className="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+        <p role="note" className="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
           <strong>Staging demo:</strong> “Predict” here returns a clearly-labelled demo fixture — no NVIDIA call, no credit, no cost.
           Sample structures below are example files for viewer testing.
         </p>
@@ -511,29 +511,29 @@ const ProteinFolding = () => {
           <fieldset className="mb-4">
             <legend className="text-sm font-medium mb-2">What are you predicting?</legend>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className={`flex items-start gap-2 rounded-lg border-2 p-3 cursor-pointer ${mode === "single" ? "border-blue-500 bg-blue-50 dark:bg-blue-950/40" : "border-gray-200 dark:border-slate-700"}`}>
+              <label className={`flex items-start gap-2 rounded-lg border-2 p-3 cursor-pointer ${mode === "single" ? "border-blue-500 bg-blue-50 dark:bg-blue-900/40" : "border-gray-200 dark:border-slate-700"}`}>
                 <input type="radio" name="fold-mode" className="mt-1" checked={mode === "single"} onChange={() => resetEntitiesForMode("single")} />
                 <span>
                   <span className="block text-sm font-semibold">Single protein</span>
-                  <span className="block text-xs text-gray-500 dark:text-slate-400">One protein chain — the fastest, simplest prediction.</span>
+                  <span className="block text-xs text-gray-700 dark:text-slate-400">One protein chain — the fastest, simplest prediction.</span>
                 </span>
               </label>
-              <label className={`flex items-start gap-2 rounded-lg border-2 p-3 cursor-pointer ${mode === "complex" ? "border-blue-500 bg-blue-50 dark:bg-blue-950/40" : "border-gray-200 dark:border-slate-700"}`}>
+              <label className={`flex items-start gap-2 rounded-lg border-2 p-3 cursor-pointer ${mode === "complex" ? "border-blue-500 bg-blue-50 dark:bg-blue-900/40" : "border-gray-200 dark:border-slate-700"}`}>
                 <input type="radio" name="fold-mode" className="mt-1" checked={mode === "complex"} onChange={() => resetEntitiesForMode("complex")} />
                 <span>
                   <span className="block text-sm font-semibold">Complex prediction</span>
-                  <span className="block text-xs text-gray-500 dark:text-slate-400">Multiple chains: proteins, DNA, RNA and ligands together.</span>
+                  <span className="block text-xs text-gray-700 dark:text-slate-400">Multiple chains: proteins, DNA, RNA and ligands together.</span>
                 </span>
               </label>
-              <label className={`sm:col-span-2 flex items-start gap-2 rounded-lg border-2 p-3 cursor-pointer ${mode === "glue" ? "border-blue-500 bg-blue-50 dark:bg-blue-950/40" : "border-gray-200 dark:border-slate-700"}`}>
+              <label className={`sm:col-span-2 flex items-start gap-2 rounded-lg border-2 p-3 cursor-pointer ${mode === "glue" ? "border-blue-500 bg-blue-50 dark:bg-blue-900/40" : "border-gray-200 dark:border-slate-700"}`}>
                 <input type="radio" name="fold-mode" className="mt-1" checked={mode === "glue"} onChange={() => resetEntitiesForMode("glue")} />
                 <span>
                   <span className="block text-sm font-semibold">Protein complex + glue</span>
-                  <span className="block text-xs text-gray-500 dark:text-slate-400">Two or more proteins with a candidate small molecule.</span>
+                  <span className="block text-xs text-gray-700 dark:text-slate-400">Two or more proteins with a candidate small molecule.</span>
                 </span>
               </label>
             </div>
-            <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">
+            <p className="mt-2 text-xs text-gray-700 dark:text-slate-400">
               {mode === "single"
                 ? "Single-protein mode: one chain, any chain ID you like. Switch to Complex prediction to add DNA, RNA, ligands or a second protein chain."
                 : mode === "glue"
@@ -543,7 +543,7 @@ const ProteinFolding = () => {
           </fieldset>
 
           {mode === "glue" && (
-            <p role="note" className="mb-4 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
+            <p role="note" className="mb-4 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-900/40 dark:text-blue-300">
               Predicts a proposed complex using <strong>OpenFold3</strong>. A pose does not establish that the molecule acts as a glue,
               strengthens the protein interaction or has biological activity. Larger complexes can take longer and may exceed the provider’s limits.
             </p>
@@ -559,27 +559,27 @@ const ProteinFolding = () => {
                   type="button"
                   onClick={() => loadInputSample(sample)}
                   title={sample.summary}
-                  className="rounded-full border border-brand-600 px-3 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50 dark:border-brand-500 dark:text-brand-300 dark:hover:bg-brand-950/40"
+                  className="rounded-full border border-brand-600 px-3 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50 dark:border-brand-500 dark:text-brand-300 dark:hover:bg-brand-900/40"
                 >
                   {sample.title}
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-xs text-gray-400 dark:text-slate-500">
+            <p className="mt-2 text-xs text-gray-700 dark:text-slate-300">
               These pre-fill the form — they are inputs, not results. Clicking one never predicts anything and never
               touches a result you already have.
             </p>
           </div>
 
           {sampleNotice && (
-            <p role="status" className="mb-4 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
+            <p role="status" className="mb-4 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-900/40 dark:text-blue-300">
               {sampleNotice}
             </p>
           )}
 
           {/* Chain summary */}
           {entities.length > 0 && (
-            <p className="mb-2 text-xs text-gray-500 dark:text-slate-400">
+            <p className="mb-2 text-xs text-gray-700 dark:text-slate-400">
               Chains: {summarizeEntities(entities)}
             </p>
           )}
@@ -587,7 +587,7 @@ const ProteinFolding = () => {
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium mb-1" htmlFor="pf-run-name">Run name <span className="text-gray-400 dark:text-slate-500">(history)</span></label>
+                <label className="block text-sm font-medium mb-1" htmlFor="pf-run-name">Run name <span className="text-gray-700 dark:text-slate-300">(history)</span></label>
                 <input id="pf-run-name" type="text" value={runName} onChange={(e) => setRunName(e.target.value)} className="w-full border border-gray-300 rounded dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" placeholder="e.g. Crambin single chain" maxLength={120} />
               </div>
               <div>
@@ -612,7 +612,7 @@ const ProteinFolding = () => {
                       <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className={`${colors.label} text-white text-xs font-bold px-2 py-1 rounded`}>{colors.text}</span>
-                          <span className="text-xs text-gray-500 dark:text-slate-400">{entityLengthLabel(entity)}</span>
+                          <span className="text-xs text-gray-700 dark:text-slate-400">{entityLengthLabel(entity)}</span>
                         </div>
                         <div className="flex items-center gap-3">
                           <div className="flex items-center gap-1">
@@ -724,7 +724,7 @@ const ProteinFolding = () => {
             </div>
 
             {formIssues.length > 0 && (
-              <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/40">
+              <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/40">
                 <p className="text-sm font-medium text-amber-800 dark:text-amber-300">Check the inputs before predicting</p>
                 <ul className="mt-1 list-inside list-disc text-sm text-amber-700 dark:text-amber-400">
                   {formIssues.map((issue, i) => <li key={i}>{issue}</li>)}
@@ -733,7 +733,7 @@ const ProteinFolding = () => {
             )}
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <button type="submit" className="flex-1 bg-blue-600 text-white px-4 py-3 rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed" disabled={loading}>
+              <button type="submit" className="flex-1 bg-blue-800 text-white px-4 py-3 rounded-lg hover:bg-blue-900 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed" disabled={loading}>
                 {loading ? (
                   <span className="flex items-center justify-center gap-2">
                     <svg aria-hidden="true" className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -752,7 +752,7 @@ const ProteinFolding = () => {
                 </button>
               )}
             </div>
-            <p className="text-xs text-gray-400 dark:text-slate-500">
+            <p className="text-xs text-gray-700 dark:text-slate-300">
               {isDemo
                 ? "In this demo the request is answered locally with placeholder coordinates. Cancelling stops the browser wait — no service job exists to stop."
                 : "Cancelling stops the browser wait only: a prediction already submitted to the service may still finish. A prediction can take a few minutes."}
@@ -760,7 +760,7 @@ const ProteinFolding = () => {
           </form>
 
           {error && (
-            <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/40">
+            <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-900/40">
               <p className="text-sm font-medium text-red-700 dark:text-red-300">Error</p>
               <p className="mt-1 text-sm text-red-600 dark:text-red-400">{error}</p>
             </div>
@@ -772,7 +772,7 @@ const ProteinFolding = () => {
           <h3 className="text-lg font-semibold mb-3">Results</h3>
 
           {!loading && !result && !error && (
-            <div className="rounded-lg border-2 border-dashed border-gray-300 p-8 text-center text-gray-400 dark:border-slate-700 dark:text-slate-500">
+            <div className="rounded-lg border-2 border-dashed border-gray-300 p-8 text-center text-gray-700 dark:border-slate-700 dark:text-slate-300">
               <p className="text-sm">Set up your chains and click “Predict Structure” (or load a sample below) to get results.</p>
               <p className="text-xs mt-1">
                 {isDemo
@@ -783,7 +783,7 @@ const ProteinFolding = () => {
           )}
 
           {loading && (
-            <div className="rounded-lg border border-blue-200 bg-blue-50 p-8 text-center dark:border-blue-900 dark:bg-blue-950/40">
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-8 text-center dark:border-blue-900 dark:bg-blue-900/40">
               <svg aria-hidden="true" className="animate-spin h-10 w-10 text-blue-500 mx-auto mb-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -800,7 +800,7 @@ const ProteinFolding = () => {
           {result && currentStructure && (
             <div>
               {resultIsExample && (
-                <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/40">
+                <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/40">
                   <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
                     {resultMeta?.source === "sample-structure" ? "EXAMPLE STRUCTURE — NOT A PREDICTION" : "DEMO OUTPUT — NOT A REAL PREDICTION"}
                   </p>
@@ -817,7 +817,7 @@ const ProteinFolding = () => {
                   {resultMeta?.openedFromHistory ? "Opened from history" : resultMeta?.source === "sample-structure" ? "Sample loaded" : isDemo ? "Demo output ready" : "Prediction complete"}
                 </span>
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => setShowViewer(true)} className="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700">View in 3D</button>
+                  <button type="button" onClick={() => setShowViewer(true)} className="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-900">View in 3D</button>
                   <button type="button" onClick={handleDownload} className="flex items-center gap-1 bg-brand-600 text-white px-3 py-1.5 rounded text-sm hover:bg-brand-700 transition-colors">
                     <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                       <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
@@ -828,12 +828,12 @@ const ProteinFolding = () => {
               </div>
 
               {(saveState === "saved" || saveState === "failed") && saveMessage && (
-                <p role="status" className={`mb-2 rounded px-3 py-2 text-xs ${saveState === "saved" ? "border border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300" : "border border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"}`}>
+                <p role="status" className={`mb-2 rounded px-3 py-2 text-xs ${saveState === "saved" ? "border border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-900/40 dark:text-green-300" : "border border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-900/40 dark:text-amber-300"}`}>
                   {saveMessage}
                 </p>
               )}
               {saveState === "failed" && result && resultMeta && (
-                <button type="button" onClick={() => autosaveResult(result, resultMeta)} className="mb-2 rounded border border-amber-600 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40">
+                <button type="button" onClick={() => autosaveResult(result, resultMeta)} className="mb-2 rounded border border-amber-600 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-900/40">
                   Retry save
                 </button>
               )}
@@ -871,7 +871,7 @@ const ProteinFolding = () => {
                   ))}
                 </dl>
               ) : (
-                <p className="mb-2 text-xs text-gray-500 dark:text-slate-400">
+                <p className="mb-2 text-xs text-gray-700 dark:text-slate-400">
                   No confidence metrics were returned with this structure.
                 </p>
               )}
@@ -889,7 +889,7 @@ const ProteinFolding = () => {
               {showViewer && <ProteinFoldViewer key={currentStructure.name} structure={currentStructure} />}
 
               <details className="mb-3">
-                <summary className="cursor-pointer text-xs text-gray-500 hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-300">
+                <summary className="cursor-pointer text-xs text-gray-700 hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-300">
                   Show coordinate text
                 </summary>
                 <pre className="mt-2 border border-gray-200 rounded-lg bg-gray-900 text-green-300 text-xs p-4 overflow-auto whitespace-pre font-mono dark:border-slate-700" style={{ maxHeight: "400px" }}>
@@ -898,7 +898,7 @@ const ProteinFolding = () => {
               </details>
 
               {resultMeta?.provider && (
-                <p className="mb-1 text-xs text-gray-400 dark:text-slate-500">
+                <p className="mb-1 text-xs text-gray-700 dark:text-slate-300">
                   Provider: {resultMeta.provider === "public-sample" ? "public example structure" : resultMeta.provider}
                   {resultMeta.providerVersion ? ` (${resultMeta.providerVersion})` : ""}
                 </p>
@@ -911,7 +911,7 @@ const ProteinFolding = () => {
       {/* ================= Sample structures (viewer testing) ================= */}
       <section aria-labelledby="fold-sample-structures" className="mt-6 rounded-xl border border-gray-200 p-4 dark:border-slate-700">
         <h3 id="fold-sample-structures" className="text-base font-semibold">Sample structures for viewer testing</h3>
-        <p className="mt-1 text-xs text-gray-500 dark:text-slate-400">
+        <p className="mt-1 text-xs text-gray-700 dark:text-slate-400">
           Pre-existing example coordinate files (public RCSB entry 1CRN, crambin) in PDB and mmCIF — loaded instantly,
           clearly labelled as examples, and never presented as a new prediction.
         </p>
@@ -928,7 +928,7 @@ const ProteinFolding = () => {
             </button>
           ))}
         </div>
-        <p className="mt-2 text-xs text-gray-400 dark:text-slate-500">
+        <p className="mt-2 text-xs text-gray-700 dark:text-slate-300">
           Source: <a href="https://www.rcsb.org/structure/1CRN" target="_blank" rel="noreferrer" className="underline">RCSB PDB 1CRN (crambin)</a> — example structure, not generated here.
         </p>
       </section>

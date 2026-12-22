@@ -55,6 +55,7 @@ assert.deepEqual(foldStructures({ outputs: [{ error: 'failed' }] }, 'pdb', 'test
 // Execute the page's real save function with a captured fetch: prediction and
 // sample metadata both use runName, and saving must preserve coordinates.
 const page = readFileSync(new URL('../client/src/pages/dashboard/protein-folding.jsx', import.meta.url), 'utf8');
+assert.match(page, /IS_STAGING_BUILD\s*\?\s*fetch\(API_CONFIG\.buildApiUrl\("\/staging\/status"\)/, "Only staging builds should probe staging status");
 const saveSource = page.match(/const autosaveResult = async \(structures, meta\) => \{[\s\S]*?\n {2}\};/)?.[0];
 assert.ok(saveSource, 'folding page save function is present');
 let posted;

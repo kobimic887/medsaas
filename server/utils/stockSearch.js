@@ -172,14 +172,12 @@ export function createStockDatasetResolver({
       let response;
       try {
         response = await fetchImpl(`${config.baseUrl}/v1/datasets`);
-      } catch (error) {
-        throw new StockSearchUnavailableError(
-          `Stock search service unreachable (${config.baseUrl}): ${error?.message || error}`
-        );
+      } catch {
+        throw new StockSearchUnavailableError('Stock search service unreachable. Please try again later.');
       }
       if (!response || !response.ok) {
         throw new StockSearchUnavailableError(
-          `Stock search service returned HTTP ${response?.status ?? 'error'} (${config.baseUrl})`
+          `Stock search service returned HTTP ${response?.status ?? 'error'}`
         );
       }
       let payload = null;

@@ -154,7 +154,8 @@ const GromacsMd = () => {
   const [recentJobs, setRecentJobs] = useState([]);
   const [isPolling, setIsPolling] = useState(false);
 
-  const [files, setFiles] = useState([]);
+  // Only a successful listing can establish that the workspace is empty.
+  const [files, setFiles] = useState(undefined);
   const [templates, setTemplates] = useState([]);
   const [uploadSubdir, setUploadSubdir] = useState("");
   const [selectedFile, setSelectedFile] = useState(null);
@@ -218,10 +219,11 @@ const GromacsMd = () => {
     try {
       const data = await fetchJson("/gromacs/files/list", { signal });
       if (mountedRef.current) {
-        setFiles(Array.isArray(data?.files) ? data.files : []);
+        setFiles(Array.isArray(data?.files) ? data.files : null);
       }
     } catch (err) {
       if (err.name === "AbortError") return;
+      if (mountedRef.current) setFiles(null);
       if (err.code === "SERVICE_NOT_CONFIGURED") {
         if (mountedRef.current) setServiceUnavailable(err.message);
       }
@@ -279,6 +281,7 @@ const GromacsMd = () => {
         ]);
       } catch (err) {
         if (err.name === "AbortError" || !mountedRef.current) return;
+        setFiles(null);
         if (err.code === "SERVICE_NOT_CONFIGURED" || err.status === 503) {
           setServiceUnavailable(err.message);
         }
@@ -554,7 +557,7 @@ const GromacsMd = () => {
             <Typography variant="h6" className="dark:text-slate-100">
               Private Workspace Files
             </Typography>
-            <p className="text-xs text-gray-500 dark:text-slate-400">
+            <p className="text-xs text-gray-700 dark:text-slate-300">
               Maximum upload size: {formatBytes(maxUploadBytes)}. Files are isolated to your account and company.
             </p>
           </div>
@@ -580,7 +583,7 @@ const GromacsMd = () => {
             />
           </div>
           <Input
-            label="Subdirectory (optional)"
+            label="Subdirectory (optional)" aria-label="Subdirectory (optional)"
             value={uploadSubdir}
             onChange={(e) => setUploadSubdir(e.target.value)}
           />
@@ -614,8 +617,12 @@ const GromacsMd = () => {
           <p className="text-sm font-medium text-green-700 dark:text-green-400">{uploadMessage}</p>
         )}
 
-        {files.length === 0 ? (
-          <p className="text-sm text-gray-500 dark:text-slate-400">
+        {files === undefined ? (
+          <p role="status">Loading workspace files…</p>
+        ) : files === null ? (
+          <p className="text-sm text-gray-700 dark:text-slate-300">Workspace files have not loaded. Use Refresh files to try again.</p>
+        ) : files.length === 0 ? (
+          <p className="text-sm text-gray-700 dark:text-slate-300">
             No files in your workspace yet. Upload a structure file to begin.
           </p>
         ) : (
@@ -689,7 +696,7 @@ const GromacsMd = () => {
         </div>
 
         <Textarea
-          label="JSON payload"
+          label="JSON payload" aria-label="JSON payload"
           rows={10}
           value={payload}
           onChange={(e) => setPayload(e.target.value)}
@@ -739,7 +746,7 @@ const GromacsMd = () => {
           className="flex max-w-2xl flex-wrap items-end gap-3"
         >
           <div className="min-w-[220px] flex-1">
-            <Input label="Job ID" value={jobId} onChange={(e) => setJobId(e.target.value)} />
+            <Input label="Job ID" aria-label="Job ID" value={jobId} onChange={(e) => setJobId(e.target.value)} />
           </div>
           <Button type="submit" color="blue" disabled={loading || !jobId.trim()}>
             Check job
@@ -769,7 +776,7 @@ const GromacsMd = () => {
                   className="rounded border border-gray-300 px-2.5 py-1 text-xs hover:bg-gray-100 dark:border-slate-700 dark:hover:bg-slate-800"
                 >
                   <span className="font-mono">{job.job_name || job.workflow || job.job_id.slice(0, 8)}</span>{" "}
-                  <span className="text-gray-500 dark:text-slate-400">({job.status})</span>
+                  <span className="text-gray-700 dark:text-slate-300">({job.status})</span>
                 </button>
               ))}
             </div>

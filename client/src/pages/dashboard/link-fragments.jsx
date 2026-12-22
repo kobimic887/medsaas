@@ -18,7 +18,7 @@ const muted = 'text-xs text-slate-500 dark:text-slate-300';
 const TONES = {
   success: 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100',
   info: 'border-brand-200 bg-brand-50 text-blue-gray-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100',
-  warning: 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100',
+  warning: 'border-amber-200 bg-amber-50 text-[#784208] dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-100',
   error: 'border-red-200 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100',
   idle: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100',
 };

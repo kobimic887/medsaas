@@ -10,7 +10,7 @@ export function SmartsAnnotation({ result, index }) {
   const text = entry.state === 'unknown' ? 'SMARTS: unknown — structure could not be checked'
     : entry.state === 'no-match' ? 'SMARTS: no supplied pattern matched'
       : `SMARTS: ${entry.patternIndices.map((i) => result.patterns[i].label).join(', ')}`;
-  return <div className="mt-1 whitespace-normal break-words text-xs text-violet-800 dark:text-violet-300">{text}</div>;
+  return <div className="mt-1 whitespace-normal break-words text-xs text-purple-800 dark:text-purple-300">{text}</div>;
 }
 
 /** Filters one immutable snapshot of loaded rows; never launches a catalog scan. */
@@ -106,7 +106,7 @@ export function MultiSmartsFilter({ rows, active = true, onChange, onFilteringCh
   const current = result?.rows === rows ? result : null;
   const unknown = current?.annotations.filter((entry) => entry.state === 'unknown').length || 0;
   return (
-    <details className="mb-4 rounded-lg border border-violet-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900">
+    <details className="mb-4 rounded-lg border border-purple-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900">
       <summary className="cursor-pointer font-semibold text-blue-gray-900 dark:text-slate-100">Macrocycle annotation · multi-SMARTS filter</summary>
       <p className="mt-2 text-xs text-blue-gray-600 dark:text-slate-300">
         Checks only the results already loaded below, not the full collection. The preset preserves all 58 supplied SMARTS (12–69-member labels).
@@ -121,7 +121,7 @@ export function MultiSmartsFilter({ rows, active = true, onChange, onFilteringCh
       <textarea id={`${id}-patterns`} value={text} onChange={(event) => { setText(event.target.value); clear(); }} rows={4} spellCheck={false}
         className="mt-1 w-full rounded border border-blue-gray-200 bg-transparent p-2 font-mono text-xs dark:border-slate-600" />
       <div className="mt-2 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={apply} disabled={!rows.length || status === 'Checking'} className="rounded bg-violet-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Apply to loaded results</button>
+        <button type="button" onClick={apply} disabled={!rows.length || status === 'Checking'} className="rounded bg-purple-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Apply to loaded results</button>
         <label htmlFor={`${id}-mode`} className="text-xs font-semibold">Show</label>
         <select id={`${id}-mode`} value={mode} onChange={(event) => setMode(event.target.value)} className="rounded border bg-transparent p-1 text-xs">
           <option value="annotate">All rows with annotations</option>

@@ -128,7 +128,7 @@ console.log('\nstockSearch dataset resolution:\n');
   try { await resolver.resolve(); } catch (err) { error = err; }
   check(
     'unreachable backend → StockSearchUnavailableError',
-    error instanceof StockSearchUnavailableError && /unreachable/.test(error.message)
+    error instanceof StockSearchUnavailableError && /unreachable/.test(error.message) && !/https?:|ECONNREFUSED/.test(error.message)
   );
 }
 
