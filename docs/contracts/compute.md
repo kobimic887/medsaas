@@ -101,3 +101,13 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
 
 - MOLMIM shows missing structures explicitly. Its local .smi download includes
   only returned SMILES in result order, preserving duplicates and stereochemistry.
+
+### Local structure rendering
+
+Molecule Viewer waits for the shared local RDKit loader on Visualize and offers
+Retry on failure. The pinned minimal build supplies 2D molblock coordinates for
+SMILES, not 3D conformers. Preserve coordinates from imported docking poses.
+Docking and Generate Molecules use CompoundStructure for local 2D previews.
+Never send a SMILES, name or ligand ID to a public resolver to fill a missing
+preview. Show unavailable if no structure can be drawn. Run
+`bun run test:molecule-viewer` and `bun run test:viewer-handoff`.

@@ -1,3 +1,4 @@
+import CompoundStructure from '@/components/CompoundStructure';
 import { useEffect, useRef, useState } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { notifyCreditsChanged } from "@/utils/sessionQueues";
@@ -22,18 +23,6 @@ function CopySmiles({ smiles }) {
     </div>
   );
 }
-
-const showStructurePreviewFallback = (event, smiles) => {
-  const image = event.currentTarget;
-  if (!image.dataset.fallbackAttempted) {
-    image.dataset.fallbackAttempted = "true";
-    image.src = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/PNG?image_size=small`;
-    return;
-  }
-
-  image.style.display = "none";
-  if (image.nextElementSibling) image.nextElementSibling.style.display = "flex";
-};
 
 const GenerateMolecules = () => {
   // State for form inputs
@@ -222,24 +211,10 @@ const GenerateMolecules = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-200 bg-white dark:divide-slate-700 dark:bg-slate-900">
                   {results.map(({ smiles: smilesStr, score }, idx) => {
-                    const imgUrl = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesStr)}/PNG?record_type=2d&image_size=200x150`;
                     return (
                       <tr key={`row-${idx}`}>
                         <td className="px-4 py-3 align-top">
-                          {smilesStr ? <div className="overflow-hidden rounded border border-gray-300 bg-white dark:border-slate-700 dark:bg-slate-800" style={{ width: '200px', height: '150px' }}>
-                            <img loading="lazy"
-                              src={imgUrl}
-                              alt={`Generated molecule ${idx + 1} structure`}
-                              style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                              onError={(event) => showStructurePreviewFallback(event, smilesStr)}
-                            />
-                            <div className="flex items-center justify-center bg-gray-50 text-gray-500 text-sm w-full h-full" style={{ display: 'none' }}>
-                              <div className="text-center">
-                                <div>Structure Preview</div>
-                                <div className="text-xs mt-1">Service Unavailable</div>
-                              </div>
-                            </div>
-                          </div> : "No structure"}
+                          <CompoundStructure smiles={smilesStr} code={`generated molecule ${idx + 1}`} />
                         </td>
                         <td className="px-4 py-3 align-top tabular-nums">{score !== null ? score.toFixed(4) : '-'}</td>
                         <td className="px-4 py-3 align-top break-words" style={{maxWidth: '40%'}}>{smilesStr || "SMILES unavailable"}

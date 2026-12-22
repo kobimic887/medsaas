@@ -10,14 +10,17 @@ const viewer = readFileSync(
   'utf8',
 );
 
-const signalCount = (viewer.match(/signal: controller\.signal/g) || []).length;
 const checks = [
   ['3Dmol starts independently from RDKit', viewer.includes('initViewer();\n    initRDKit();')],
   ['viewer initialization no longer waits on an arbitrary timer', !viewer.includes('setTimeout(initializeViewer')],
   ['DiffDock handoff no longer waits on an arbitrary timer', !viewer.includes('setTimeout(checkDiffDockResult')],
   ['stale structure lookups are aborted', viewer.includes('visualizationControllerRef.current?.abort()')],
-  ['all remote structure fetches carry the abort signal', signalCount === 4],
-  ['remote structure lookup has a bounded timeout', viewer.includes("'Structure lookup timed out', 'TimeoutError'")],
+  ...['moleculeviewer', 'molstar3d', 'generate-molecules'].map((page) => {
+    const source = readFileSync(path.join(root, 'client/src/pages/dashboard', page + '.jsx'), 'utf8');
+    return [page + ' keeps structure rendering local', !/pubchem|cactus/i.test(source)
+      && (page === 'moleculeviewer' ? !/fetch\s*\(/.test(source) : source.includes('<CompoundStructure'))];
+  }),
+  ['local loader supports retry and timeout', viewer.includes('window.loadRDKit()') && viewer.includes('"Retry"') && viewer.includes('TimeoutError')],
   ['pre-readiness structures are queued with their formats', viewer.includes('pendingMolDataRef.current = { data: molData, formats }')],
   ['DiffDock rendering preserves format fallback', viewer.includes("renderStructure(structureData, ['sdf', 'pdb', 'mol'])")],
   ['example molecules are keyboard-accessible controls', /aria-label=\{`Visualize \$\{mol\.name\}`\}/.test(viewer)],

@@ -1,3 +1,4 @@
+import CompoundStructure from '@/components/CompoundStructure';
 import { Button, Card, CardBody, CardHeader, Chip, Typography } from "@material-tailwind/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -51,26 +52,10 @@ function diffDockConfidenceChip(score) {
   return { value: 'Low Confidence', color: 'red' };
 }
 
-// DiffDock may return an SDF without SMILES properties. Keep catalog IDs from
-// being sent to PubChem's SMILES endpoint, while still accepting short valid
-// strings such as CCO. This deliberately allows only valid atom/syntax tokens;
-// catalog IDs such as BAS123 contain an invalid bare `A` token and are rejected.
 const isLikelySmiles = (value) => {
   const identifier = decodeStructureIdentifier(value);
   if (!identifier || identifier === 'N/A' || /\s/.test(identifier)) return false;
   return /^(?:(?:Cl|Br|[BCNOFPSIbcnsop])|\d|[()=#$@+\-./%\\\\]|\[[^\]]+\])+$/.test(identifier);
-};
-
-// The docking service returns structures, not raster thumbnails. Use PubChem for
-// both SMILES and ligand identifiers (CCD/compound names), since DiffDock's pose
-// SDF often has no SMILES property of its own.
-const structureImageUrl = (value) => {
-  const identifier = decodeStructureIdentifier(value);
-  if (!identifier || identifier === 'N/A') return null;
-  const encoded = encodeURIComponent(identifier);
-  return isLikelySmiles(identifier)
-    ? `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encoded}/PNG?record_type=2d&image_size=200x150`
-    : `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encoded}/PNG?record_type=2d&image_size=200x150`;
 };
 
 export function Molstar3D() {
@@ -212,7 +197,7 @@ export function Molstar3D() {
     if (missingSmiles && sdfText) {
       // DiffDock's returned pose SDF commonly has no SMILES field. Derive one from
       // the actual returned molecule so previews work even when the user entered a
-      // CCD/catalog ID that PubChem cannot resolve as a compound name.
+      // CCD/catalog ID without a structure.
       deriveSmilesFromSdf(sdfText).then((derivedSmiles) => {
         if (!derivedSmiles
           || viewerClearedRef.current
@@ -1160,7 +1145,8 @@ export function Molstar3D() {
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                  {displayedMolecules.slice(0, 8).map((molecule) => {                          const imageUrl = structureImageUrl(molecule.smiles !== 'N/A' ? molecule.smiles : molecule.original_smiles);
+                  {displayedMolecules.slice(0, 8).map((molecule) => {
+                    const preview = molecule.smiles !== 'N/A' ? molecule.smiles : molecule.original_smiles;
                     const scoreValue = Number.parseFloat(molecule.score);
                     return (
                       <button
@@ -1170,23 +1156,8 @@ export function Molstar3D() {
                         onClick={() => loadSmilesIntoMolstar(molecule.smiles, molecule.name)}
                         title={`Open ${molecule.name} in Molstar`}
                       >
-                        <div className="flex h-32 items-center justify-center bg-white p-2 dark:bg-slate-900">
-                          {imageUrl ? (
-                            <img
-                              src={imageUrl}
-                              alt={`${molecule.name} structure`}
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              className="h-full w-full object-contain transition duration-200 group-hover:scale-105"
-                              onError={(event) => {
-                                event.currentTarget.style.display = 'none';
-                                event.currentTarget.nextElementSibling.style.display = 'flex';
-                              }}
-                            />
-                          ) : null}
-                          <span className="items-center justify-center text-xs text-blue-gray-400" style={{ display: imageUrl ? 'none' : 'flex' }}>
-                            No preview
-                          </span>
+                        <div className="flex items-center justify-center bg-white p-2 dark:bg-slate-900">
+                          <CompoundStructure smiles={preview === 'N/A' ? '' : preview} code={molecule.name} />
                         </div>
                         <div className="border-t border-blue-gray-100 p-2 dark:border-slate-700">
                           <div className="truncate text-xs font-medium text-blue-gray-800 dark:text-slate-100">{molecule.name}</div>
