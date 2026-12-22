@@ -67,6 +67,8 @@ at 41 KB it had lost the commands, release rules and skills table below.
   `server/utils/precompressedAssets.js` serves them and marks hashed `assets/` and
   `ketcher/static/` files and versioned `molstar/<version>/` files immutable (including fonts and small chunks). Ship them with `client/dist`.
   `compression()` in `server/index.js` encodes other responses over 1 KB, structure downloads included.
+- Builds drop Bootstrap selectors whose class word appears nowhere in `client/src`, Material Tailwind
+  or ApexCharts (`client/postcss.config.cjs`). Write class names whole, never `btn-${x}`.
 - Client routes: `client/src/routes.jsx`. Dashboard, Notifications and SAR Explorer are `hideFromMenu`
   (owner request); their routes stay for existing links. Use `API_CONFIG.buildApiUrl()` for `/api/*`
   and `API_CONFIG.buildUrl()` for top-level routes.
