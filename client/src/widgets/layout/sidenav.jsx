@@ -36,7 +36,18 @@ export function Sidenav({ brandImg, brandName, routes }) {
     const aside = asideRef.current;
     const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus({ preventScroll: true }));
     const handleKeyDown = (event) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.defaultPrevented) return;
+      if (event.key === "Tab") {
+        // The page behind the open drawer is covered; keep Tab inside the drawer.
+        const stops = [...aside.querySelectorAll("a[href], button")];
+        const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
+        if (document.activeElement === edge || !aside.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? stops[stops.length - 1] : stops[0])?.focus();
+        }
+        return;
+      }
+      if (event.key !== "Escape") return;
       event.preventDefault();
       setOpenSidenav(dispatch, false);
     };

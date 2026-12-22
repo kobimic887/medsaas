@@ -314,6 +314,8 @@ const inertFor = new Function('sidenavDocked', 'openSidenav', `return ${sidenav.
 checks.push(['only a closed, undocked sidebar leaves the tab order',
   inertFor(false, false) === '' && inertFor(false, true) === undefined
   && inertFor(true, true) === undefined && inertFor(true, false) === undefined]);
+checks.push(['Tab stays inside the open sidebar drawer',
+  sidenav.includes('if (event.key === "Tab") {') && sidenav.includes('!aside.contains(document.activeElement)')]);
 checks.push(['sidebar drawer takes focus, closes on Escape and returns focus to the menu button',
   sidenav.includes('closeButtonRef.current?.focus(') && sidenav.includes('event.key !== "Escape"')
   && sidenav.includes('getElementById("mobile-menu-toggle")?.focus(') && navbar.includes('id="mobile-menu-toggle"')]);
