@@ -245,6 +245,23 @@ checks.push(['ADMET results open in a named native modal that returns focus to i
     && controlpanel.includes('ref.current.showModal();') && controlpanel.includes('returnFocusTo.current?.focus(')
     && controlpanel.includes('admetTriggerRef.current = e.currentTarget;') && !controlpanel.includes('fixed inset-0')]);
 
+{
+  const searches = read('client/src/components/SearchHistory.jsx');
+  const linker = read('client/src/components/LinkFragmentHistory.jsx');
+  checks.push(['History "Refresh all" reloads all four sections',
+    controlpanel.includes('window.dispatchEvent(new Event(HISTORY_REFRESH_EVENT))') && controlpanel.includes('Refresh all')
+      && [searches, linker, workspacePanel].every((source) => /addEventListener\(HISTORY_REFRESH_EVENT, (refresh|load)\)/.test(source)
+        && /removeEventListener\(HISTORY_REFRESH_EVENT, (refresh|load)\)/.test(source))]);
+  checks.push(['Refreshing never closes a project form that is being edited',
+    workspacePanel.includes('if (editingProject) return undefined;') && workspacePanel.includes("status === 'loading' || editingProject")]);
+  checks.push(['Linker history errors offer Retry and a refresh keeps the list',
+    /Could not load linker searches: \{error\} <button[^>]*onClick=\{refresh\}>Retry</.test(linker) && linker.includes('jobs.length > 0 || (!loading && !error)')]);
+  checks.push(['History keeps its filter on Back, in memory and for one session only',
+    controlpanel.includes('leftHistoryView.sessionKey === sessionKey') && controlpanel.includes('navigationType === "POP"')
+      && !/setItem\(/.test(controlpanel) && !controlpanel.includes('setSearchParams')]);
+  checks.push(['History loading, empty and error messages sit outside the wide table', !controlpanel.includes('colSpan')]);
+}
+
 // Exercise the visited latch across routes without loading a page or retaining
 // any account state outside the authenticated DashboardShell instance.
 const shellPrelude = dashboard.split('function DashboardShell() {')[1].split('\n  return (')[0];

@@ -10,6 +10,7 @@ import {
   searchSourceLabel,
   takeQueuedSavedSearch,
 } from '@/utils/searchHistory';
+import { HISTORY_REFRESH_EVENT } from '@/utils/simulationHistory';
 
 // Re-export lightweight restore/event/label helpers for existing callers (e.g. Home).
 export {
@@ -99,7 +100,11 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
 
   useEffect(() => {
     window.addEventListener(RECORDED_EVENT, refresh);
-    return () => window.removeEventListener(RECORDED_EVENT, refresh);
+    window.addEventListener(HISTORY_REFRESH_EVENT, refresh);
+    return () => {
+      window.removeEventListener(RECORDED_EVENT, refresh);
+      window.removeEventListener(HISTORY_REFRESH_EVENT, refresh);
+    };
   }, [refresh]);
 
   const remove = async (searchId) => {

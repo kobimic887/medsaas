@@ -1,7 +1,7 @@
 import CompoundStructure from "@/components/CompoundStructure";
 import { copyToClipboard } from "@/utils/copyToClipboard";
 import React from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import {
   EllipsisVerticalIcon,
   ArrowDownTrayIcon,
@@ -9,11 +9,13 @@ import {
 } from "@heroicons/react/24/outline";
 import { ClockIcon } from "@heroicons/react/24/solid";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { HISTORY_BATCH, historyMolecules, historySearchEntry, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
+import { HISTORY_BATCH, HISTORY_REFRESH_EVENT, historyMolecules, historySearchEntry, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
 import { LinkFragmentHistory } from "@/components/LinkFragmentHistory";
 import { SearchHistory } from "@/components/SearchHistory";
 import { queueSavedSearchRestore } from "@/utils/searchHistory";
 import { queueSetReopen } from "@/utils/savedSets";
+import { settleScroll } from "@/utils/settleScroll";
+import { useAuth } from "@/context/auth";
 
 const WorkspacePanel = React.lazy(() => import("@/components/workspace/WorkspacePanel"));
 
@@ -42,6 +44,30 @@ const ALERT_TONES = {
   red: "bg-red-500",
   blue: "bg-blue-500",
 };
+
+const HISTORY_SECTIONS = {
+  workspace: { label: "Projects and sets", section: "workspace", focus: "workspace-heading" },
+  searches: { label: "Compound searches", section: "compound-search-history", focus: "compound-search-history-heading" },
+  linker: { label: "Linker searches", section: "linker-history", focus: "linker-history-heading" },
+  simulations: { label: "Past simulations", section: "past-simulations", focus: "past-simulations-heading" },
+};
+const sectionOfHash = (hash) =>
+  Object.keys(HISTORY_SECTIONS).find((kind) => `#${HISTORY_SECTIONS[kind].section}` === hash) || "";
+
+// The sections above keep loading and pushing the target down, so hold on to it.
+function jumpToSection(kind, behavior) {
+  const target = HISTORY_SECTIONS[kind];
+  const heading = document.getElementById(target.focus);
+  if (heading) {
+    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+  }
+  return settleScroll(() => document.getElementById(target.section)?.scrollIntoView({ behavior, block: "start" }));
+}
+
+// The simulation filter and list length to put back when the reader returns with
+// Back. In memory and tied to one session, because a filter can be a structure.
+let leftHistoryView = null;
 
 const score = (value) => (Number.isFinite(value) ? value.toFixed(3) : "N/A");
 
@@ -165,7 +191,7 @@ function HistoryMenu({ onRefresh }) {
             }}
             className="block w-full pt-[9px] pb-2 px-3 rounded-md text-start leading-tight cursor-pointer select-none transition-all hover:bg-blue-gray-50 hover:bg-opacity-80 focus:bg-blue-gray-50 focus:bg-opacity-80 active:bg-blue-gray-50 active:bg-opacity-80 hover:text-blue-gray-900 focus:text-blue-gray-900 active:text-blue-gray-900 outline-none dark:hover:bg-slate-800"
           >
-            Refresh Data
+            Refresh all
           </button>
         </div>
       )}
@@ -247,7 +273,11 @@ export function ControlPanel() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const focusKind = searchParams.get("focus") || "";
+  const navigationType = useNavigationType();
+  const { sessionKey } = useAuth();
+  const [returnedTo] = React.useState(() => (navigationType === "POP"
+    && leftHistoryView?.key === location.key && leftHistoryView.sessionKey === sessionKey ? leftHistoryView : null));
+  const focusKind = searchParams.get("focus") || sectionOfHash(location.hash);
   const focusId = searchParams.get("id") || "";
   const focusNonce = location.state?.paletteFocusNonce || "";
   const workspaceFocusTarget = React.useMemo(
@@ -258,28 +288,19 @@ export function ControlPanel() {
   );
 
   React.useEffect(() => {
-    const targetBySection = {
-      workspace: { section: "workspace", focus: "workspace-heading" },
-      searches: { section: "compound-search-history", focus: "compound-search-history-heading" },
-      linker: { section: "linker-history", focus: "linker-history-heading" },
-      simulations: { section: "past-simulations", focus: "past-simulations-heading" },
+    // Back returns to where the reader was, not to the section the link named.
+    if (!HISTORY_SECTIONS[focusKind] || returnedTo) return undefined;
+    let stop;
+    const frame = window.requestAnimationFrame(() => { stop = jumpToSection(focusKind, "instant"); });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      stop?.();
     };
-    const target = targetBySection[focusKind];
-    if (!target) return undefined;
-    const frame = window.requestAnimationFrame(() => {
-      const section = document.getElementById(target.section);
-      const heading = document.getElementById(target.focus);
-      section?.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (heading) {
-        if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-        heading.focus({ preventScroll: true });
-      }
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [focusKind, focusNonce]);
+  }, [focusKind, focusNonce, returnedTo]);
   const [userSimulationLogs, setUserSimulationLogs] = React.useState([]);
-  const [filter, setFilter] = React.useState("");
-  const [visibleCount, setVisibleCount] = React.useState(HISTORY_BATCH);
+  const [filter, setFilter] = React.useState(returnedTo?.filter || "");
+  const [visibleCount, setVisibleCount] = React.useState(returnedTo?.visibleCount || HISTORY_BATCH);
+  const tableFrameRef = React.useRef(null);
   // Honest loading/error/empty states for the simulation table — a failed or
   // empty fetch used to leave the rows showing "Loading..." forever.
   const [logsLoading, setLogsLoading] = React.useState(true);
@@ -376,6 +397,14 @@ export function ControlPanel() {
       window.clearTimeout(admetRefreshTimerRef.current);
     };
   }, []);
+
+  React.useEffect(() => {
+    leftHistoryView = { key: location.key, sessionKey, filter, visibleCount, tableTop: tableFrameRef.current?.scrollTop || 0 };
+  }, [location.key, sessionKey, filter, visibleCount]);
+  const tableReady = userSimulationLogs.length > 0;
+  React.useLayoutEffect(() => {
+    if (tableReady && tableFrameRef.current && returnedTo?.tableTop) tableFrameRef.current.scrollTop = returnedTo.tableTop;
+  }, [tableReady, returnedTo]);
 
   const closeAdmet = () => {
     window.clearTimeout(admetRefreshTimerRef.current);
@@ -526,7 +555,19 @@ export function ControlPanel() {
   };
 
   return (
-    <div className="mt-12">
+    <div className="mt-6">
+      <nav aria-label="History sections" className="mb-4 flex flex-wrap gap-2">
+        {Object.entries(HISTORY_SECTIONS).map(([kind, { label }]) => (
+          <button
+            key={kind}
+            type="button"
+            onClick={() => jumpToSection(kind, "smooth")}
+            className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
       <React.Suspense fallback={<p role="status" className="mb-8 text-sm text-slate-600 dark:text-slate-300">Loading projects and saved sets…</p>}>
         <WorkspacePanel
           focusTarget={workspaceFocusTarget}
@@ -560,7 +601,7 @@ export function ControlPanel() {
                 <p className="antialiased font-sans text-sm leading-normal flex items-center gap-1 font-normal text-blue-gray-600 dark:text-slate-400">
                   <ClockIcon strokeWidth={3} className="h-4 w-4 text-blue-gray-200 dark:text-slate-600" />
                   <span role="status">
-                    {logsLoading ? "Loading…" : logsError ? "History unavailable" :
+                    {logsLoading ? "Loading…" : logsError && !userSimulationLogs.length ? "History unavailable" :
                       `Showing ${visibleLogs.length} of ${matches.length} ${query ? "matches" : "recent simulations"}`}
                   </span>
                 </p>
@@ -577,14 +618,17 @@ export function ControlPanel() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={logsLoading || !!logsError || matches.length === 0}
+                  disabled={matches.length === 0}
                   onClick={exportSimulationLogs}
                   className={`${BUTTON_BASE} ${BUTTON_OUTLINED_GRAY} text-xs py-2 px-4 flex items-center gap-2 dark:border-slate-600 dark:text-slate-200`}
                 >
                   <ArrowDownTrayIcon className="h-4 w-4" />
                   {query ? "Export matches" : "Export all"}
                 </button>
-                <HistoryMenu onRefresh={() => fetchUserSimulationLogs()} />
+                <HistoryMenu onRefresh={() => {
+                  fetchUserSimulationLogs();
+                  window.dispatchEvent(new Event(HISTORY_REFRESH_EVENT));
+                }} />
               </div>
             </div>
             {userSimulationLogs.length > 0 && (
@@ -603,15 +647,44 @@ export function ControlPanel() {
                 />
               </label>
             )}
-            <div className="overflow-x-auto px-0 pt-0 pb-2" style={{ maxHeight: "70vh", overflowY: "auto" }}>
+            {logsError ? (
+              <div className="px-4 pb-4">
+              <Notice tone="red">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <p className={`${TEXT_SMALL} text-inherit`}>
+                    Could not load simulation history: {logsError}
+                  </p>
+                  <button
+                    type="button"
+                    className="w-fit shrink-0 text-sm font-semibold underline"
+                    onClick={() => fetchUserSimulationLogs()}
+                  >
+                    Retry
+                  </button>
+                </div>
+              </Notice>
+              </div>
+            ) : !visibleLogs.length && (
+              <p className="px-4 pb-8 pt-2 text-center text-sm text-slate-700 dark:text-slate-200">
+                {logsLoading ? "Loading simulation logs..."
+                  : query ? "No recent simulations match this filter."
+                    : "No simulation runs yet — run one from Home to see its history here."}
+              </p>
+            )}
+            {visibleLogs.length > 0 && (
+            <div
+              ref={tableFrameRef}
+              className="overflow-x-auto px-0 pt-0 pb-2"
+              onScroll={(event) => { if (leftHistoryView) leftHistoryView.tableTop = event.currentTarget.scrollTop; }}
+              style={{ maxHeight: "70vh", overflowY: "auto" }}>
               <table className="w-full min-w-[640px] table-auto" id="results">
                 <thead className="sticky top-0 z-10 bg-white shadow-sm dark:bg-slate-900 dark:shadow-black/20">
                   <tr>
                     {["Simulation ID", "PDB ID", "SMILES", "Timestamp", "Status", "Result", "Price", "ADMET"].map((el, index) => (
                       <th 
                         key={el} 
-                        className="border-b border-blue-gray-50 bg-white px-6 py-3 text-left dark:border-slate-800 dark:bg-slate-900"
-                        style={index === 1 ? { width: '60px', minWidth: '60px', maxWidth: '60px' } : {}}
+                        className="border-b border-blue-gray-50 bg-white px-5 py-3 text-left dark:border-slate-800 dark:bg-slate-900"
+                        style={index === 1 ? { width: '60px', minWidth: '60px', maxWidth: '60px', padding: '12px 4px' } : {}}
                         title={el === "ADMET" ? "ADMET-AI is a simple, fast, and accurate web interface for predicting the Absorption, Distribution, Metabolism, Excretion, and Toxicity (ADMET) properties of molecules using machine learning models" : ""}
                       >
                         <p className="block antialiased font-sans text-[12px] font-medium uppercase text-blue-gray-400 dark:text-slate-500">
@@ -622,41 +695,7 @@ export function ControlPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {logsLoading ? (
-                    <tr>
-                      <td colSpan="8" className="py-8 text-center">
-                        <p className="block antialiased font-sans text-sm font-light text-gray-700">Loading simulation logs...</p>
-                      </td>
-                    </tr>
-                  ) : logsError ? (
-                    <tr>
-                      <td colSpan="8" className="py-8 text-center">
-                        <Notice tone="red" className="mx-auto max-w-xl text-left">
-                          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                            <p className={`${TEXT_SMALL} text-inherit`}>
-                              Could not load simulation history: {logsError}
-                            </p>
-                            <button
-                              type="button"
-                              className="w-fit shrink-0 text-sm font-semibold underline"
-                              onClick={() => fetchUserSimulationLogs()}
-                            >
-                              Retry
-                            </button>
-                          </div>
-                        </Notice>
-                      </td>
-                    </tr>
-                  ) : matches.length === 0 ? (
-                    <tr>
-                      <td colSpan="8" className="py-8 text-center">
-                        <p className="block antialiased font-sans text-sm font-light text-gray-700">
-                          {query ? "No recent simulations match this filter." : "No simulation runs yet — run one from Home to see its history here."}
-                        </p>
-                      </td>
-                    </tr>
-                  ) : (
-                    visibleLogs.map((log, key) => {
+                  {visibleLogs.map((log, key) => {
                       const className = `py-3 px-5 ${key === visibleLogs.length - 1 ? "" : "border-b border-blue-gray-50"}`;
                       const molecules = historyMolecules(log.smiles || log.SMILES);
                       const status = log.status || 'completed';
@@ -749,12 +788,12 @@ export function ControlPanel() {
                           </td>
                         </tr>
                       );
-                    })
-                  )}
+                    })}
                 </tbody>
               </table>
             </div>
-            {!logsLoading && !logsError && visibleLogs.length < matches.length && (
+            )}
+            {visibleLogs.length < matches.length && (
               <div className="flex justify-center gap-4 py-3 text-sm font-semibold text-brand-700 dark:text-brand-200">
                 <button type="button" onClick={() => setVisibleCount((count) => count + HISTORY_BATCH)}>
                   Show more

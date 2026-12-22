@@ -14,6 +14,12 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   select Exact when available. Similarity does not establish identity or price.
   Let users choose a batch member, copy full SMILES and preview on demand.
   Missing or unreadable structures have no actions.
+  "Refresh all" in the Past simulations menu sends `HISTORY_REFRESH_EVENT`
+  (`client/src/utils/simulationHistory.js`); a new History section must listen for it.
+  Old rows stay visible while it runs, and an open project form blocks the reload of
+  projects, because summaries would drop the unsaved text. The simulation filter comes
+  back on Back only: it can be a structure, so it stays in memory for that session and
+  never goes in the URL or browser storage.
 - Simulation sources (catalog, stock, macrocycles, open compounds), pricing and
   checkout: read [the search/checkout contract](../../.agents/skills/pyxis-feature-slice/references/search-and-checkout.md)
   before changing these flows. Stock/RPX/VPX purchase through signed Pyxis offers

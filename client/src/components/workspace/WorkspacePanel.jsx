@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { getAuthToken } from '@/utils/constants';
 import { searchSourceLabel } from '@/utils/searchHistory';
 import { OWNED_SEARCH_MODES } from '@/utils/ownedSearch';
+import { HISTORY_REFRESH_EVENT } from '@/utils/simulationHistory';
 import { describeSavedRow, isRunnableQuery, savedRowLabels } from '@/utils/savedSets';
 import {
   deleteProject,
@@ -218,6 +219,15 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
     };
   }, [load, abortDetailFetches]);
 
+  // Reloading swaps projects for summaries without links, which would close an
+  // open project form, lose what was typed and leave it on "Loading…" for good.
+  const editingProject = open?.kind === 'project' && open.action === 'edit';
+  useEffect(() => {
+    if (editingProject) return undefined;
+    window.addEventListener(HISTORY_REFRESH_EVENT, load);
+    return () => window.removeEventListener(HISTORY_REFRESH_EVENT, load);
+  }, [editingProject, load]);
+
   const fetchProjectDetail = useCallback(async (id) => {
     const token = getAuthToken();
     if (!token || !id) return null;
@@ -423,7 +433,7 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
     <section id="workspace" aria-labelledby="workspace-heading" className="mb-8 scroll-mt-24 rounded-xl border border-blue-gray-100 bg-white p-5 text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="workspace-heading" tabIndex={-1} className="text-lg font-semibold text-blue-gray-900 focus:outline-none dark:text-white">Projects and saved sets</h2>
-        <button type="button" className={TEXT_BUTTON} disabled={status === 'loading'} onClick={load}>Refresh sets</button>
+        <button type="button" className={TEXT_BUTTON} disabled={status === 'loading' || editingProject} title={editingProject ? 'Save or cancel the project you are editing first' : undefined} onClick={load}>Refresh sets</button>
       </div>
       <p className={`mt-1 ${MUTED}`}>Named searches and checked compounds you saved from Home. They stay until you delete them.</p>
       <div className="mt-2"><DemoStorageNotice /></div>
@@ -450,9 +460,9 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
                     key={project.id}
                     id={`project-item-${project.id}`}
                     tabIndex={-1}
-                    className={`rounded-lg py-3 transition-colors focus:outline-none ${
+                    className={`py-3 transition-colors focus:outline-none ${
                       highlightedId === `project:${project.id}`
-                        ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
+                        ? 'rounded-lg bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
                         : ''
                     }`}
                   >
@@ -556,9 +566,9 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
                     key={set.id}
                     id={`set-item-${set.id}`}
                     tabIndex={-1}
-                    className={`rounded-lg py-3 transition-colors focus:outline-none ${
+                    className={`py-3 transition-colors focus:outline-none ${
                       highlightedId === `set:${set.id}`
-                        ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
+                        ? 'rounded-lg bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
                         : ''
                     }`}
                   >
