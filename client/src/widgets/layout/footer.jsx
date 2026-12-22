@@ -16,7 +16,7 @@ export function Footer({ brandName, brandLink, routes }) {
             {brandName}
           </a>
           <span className="mx-2 text-blue-gray-400 dark:text-slate-600" aria-hidden="true">·</span>
-          <span>made with <span aria-hidden="true">❤️</span><span className="sr-only"> love </span> by{" "}</span>
+          <span>made with <span aria-hidden="true" style={{ fontFamily: "system-ui, sans-serif" }}>❤️</span><span className="sr-only"> love </span> by{" "}</span>
           <a
             href="https://outwize.tech/"
             target="_blank"

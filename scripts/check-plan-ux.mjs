@@ -19,7 +19,8 @@ const checks = [
     dashboard.includes('PLANS_FETCH_TIMEOUT_MS')
     && dashboard.includes('Request timed out. Please try again.')
     && dashboard.includes('Current balance:')
-    && dashboard.includes('syncUser({ ...user, simulationTokens: nextCredits }, token)')
+    && /setTrialClaimed\(true\);\s*notifyCreditsChanged\(\);/.test(dashboard)
+    && /setTimeout\(notifyCreditsChanged, delay\)/.test(dashboard) && !dashboard.includes('syncUser(')
     && dashboard.includes('Trial claimed')
     && dashboard.includes('Opens Stripe Checkout')],
   ['marketing plans page avoids nested main landmarks and invalid Tailwind -950 shades',

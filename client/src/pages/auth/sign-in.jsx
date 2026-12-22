@@ -375,12 +375,12 @@ export function SignIn() {
     <AuthShell title="Welcome back" subtitle="Sign in to access your lab dashboard">
       <form onSubmit={handleSubmit} className="cb-auth-form" aria-busy={loading}>
         <div className="cb-auth-field">
-          <label className="cb-auth-label" htmlFor="signin-username">Username</label>
+          <label className="cb-auth-label" htmlFor="signin-username">Email or username</label>
           <input
             id="signin-username"
             type="text"
             autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-            placeholder="Enter your username"
+            placeholder="Enter your email or username"
             value={username}
             onChange={e => setUsername(e.target.value)}
             className="cb-auth-input"

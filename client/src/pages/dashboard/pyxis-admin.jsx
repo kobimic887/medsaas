@@ -767,8 +767,13 @@ export function PyxisAdmin() {
   };
 
   const handleOpenQueuedOrder = (order) => {
-    handleSelectAccount(accountFromOrder(order));
-    setOrdersPage(1);
+    const account = accountFromOrder(order);
+    // An order already on the open page stays there: moving to page 1 would unmount
+    // its card, and any address edit open on that page with it.
+    const alreadyShown = account?.id === selectedAccountId
+      && orders.some((shown) => shown.orderId === order.orderId);
+    handleSelectAccount(account);
+    if (!alreadyShown) setOrdersPage(1);
     shownTargetRef.current = "";
     setTargetOrderId(order.orderId);
     setView("accounts");

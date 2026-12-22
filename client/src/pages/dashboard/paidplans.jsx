@@ -11,6 +11,7 @@ import {
 import { CheckIcon, XMarkIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { TOKEN_PLANS } from "@/utils/tokenPlans";
+import { notifyCreditsChanged } from "@/utils/sessionQueues";
 
 const PLANS_FETCH_TIMEOUT_MS = 15_000;
 
@@ -20,11 +21,13 @@ const formatPerCredit = (plan) => {
 };
 
 export function PaidPlans() {
-  const { user, syncUser } = useAuth();
+  const { user } = useAuth();
   const [loadingPlan, setLoadingPlan] = useState('');
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState(''); // 'success' or 'error'
   const [trialClaimed, setTrialClaimed] = useState(false);
+  // Balance on return from Stripe, while the webhook has yet to add the credits.
+  const [creditsBeforePayment, setCreditsBeforePayment] = useState(null);
   const requestControllerRef = useRef(null);
   const requestTimeoutRef = useRef(null);
   const requestTimedOutRef = useRef(false);
@@ -39,6 +42,7 @@ export function PaidPlans() {
     if (urlParams.get('success')) {
       setMessage('Checkout completed. Stripe is confirming the payment; credits appear after the signed webhook is received.');
       setMessageType('success');
+      setCreditsBeforePayment(currentCredits ?? 0);
     } else if (urlParams.get('canceled')) {
       setMessage('Payment was canceled. No charge was made, and you can try again anytime.');
       setMessageType('error');
@@ -61,6 +65,21 @@ export function PaidPlans() {
       requestControllerRef.current?.abort();
     };
   }, []);
+
+  // The webhook usually lands within seconds. Ask the navbar to re-read the balance
+  // a few times; credits themselves are only ever granted by the server.
+  useEffect(() => {
+    if (creditsBeforePayment === null) return undefined;
+    const timers = [2_000, 5_000, 10_000, 20_000].map((delay) => window.setTimeout(notifyCreditsChanged, delay));
+    return () => { for (const timer of timers) window.clearTimeout(timer); };
+  }, [creditsBeforePayment]);
+
+  useEffect(() => {
+    if (creditsBeforePayment === null || currentCredits === null || currentCredits <= creditsBeforePayment) return;
+    setCreditsBeforePayment(null);
+    setMessage(`Payment confirmed. You now have ${currentCredits} credits.`);
+    setMessageType('success');
+  }, [creditsBeforePayment, currentCredits]);
 
   const plans = TOKEN_PLANS;
 
@@ -144,11 +163,7 @@ export function PaidPlans() {
         throw new Error(data.error || 'Failed to claim trial tokens');
       }
       setTrialClaimed(true);
-      const added = Number(data.credits) || 0;
-      if (user && added > 0 && typeof syncUser === 'function') {
-        const nextCredits = (Number(user.simulationTokens) || 0) + added;
-        syncUser({ ...user, simulationTokens: nextCredits }, token);
-      }
+      notifyCreditsChanged();
       setMessage(`Trial activated. ${data.credits} simulation credits were added to your account.`);
       setMessageType('success');
       window.scrollTo({ top: 0, behavior: 'smooth' });
