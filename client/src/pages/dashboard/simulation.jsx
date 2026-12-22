@@ -34,6 +34,7 @@ import { withAppBase } from "@/utils/appEnv";
 import { readShopCart, writeShopCart } from '@/utils/compoundShop';
 import { addSelectedShopPacks, offerSelectionKey } from '@/utils/compoundSelection';
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
+import { selectedList } from './simulation/resultLists.js';
 import { copyToClipboard } from '@/utils/copyToClipboard';
 import { appendUniqueMacrocycleRows, macrocycleResultsFromPayload } from '@/utils/macrocycleResults';
 import { openResultsFromPayload } from '@/utils/openResults';
@@ -2561,6 +2562,17 @@ export function Simulation({ active = true }) {
     }
   }, [active, reopen, pageSize, sourceStatus, sourceSearchDisabled, searchSource, searchType, searchCode, similarityThreshold, stockFingerprintType, stockSimilarityMetric, macrocycleSimilarityMetric, openUseAi, searchLoading, topLoading, isSearchActive, searchError, topMolecules, hasMore]);
 
+  const copySelected = async (field) => {
+    const { text, count, skipped } = selectedList(topMolecules, selectedMolecules, moleculeSelectionId, field);
+    if (!count) return showMessage(`No selected rows have usable ${field}.`, 'error');
+    try {
+      await copyToClipboard(text);
+      showMessage(`Copied ${field} for ${count} selected rows.${skipped ? ` Skipped ${skipped} unavailable.` : ''}`);
+    } catch {
+      showMessage('Could not copy the selected results.', 'error');
+    }
+  };
+
   // Shown rows (after SMARTS and local numeric/collection filters, in current
   // sort order) with RDKit attributes, as a CSV file.
   const downloadResultsCsv = useCallback(async () => {
@@ -3208,6 +3220,15 @@ export function Simulation({ active = true }) {
             <span className="text-sm text-slate-500 dark:text-slate-400">{displayedIndices.length} shown{(smartsFiltering || localViewFiltered) ? ` of ${topMolecules.length} loaded` : ''}{localViewSorted ? ' · sorted' : ''}{hasMore && (searchSource === 'asinex' || isSearchActive) ? ' · more available' : ''}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+          {selectedMolecules.size > 0 && searchSource !== 'asinex' && (
+            <select aria-label="Copy all selected rows, including hidden rows" value=""
+              className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs dark:border-slate-600 dark:bg-slate-800"
+              onChange={(event) => copySelected(event.target.value)}>
+              <option value="" disabled>Copy selected ({selectedMolecules.size})</option>
+              <option value="codes">All selected codes</option>
+              <option value="SMILES">All selected SMILES</option>
+            </select>
+          )}
           {isSearchActive && resultQuery && searchSource !== 'asinex' && (
             <button type="button" disabled={searchLoading}
               title="Save the checked compounds and this search, or only the search, under a name"

@@ -17,6 +17,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const simDir = path.join(root, 'client/src/pages/dashboard/simulation');
 const clientRequire = createRequire(path.join(root, 'client/package.json'));
+const { selectedList } = await import(pathToFileURL(path.join(simDir, 'resultLists.js')).href);
+const listRows = [{ stockCode: 'A 1', isStockRow: true, SMILES_STRING: 'C[C@H](O)F' }, { chemblId: 'X' }, {}, { macrocycleCode: 'A 1', SMILES_STRING: 'CC' }];
+const listArgs = [listRows, new Set([3, 0, 2]), (_, index) => index];
+assert.deepEqual(selectedList(...listArgs, 'codes'), { text: 'A 1\nA 1', count: 2, skipped: 1 });
+assert.deepEqual(selectedList(...listArgs, 'SMILES'), { text: 'C[C@H](O)F\nCC', count: 2, skipped: 1 });
+
 const React = clientRequire('react');
 
 const {
