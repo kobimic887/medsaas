@@ -1,38 +1,15 @@
 // Standalone local review only. Run from client with Node 24+.
 // Build the real UI without a proxy, env files, or any application database.
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, statSync, createReadStream } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, statSync, createReadStream } from 'node:fs';
 import { join, extname } from 'node:path';
+import { buildHome, root, user } from './home-build.mjs';
 import { createInventory, catalog } from './inventory.mjs';
 import { withCompoundShopOffersChecked } from '../../server/utils/compoundShopSearch.js';
 
-const root = join(import.meta.dirname, '..');
-const dir = mkdtempSync(join(tmpdir(), 'pyxis-home-'));
-process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit());
+const dir = await buildHome();
 const secret = randomBytes(32).toString('hex');
-const user = { username:'Stock Reviewer', companyId:'sample', companyName:'Pyxis Discovery', role:'user', simulationTokens:50 };
-const bootstrap = `const user=${JSON.stringify(user)};
-localStorage.user_info=JSON.stringify(user);
-localStorage.access_token=localStorage.auth_token='sample.'+btoa(JSON.stringify({...user,exp:Math.floor(Date.now()/1000)+36000}))+'.sample';`;
-
-await build({
-  root, configFile:false, publicDir:false, envDir:false, logLevel:'error',
-  resolve:{alias:{'@':join(root,'src')}},
-  plugins:[{
-    name:'home-stock-preview',
-    transformIndexHtml(html) {
-      return html.replace('%VITE_PLATFORM_NAME%', 'Pyxis Discovery · Stock sandbox')
-        .replace('<body>', `<body><script>${bootstrap}</script>`);
-    },
-  }, react()],
-  build:{outDir:join(dir,'web'), minify:false},
-});
-
 const inventory = createInventory(join(dir, 'inventory.sqlite'),
   process.env.DEMO_VIALS ? JSON.parse(process.env.DEMO_VIALS) : undefined);
 setInterval(() => inventory.tick(), 250);
