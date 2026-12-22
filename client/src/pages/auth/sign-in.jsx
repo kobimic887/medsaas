@@ -388,22 +388,8 @@ export function SignIn() {
           />
         </div>
 
-        <div className="cb-auth-field">
-          <div className="flex justify-between items-center gap-2">
-            <label className="cb-auth-label" htmlFor="signin-password">Password</label>
-            <button
-              type="button"
-              className="cb-auth-link text-xs"
-              disabled={loading}
-              onClick={() => {
-                if (!resetIdentifier && username.trim()) setResetIdentifier(username.trim());
-                setShowForgot(true);
-                clearMessages();
-              }}
-            >
-              Forgot password?
-            </button>
-          </div>
+        <div className="cb-auth-field relative">
+          <label className="cb-auth-label" htmlFor="signin-password">Password</label>
           <div className="cb-auth-input-wrap">
             <input
               id="signin-password"
@@ -421,6 +407,20 @@ export function SignIn() {
               label="password"
             />
           </div>
+          {/* Shown beside the label, but after the field: Tab from the username must
+              reach the password, not a link that swaps the form. */}
+          <button
+            type="button"
+            className="cb-auth-link absolute right-0 top-0 text-xs"
+            disabled={loading}
+            onClick={() => {
+              if (!resetIdentifier && username.trim()) setResetIdentifier(username.trim());
+              setShowForgot(true);
+              clearMessages();
+            }}
+          >
+            Forgot password?
+          </button>
         </div>
 
         {messages}

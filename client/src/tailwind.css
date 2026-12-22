@@ -995,6 +995,8 @@
   color: #a1c883;
 }
 .cb-auth-details {
+  /* The order address form inherits its text colour; the auth card is always dark. */
+  color: #bccfcb;
   border-top: 1px solid rgba(255,255,255,0.08);
   padding-top: 0.75rem;
 }
