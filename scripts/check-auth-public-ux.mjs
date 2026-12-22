@@ -50,6 +50,13 @@ const checks = [
   ["sign-in fields expose autofill semantics", signIn.includes('autoComplete="username"') && signIn.includes('autoComplete="current-password"')],
   ["sign-up fields expose autofill semantics", ["email", "username", "new-password", "organization"].every((value) => signUp.includes(`autoComplete="${value}"`))],
   ["auth forms expose their busy state", signIn.includes("aria-busy={loading}") && signUp.includes("aria-busy={loading}")],
+  ["auth password fields provide accessible show/hide toggles and distinct demo/sign-in loading states",
+    signIn.includes('aria-pressed={shown}')
+    && signIn.includes('activeAction === "demo"')
+    && signIn.includes('activeAction === "signin"')
+    && signUp.includes('aria-pressed={showPassword}')
+    && signUp.includes('PASSWORD_CHECKS')
+    && authShell.includes('cb-auth-back')],
   ["public navigation exposes maintained sections", ["Services", "About", "Insights", "Plans", "Contact"].every((label) => navbar.includes(`label: "${label}"`))],
   ["public navigation avoids nested button inside link and dismisses mobile menu on Escape and route change",
     navbar.includes('aria-label="Main navigation"')

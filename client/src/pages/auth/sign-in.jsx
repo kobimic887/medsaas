@@ -12,6 +12,12 @@ const ErrorIcon = () => (
   </svg>
 );
 
+const CheckIcon = () => (
+  <svg aria-hidden="true" className="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+  </svg>
+);
+
 const Spinner = () => (
   <svg aria-hidden="true" className="animate-spin h-4 w-4" viewBox="0 0 24 24">
     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
@@ -19,15 +25,31 @@ const Spinner = () => (
   </svg>
 );
 
+function PasswordToggle({ shown, onToggle, label }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={shown}
+      aria-label={shown ? `Hide ${label}` : `Show ${label}`}
+      className="cb-auth-password-toggle"
+    >
+      {shown ? "Hide" : "Show"}
+    </button>
+  );
+}
+
 export function SignIn() {
   const [searchParams, setSearchParams] = useSearchParams();
   const resetToken = searchParams.get("resetToken");
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const [activeAction, setActiveAction] = useState(""); // "signin" | "demo" | "forgot" | "reset"
   const requestControllerRef = useRef(null);
   const requestTimeoutRef = useRef(null);
   const requestTimedOutRef = useRef(false);
@@ -60,6 +82,8 @@ export function SignIn() {
   // Reset-confirm flow (active when the email link carries ?resetToken=)
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [resetComplete, setResetComplete] = useState(false);
 
   const clearMessages = () => {
@@ -67,7 +91,7 @@ export function SignIn() {
     setNotice("");
   };
 
-  const beginRequest = () => {
+  const beginRequest = (action) => {
     requestControllerRef.current?.abort();
     window.clearTimeout(requestTimeoutRef.current);
     const controller = new AbortController();
@@ -77,6 +101,7 @@ export function SignIn() {
       requestTimedOutRef.current = true;
       controller.abort();
     }, AUTH_FETCH_TIMEOUT_MS);
+    setActiveAction(action);
     setLoading(true);
     return controller;
   };
@@ -85,6 +110,7 @@ export function SignIn() {
     if (requestControllerRef.current !== controller) return;
     window.clearTimeout(requestTimeoutRef.current);
     requestControllerRef.current = null;
+    setActiveAction("");
     setLoading(false);
   };
 
@@ -92,7 +118,7 @@ export function SignIn() {
     e.preventDefault();
     if (loading) return;
     clearMessages();
-    const controller = beginRequest();
+    const controller = beginRequest("signin");
     try {
       const res = await fetch(API_CONFIG.buildApiUrl('/signin'), {
         method: "POST",
@@ -135,7 +161,7 @@ export function SignIn() {
   const handleDemoSession = async () => {
     if (loading) return;
     clearMessages();
-    const controller = beginRequest();
+    const controller = beginRequest("demo");
     try {
       const res = await fetch(API_CONFIG.buildApiUrl('/demo-session'), {
         method: "POST",
@@ -162,7 +188,7 @@ export function SignIn() {
     e.preventDefault();
     if (loading) return;
     clearMessages();
-    const controller = beginRequest();
+    const controller = beginRequest("forgot");
     try {
       const identifier = resetIdentifier.trim();
       const res = await fetch(API_CONFIG.buildApiUrl('/password-reset/request'), {
@@ -195,7 +221,7 @@ export function SignIn() {
       setError("Passwords do not match");
       return;
     }
-    const controller = beginRequest();
+    const controller = beginRequest("reset");
     try {
       const res = await fetch(API_CONFIG.buildApiUrl('/password-reset/confirm'), {
         method: "POST",
@@ -227,16 +253,13 @@ export function SignIn() {
       {error && (
         <div className="cb-auth-error" role="alert">
           <ErrorIcon />
-          {error}
+          <span>{error}</span>
         </div>
       )}
       {notice && (
-        <div
-          className="cb-auth-error"
-          role="status"
-          style={{ color: "#15803d", borderColor: "#bbf7d0", background: "#f0fdf4" }}
-        >
-          {notice}
+        <div className="cb-auth-notice" role="status">
+          <CheckIcon />
+          <span>{notice}</span>
         </div>
       )}
     </>
@@ -249,38 +272,53 @@ export function SignIn() {
         <form onSubmit={handleResetSubmit} className="cb-auth-form" aria-busy={loading}>
           <div className="cb-auth-field">
             <label className="cb-auth-label" htmlFor="reset-new-password">New password</label>
-            <input
-              id="reset-new-password"
-              type="password"
-              autoComplete="new-password"
-              minLength={8}
-              placeholder="••••••••"
-              value={newPassword}
-              onChange={e => setNewPassword(e.target.value)}
-              className="cb-auth-input"
-              required
-            />
-            <p className="text-xs text-gray-500 mt-1">
+            <div className="cb-auth-input-wrap">
+              <input
+                id="reset-new-password"
+                type={showNewPassword ? "text" : "password"}
+                autoComplete="new-password"
+                minLength={8}
+                placeholder="••••••••"
+                aria-describedby="reset-password-help"
+                value={newPassword}
+                onChange={e => setNewPassword(e.target.value)}
+                className="cb-auth-input cb-auth-input-with-toggle"
+                required
+              />
+              <PasswordToggle
+                shown={showNewPassword}
+                onToggle={() => setShowNewPassword((prev) => !prev)}
+                label="new password"
+              />
+            </div>
+            <p id="reset-password-help" className="cb-auth-help">
               At least 8 characters with uppercase, lowercase, a digit, and a special character such as !, @, # or $.
             </p>
           </div>
           <div className="cb-auth-field">
             <label className="cb-auth-label" htmlFor="reset-confirm-password">Confirm password</label>
-            <input
-              id="reset-confirm-password"
-              type="password"
-              autoComplete="new-password"
-              minLength={8}
-              placeholder="••••••••"
-              value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)}
-              className="cb-auth-input"
-              required
-            />
+            <div className="cb-auth-input-wrap">
+              <input
+                id="reset-confirm-password"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                minLength={8}
+                placeholder="••••••••"
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+                className="cb-auth-input cb-auth-input-with-toggle"
+                required
+              />
+              <PasswordToggle
+                shown={showConfirmPassword}
+                onToggle={() => setShowConfirmPassword((prev) => !prev)}
+                label="confirm password"
+              />
+            </div>
           </div>
           {messages}
           <button type="submit" disabled={loading} className="cb-auth-submit">
-            {loading ? (
+            {loading && activeAction === "reset" ? (
               <span className="flex items-center justify-center gap-2"><Spinner /> Resetting...</span>
             ) : "Reset password"}
           </button>
@@ -312,7 +350,7 @@ export function SignIn() {
           </div>
           {messages}
           <button type="submit" disabled={loading} className="cb-auth-submit">
-            {loading ? (
+            {loading && activeAction === "forgot" ? (
               <span className="flex items-center justify-center gap-2"><Spinner /> Sending...</span>
             ) : "Send reset link"}
           </button>
@@ -350,33 +388,44 @@ export function SignIn() {
         </div>
 
         <div className="cb-auth-field">
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center gap-2">
             <label className="cb-auth-label" htmlFor="signin-password">Password</label>
             <button
               type="button"
               className="cb-auth-link text-xs"
               disabled={loading}
-              onClick={() => { setShowForgot(true); clearMessages(); }}
+              onClick={() => {
+                if (!resetIdentifier && username.trim()) setResetIdentifier(username.trim());
+                setShowForgot(true);
+                clearMessages();
+              }}
             >
               Forgot password?
             </button>
           </div>
-          <input
-            id="signin-password"
-            type="password"
-            autoComplete="current-password"
-            placeholder="••••••••"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            className="cb-auth-input"
-            required
-          />
+          <div className="cb-auth-input-wrap">
+            <input
+              id="signin-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder="••••••••"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              className="cb-auth-input cb-auth-input-with-toggle"
+              required
+            />
+            <PasswordToggle
+              shown={showPassword}
+              onToggle={() => setShowPassword((prev) => !prev)}
+              label="password"
+            />
+          </div>
         </div>
 
         {messages}
 
         <button type="submit" disabled={loading} className="cb-auth-submit">
-          {loading ? (
+          {loading && activeAction === "signin" ? (
             <span className="flex items-center justify-center gap-2"><Spinner /> Signing in...</span>
           ) : "Sign In"}
         </button>
@@ -395,14 +444,19 @@ export function SignIn() {
             disabled={loading}
             className="cb-auth-demo-btn"
           >
-            Proceed to Demo
+            {loading && activeAction === "demo" ? (
+              <span className="flex items-center justify-center gap-2"><Spinner /> Starting demo...</span>
+            ) : "Proceed to Demo"}
           </button>
+          <p className="cb-auth-demo-note">
+            Explore search and viewers with a read-only demo session (billing and orders disabled).
+          </p>
         </div>
       )}
 
       <div className="cb-auth-footer">
-        <span className="text-gray-500">Need an account?</span>{" "}
-        <Link to="/auth/sign-up" className="font-semibold text-brand-600 hover:underline dark:text-brand-400">
+        <span className="text-slate-300">Need an account?</span>{" "}
+        <Link to="/auth/sign-up" className="cb-auth-link font-semibold">
           Create one
         </Link>
       </div>

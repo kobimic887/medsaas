@@ -28,6 +28,13 @@ export function AuthShell({ title, subtitle, children }) {
           </div>
           {children}
         </div>
+
+        <Link
+          to="/main/mainHome"
+          className="cb-auth-back rounded px-2 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
+        >
+          ← Back to {getPlatformName()}
+        </Link>
       </div>
     </div>
   );

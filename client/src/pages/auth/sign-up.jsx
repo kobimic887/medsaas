@@ -8,6 +8,18 @@ import { API_CONFIG } from "@/utils/constants";
 
 const AUTH_FETCH_TIMEOUT_MS = 15_000;
 
+const ErrorIcon = () => (
+  <svg aria-hidden="true" className="h-4 w-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+  </svg>
+);
+
+const CheckIcon = () => (
+  <svg aria-hidden="true" className="h-4 w-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+  </svg>
+);
+
 const Spinner = () => (
   <svg aria-hidden="true" className="h-4 w-4 animate-spin" viewBox="0 0 24 24">
     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
@@ -15,10 +27,19 @@ const Spinner = () => (
   </svg>
 );
 
+const PASSWORD_CHECKS = [
+  { id: "length", label: "8+ characters", test: (value) => value.length >= 8 },
+  { id: "upper", label: "Uppercase", test: (value) => /[A-Z]/.test(value) },
+  { id: "lower", label: "Lowercase", test: (value) => /[a-z]/.test(value) },
+  { id: "digit", label: "Number", test: (value) => /\d/.test(value) },
+  { id: "special", label: "Special (!@#$...)", test: (value) => /[^A-Za-z0-9]/.test(value) },
+];
+
 export function SignUp() {
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [organization, setOrganization] = useState("");
   const [addresses, setAddresses] = useState({ billing: { ...EMPTY_ORDER_CONTACT }, shipping: { ...EMPTY_ORDER_CONTACT } });
   const [error, setError] = useState("");
@@ -134,28 +155,52 @@ export function SignUp() {
             onChange={(event) => setUsername(event.target.value)}
             required
           />
-          <p id="signup-username-help" className="mt-1 text-xs text-gray-500">
+          <p id="signup-username-help" className="cb-auth-help">
             Use 3–64 letters (A–Z), numbers, dots, underscores or hyphens.
           </p>
         </div>
 
         <div className="cb-auth-field">
           <label className="cb-auth-label" htmlFor="signup-password">Password</label>
-          <input
-            id="signup-password"
-            className="cb-auth-input"
-            type="password"
-            autoComplete="new-password"
-            placeholder="••••••••"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            minLength={8}
-            required
-            aria-describedby="signup-password-help"
-          />
-          <p id="signup-password-help" className="mt-1 text-xs text-gray-500">
+          <div className="cb-auth-input-wrap">
+            <input
+              id="signup-password"
+              className="cb-auth-input cb-auth-input-with-toggle"
+              type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              placeholder="••••••••"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              minLength={8}
+              required
+              aria-describedby="signup-password-help"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-pressed={showPassword}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              className="cb-auth-password-toggle"
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
+          <p id="signup-password-help" className="cb-auth-help">
             At least 8 characters with uppercase, lowercase, a digit, and a special character such as !, @, # or $.
           </p>
+          {password.length > 0 && (
+            <ul className="cb-password-checklist" aria-label="Password requirements">
+              {PASSWORD_CHECKS.map((rule) => {
+                const met = rule.test(password);
+                return (
+                  <li key={rule.id} className={met ? "cb-password-rule cb-password-rule-met" : "cb-password-rule"}>
+                    <span aria-hidden="true">{met ? "✓" : "○"}</span>
+                    <span>{rule.label}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
 
         <div className="cb-auth-field">
@@ -171,27 +216,31 @@ export function SignUp() {
             required
             aria-describedby="signup-organization-help"
           />
-          <p id="signup-organization-help" className="mt-1 text-xs text-gray-500">
-            Used for your business profile on orders and invoices. Each signup creates one personal login.
+          <p id="signup-organization-help" className="cb-auth-help">
+            Used for your business profile on orders and invoices. Each signup creates one personal login with 50 starter credits.
           </p>
         </div>
 
-        <details className="cb-auth-field">
-          <summary className="cb-auth-label cursor-pointer">Billing &amp; shipping addresses (optional)</summary>
-          <p className="mt-1 mb-3 text-xs text-gray-500">
+        <details className="cb-auth-field cb-auth-details">
+          <summary className="cb-auth-label cursor-pointer rounded py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400">
+            Billing &amp; shipping addresses (optional)
+          </summary>
+          <p className="cb-auth-help mt-1 mb-3">
             Saved privately to prefill compound orders. You can also enter them at checkout.
           </p>
           <OrderAddresses value={addresses} onChange={setAddresses} required={false} />
         </details>
 
-        {error && <div className="cb-auth-error" role="alert">{error}</div>}
+        {error && (
+          <div className="cb-auth-error" role="alert">
+            <ErrorIcon />
+            <span>{error}</span>
+          </div>
+        )}
         {success && (
-          <div
-            className="cb-auth-error"
-            role="status"
-            style={{ color: "#15803d", borderColor: "#bbf7d0", background: "#f0fdf4" }}
-          >
-            {platformName} account created. You can now sign in.
+          <div className="cb-auth-notice" role="status">
+            <CheckIcon />
+            <span>{platformName} account created. You can now sign in.</span>
           </div>
         )}
 
@@ -203,8 +252,8 @@ export function SignUp() {
       </form>
 
       <div className="cb-auth-footer">
-        <span className="text-gray-500">Already have an account?</span>{" "}
-        <Link to="/auth/sign-in" className="font-semibold text-brand-600 hover:underline dark:text-brand-400">
+        <span className="text-slate-300">Already have an account?</span>{" "}
+        <Link to="/auth/sign-in" className="cb-auth-link font-semibold">
           Sign in
         </Link>
       </div>
