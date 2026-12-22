@@ -1,5 +1,6 @@
 // What the real server sends and reads for ordinary authenticated requests:
-// compressed responses, and no database work beyond the user and company checks. Boots index.js against an in-memory MongoDB, because
+// compressed responses, no database work beyond the user and company checks, and
+// only the part of a saved run that was asked for. Boots index.js against an in-memory MongoDB, because
 // the August merge b0ea769 silently dropped this wiring and no unit test noticed.
 //
 // Run: SERVER_RUNTIME=bun bun test/request-path.test.mjs
@@ -43,6 +44,7 @@ const frontend = await mkdtemp(path.join(os.tmpdir(), 'pyxis-request-path-'));
 let mongod;
 let mongo;
 let child;
+let docking;
 let log = '';
 
 const token = jwt.sign({ username: USERNAME, companyId: COMPANY }, JWT_SECRET);
@@ -100,6 +102,16 @@ try {
     result: { pdb, sdf, engine: 'fixture' }, timestamp: new Date(createdAt.getTime() - index * 1000),
   })));
 
+  let dockingRuns = 0;
+  docking = http.createServer((req, res) => {
+    req.resume().on('end', () => {
+      dockingRuns += 1;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ pdb, sdf, engine: 'fixture' }));
+    });
+  }).listen(0, '127.0.0.1');
+  await once(docking, 'listening');
+
   child = spawn(runtimeBin, ['index.js'], {
     cwd: SERVER_DIR,
     env: {
@@ -109,6 +121,7 @@ try {
       STRIPE_SECRET_KEY: 'sk_test_dummy_key_never_calls_api',
       STRIPE_WEBHOOK_SECRET: '',
       FRONTEND_DIST: frontend,
+      ASINEX_DOCKING_API_URL: `http://127.0.0.1:${docking.address().port}/docking`,
       PORT: String(PORT),
       NODE_ENV: 'test',
     },
@@ -215,6 +228,46 @@ try {
     }
   });
 
+  await test('includeResult=false answers with the key alone; omitting it keeps the full result', async () => {
+    const runDock = async (smiles, query) => JSON.parse((await request(`/api/simulation${query}`, { method: 'POST', body: { pdbid: '1cx7', smiles } })).body);
+    for (const [smiles, freshQuery] of [['CCO', '?includeResult=false'], ['CCN', '']]) {
+      const { simulationTokens } = await users.findOne({ username: USERNAME });
+      const fresh = await runDock(smiles, freshQuery);
+      const saved = await logs.findOne({ smiles });
+      assert.deepEqual(saved.result, { pdb, sdf, engine: 'fixture' });
+      const { simulationKey } = saved;
+      assert.deepEqual(fresh, freshQuery ? { simulationKey } : { ...saved.result, simulationKey });
+      assert.deepEqual(await runDock(smiles, '?includeResult=false'), { simulationKey });
+      assert.deepEqual(await runDock(smiles, ''), { ...saved.result, simulationKey });
+      assert.equal((await users.findOne({ username: USERNAME })).simulationTokens, simulationTokens - 1, 'one run costs one credit');
+    }
+    assert.equal(dockingRuns, 2);
+  });
+
+  await test('structure downloads are unchanged and read only their own structure', async () => {
+    await db.collection('system.profile').drop();
+    await db.command({ profile: 2 });
+    const pose = sdf.split('$$$$')[0].trimEnd();
+    for (const [url, expected] of [
+      ['/api/sanitizedpdb/saved1', crlf(pdb)],
+      ['/api/sanitizedsdf/saved1', crlf(sdf)],
+      ['/api/sanitizedminimalsdf/saved1', crlf(`${pose}\n$$$$\n`)],
+      ['/api/sanitizedspecificsdf/saved1/CCO', `${crlf(pose)}\r\n$$$$\r\n`],
+    ]) {
+      const response = await request(url);
+      assert.equal(response.status, 200, url);
+      assert.equal(response.body.toString(), expected, url);
+    }
+    await db.command({ profile: 0 });
+    const reads = await db.collection('system.profile').find({ ns: /simulation_logs$/ }).sort({ ts: 1 }).toArray();
+    assert.equal(reads.length, 4);
+    assert.ok(reads.slice(1).every((read) => read.responseLength < 1000), 'a pose read carried the receptor');
+    const foreign = jwt.sign({ username: 'stranger', companyId: 'other' }, JWT_SECRET);
+    await companies.insertOne({ companyId: 'other', name: 'Other', slug: 'other', active: true });
+    await users.insertOne({ username: 'stranger', email: 'stranger@example.com', active: true, companyId: 'other' });
+    assert.equal((await request('/api/sanitizedpdb/saved1', { headers: { Authorization: `Bearer ${foreign}` } })).status, 404);
+  });
+
   // -- request path sections --
 
   await test('a database restart inside the ping window is noticed and recovered', async () => {
@@ -241,6 +294,7 @@ try {
     child.kill('SIGKILL');
     await Promise.race([once(child, 'exit'), delay(3000)]);
   }
+  docking?.close();
   await mongo?.close().catch(() => {});
   await mongod?.stop().catch(() => {});
   await rm(frontend, { recursive: true, force: true });

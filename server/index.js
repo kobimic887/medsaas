@@ -3610,6 +3610,13 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
  *     summary: Run simulation with POST method (requires JWT)
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: includeResult
+ *         schema:
+ *           type: boolean
+ *           default: true
+ *         description: Set to false to receive only the simulationKey
  *     requestBody:
  *       required: true
  *       content:
@@ -3638,6 +3645,8 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
  */
 app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   const { pdbid, smiles } = req.body;
+  // The dashboard only needs the key and loads structures from the artifact routes.
+  const keyOnly = req.query.includeResult === 'false';
   let dockingSucceeded = false;
   if (!pdbid || !smiles) {
     return res.status(400).json({ error: 'pdbid and smiles are required in request body' });
@@ -3673,7 +3682,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       ...tenantFilter,
       pdbid,
       smiles
-    });
+    }, { projection: keyOnly ? { simulationKey: 1 } : { simulationKey: 1, result: 1 } });
     if (existing) {
       await recordAuditEvent(req, 'simulation.cache_hit', {
         targetType: 'simulation',
@@ -3682,7 +3691,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
         smiles,
         mode: 'POST'
       });
-      return res.json({ ...existing.result, simulationKey: existing.simulationKey });
+      return res.json({ ...(keyOnly ? {} : existing.result), simulationKey: existing.simulationKey });
     }
     // Charge the credit — see the GET handler for why this stays inline and is a
     // conditional update rather than a separate read.
@@ -3739,7 +3748,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       console.error(`[simulation] POST ${simulationKey} bookkeeping failed:`, bookkeepingError.message);
     }
 
-    res.json({ ...data, simulationKey });
+    res.json({ ...(keyOnly ? {} : data), simulationKey });
   } catch (error) {
     // Nothing returned to the user, so the credit goes back either way; the status
     // distinguishes a docking outage from a failure to record a successful dock.
@@ -3779,7 +3788,10 @@ app.get('/api/sanitizedpdb/:simulationKey', ensureMongoConnected, authenticateTo
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.pdb': 1 } }
+    );
     if (existing && existing.result && existing.result.pdb) {
       // Replace \n with CRLF
       const pdbCRLF = existing.result.pdb.replace(/\n/g, '\r\n');
@@ -3825,7 +3837,10 @@ app.get('/api/sanitizedsdf/:simulationKey', ensureMongoConnected, authenticateTo
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.sdf': 1 } }
+    );
     if (existing && existing.result && existing.result.sdf) {
       // Replace \n with CRLF
       const sdfCRLF = existing.result.sdf.replace(/\n/g, '\r\n');
@@ -3872,7 +3887,10 @@ app.get('/api/sanitizedminimalsdf/:simulationKey', ensureMongoConnected, authent
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.sdf': 1 } }
+    );
     if (existing && existing.result && existing.result.sdf) {
       const reducedSDF = reduceToMinimalSdf(existing.result.sdf);
       // Replace \n with CRLF
@@ -3926,7 +3944,10 @@ app.get('/api/sanitizedspecificsdf/:simulationKey/:smiles', ensureMongoConnected
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
     // Find simulation by simulationKey
-    const existing = await simulationLogs.findOne({ simulationKey, ...tenantFilter });
+    const existing = await simulationLogs.findOne(
+      { simulationKey, ...tenantFilter },
+      { projection: { simulationKey: 1, 'result.sdf': 1 } }
+    );
     if (existing && existing.result && existing.result.sdf) {
       const foundBlock = extractSpecificSdfBlock(existing.result.sdf, smiles);
       if (foundBlock) {
