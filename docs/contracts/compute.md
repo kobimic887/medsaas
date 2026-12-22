@@ -10,6 +10,9 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   Never enqueue work on refresh. Ship `server/utils/dockingArtifacts.js` with
   the server and demo router. Ligand identifiers are case-sensitive and viewer
   results must keep the submitted receptor even when the form changes.
+- Home fetches the viewer page chunk and the two versioned `molstar/<version>/` files
+  while a docking or DiffDock request runs, never on page load. Upgrade steps:
+  [KNOWN-BROWSER-ISSUES](../KNOWN-BROWSER-ISSUES.md#molstar-files-and-upgrades).
 - `simulation_logs` needs an index for every ownership branch of `buildTenantFilter`;
   one missing branch scans the whole collection. Keep `SIMULATION_LOG_INDEXES` in
   `server/utils/simulationLogs.js` in step with it and ship it with `server/index.js`.

@@ -1,16 +1,6 @@
 import { downloadText, pubmedRis } from "../../utils/scientificDownloads";
 import React from "react";
-import {
-  Card,
-  CardHeader,
-  CardBody,
-  Typography,
-  Input,
-  Button,
-  Alert,
-  Spinner,
-  Chip,
-} from "@material-tailwind/react";
+import { FIELD_INPUT, FIELD_LABEL, Spinner } from "@/components/plainControls";
 import { MagnifyingGlassIcon, ArrowTopRightOnSquareIcon } from "@heroicons/react/24/solid";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 
@@ -40,6 +30,24 @@ function literatureErrorMessage(status, data) {
   if (status === 400) return "Enter a shorter or clearer search term.";
   if (status === 403) return "You do not have access to literature search right now.";
   return `Search failed (HTTP ${status})`;
+}
+
+// Plain elements with the utility classes Material Tailwind would render, so this
+// page does not load that library.
+const CARD =
+  "relative flex flex-col bg-clip-border rounded-xl text-gray-700 border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100";
+const CARD_HEADER = "relative bg-clip-border mt-4 mx-4 overflow-hidden text-gray-700 rounded-none bg-white dark:bg-slate-900";
+const TEXT_SMALL = "block antialiased font-sans text-sm font-light leading-normal text-gray-700 dark:text-slate-400";
+const CHIP =
+  "relative grid items-center font-sans font-bold uppercase whitespace-nowrap select-none bg-gray-900/10 text-gray-900 py-1 px-2 text-xs rounded-md cb-activity-chip";
+const NOTICE_TONES = { blue: "bg-blue-500", red: "bg-red-500" };
+
+function Notice({ tone, role = "alert", children }) {
+  return (
+    <div role={role} className={`relative flex w-full text-base px-4 py-4 rounded-lg text-white mt-4 ${NOTICE_TONES[tone]}`}>
+      <div className="mr-12">{children}</div>
+    </div>
+  );
 }
 
 // Starting points rather than decoration: a chemist arriving here with nothing typed
@@ -120,19 +128,19 @@ export function Literature() {
 
   return (
     <div className="mt-12 mb-8 flex flex-col gap-6">
-      <Card className="border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-        <CardHeader floated={false} shadow={false} className="rounded-none bg-white pb-2 dark:bg-slate-900">
-          <Typography variant="h5" color="blue-gray" className="dark:text-slate-100">
+      <div className={CARD}>
+        <div className={`${CARD_HEADER} pb-2`}>
+          <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-100">
             Literature Search
-          </Typography>
-          <Typography variant="small" color="gray" className="mt-1 dark:text-slate-400">
+          </h5>
+          <p className={`mt-1 ${TEXT_SMALL}`}>
             Search PubMed for published work on a target, compound or disease. Free and
             unmetered — no simulation credits are used.
-          </Typography>
-        </CardHeader>
-        {/* pt-4: outlined Input floating label sits above the field edge; pt-0 let it
+          </p>
+        </div>
+        {/* pt-4: the floating label sits above the field edge; pt-0 let it
             collide with the description. items-end keeps Search level with the input. */}
-        <CardBody className="bg-white pt-4 dark:bg-slate-900">
+        <div className="p-6 pt-4 bg-white dark:bg-slate-900">
           <form
             className="flex flex-col gap-3 sm:flex-row sm:items-end"
             onSubmit={(event) => {
@@ -141,29 +149,33 @@ export function Literature() {
             }}
           >
             <div className="flex-1 literature-search-input">
-              <Input
-                label="Target, compound or disease"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                crossOrigin=""
-                disabled={loading}
-              />
+              <div className="relative w-full min-w-[200px] h-10">
+                <input
+                  id="literature-query"
+                  placeholder=" "
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  disabled={loading}
+                  className={FIELD_INPUT}
+                />
+                <label htmlFor="literature-query" className={FIELD_LABEL}>Target, compound or disease </label>
+              </div>
             </div>
-            <Button
+            <button
               type="submit"
-              className="flex h-10 shrink-0 items-center justify-center gap-2 sm:mb-px"
+              className="align-middle select-none font-sans font-bold text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none rounded-lg text-xs py-3 px-6 bg-gray-900 text-white shadow-md shadow-gray-900/10 hover:shadow-lg hover:shadow-gray-900/20 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none flex h-10 shrink-0 items-center justify-center gap-2 sm:mb-px"
               disabled={loading}
               aria-busy={loading}
             >
-              {loading ? <Spinner className="h-4 w-4" /> : <MagnifyingGlassIcon className="h-4 w-4" />}
+              {loading ? <Spinner /> : <MagnifyingGlassIcon className="h-4 w-4" />}
               Search
-            </Button>
+            </button>
           </form>
 
           <div className="mt-5 flex flex-wrap items-center gap-2">
-            <Typography variant="small" color="gray" className="dark:text-slate-400">
+            <p className={TEXT_SMALL}>
               Try:
-            </Typography>
+            </p>
             {EXAMPLE_QUERIES.map((example) => (
               <button
                 key={example}
@@ -188,45 +200,40 @@ export function Literature() {
           </div>
 
           {loading && (
-            <Alert color="blue" className="mt-4" role="status">
+            <Notice tone="blue" role="status">
               Searching PubMed for “{searchedFor}”…
-            </Alert>
+            </Notice>
           )}
 
           {error && (
-            <Alert color="red" className="mt-4" role="alert">
+            <Notice tone="red">
               {error}
-            </Alert>
+            </Notice>
           )}
 
           {status === "empty" && !loading && (
-            <Alert color="blue" className="mt-4">
+            <Notice tone="blue">
               No PubMed articles matched “{searchedFor}”. Try broader or fewer terms.
-            </Alert>
+            </Notice>
           )}
-        </CardBody>
-      </Card>
+        </div>
+      </div>
 
       {status === "ok" && !loading && (
-        <Card className="border border-blue-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-          <CardHeader floated={false} shadow={false} className="rounded-none bg-white dark:bg-slate-900">
+        <div className={CARD}>
+          <div className={CARD_HEADER}>
             <div className="flex flex-wrap items-center gap-3">
-              <Typography variant="h6" color="blue-gray" className="dark:text-slate-100">
+              <h6 className="block antialiased tracking-normal font-sans text-base font-semibold leading-relaxed text-blue-gray-900 dark:text-slate-100">
                 Results
-              </Typography>
-              <Chip
-                value={`${articles.length} shown of ${total.toLocaleString()}`}
-                size="sm"
-                variant="ghost"
-                className="cb-activity-chip"
-              />
+              </h6>
+              <div className={CHIP}><span>{`${articles.length} shown of ${total.toLocaleString()}`}</span></div>
               <button type="button" className="text-sm font-medium text-blue-700 dark:text-blue-300"
                 onClick={() => downloadText("pubmed.ris", pubmedRis(articles), "application/x-research-info-systems")}>
                 Export shown citations (.ris)
               </button>
             </div>
-          </CardHeader>
-          <CardBody className="flex flex-col gap-4 pt-0">
+          </div>
+          <div className="p-6 pt-0 flex flex-col gap-4">
             {articles.map((article) => (
               <div
                 key={article.pmid}
@@ -242,16 +249,16 @@ export function Literature() {
                   <ArrowTopRightOnSquareIcon className="mt-1 h-4 w-4 shrink-0 opacity-60" />
                 </a>
                 {article.authors?.length > 0 && (
-                  <Typography variant="small" color="gray" className="mt-1 dark:text-slate-400">
+                  <p className={`mt-1 ${TEXT_SMALL}`}>
                     {article.authors.slice(0, 6).join(", ")}
                     {article.authors.length > 6 ? ", et al." : ""}
-                  </Typography>
+                  </p>
                 )}
-                <Typography variant="small" color="gray" className="mt-1 dark:text-slate-400">
+                <p className={`mt-1 ${TEXT_SMALL}`}>
                   {[article.journal, article.pubdate].filter(Boolean).join(" · ")}
-                </Typography>
+                </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Chip value={`PMID ${article.pmid}`} size="sm" variant="ghost" className="cb-activity-chip" />
+                  <div className={CHIP}><span>{`PMID ${article.pmid}`}</span></div>
                   {article.doi && (
                     <a
                       href={`https://doi.org/${article.doi}`}
@@ -265,8 +272,8 @@ export function Literature() {
                 </div>
               </div>
             ))}
-          </CardBody>
-        </Card>
+          </div>
+        </div>
       )}
     </div>
   );

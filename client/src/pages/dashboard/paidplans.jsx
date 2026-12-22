@@ -1,19 +1,24 @@
 import { useAuth } from "@/context/auth";
 import { useEffect, useRef, useState } from "react";
-import {
-  Card,
-  CardBody,
-  Typography,
-  Button,
-  Alert,
-  Spinner,
-} from "@material-tailwind/react";
 import { CheckIcon, XMarkIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { TOKEN_PLANS } from "@/utils/tokenPlans";
+import { Spinner } from "@/components/plainControls";
 import { notifyCreditsChanged } from "@/utils/sessionQueues";
 
 const PLANS_FETCH_TIMEOUT_MS = 15_000;
+
+// Plain elements with the utility classes Material Tailwind would render, so this
+// page does not load that library.
+const TEXT = "block antialiased font-sans font-light text-sm";
+const HEADING = "block antialiased tracking-normal font-sans font-bold text-gray-900";
+const PLAN_BUTTON =
+  "align-middle select-none font-sans font-bold text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none rounded-lg text-sm py-3.5 px-7 border hover:opacity-75 focus:ring active:opacity-[0.85] w-full";
+const PLAN_BUTTON_COLORS = {
+  gray: "border-gray-900 text-gray-900 focus:ring-gray-300",
+  blue: "border-blue-500 text-blue-500 focus:ring-blue-200",
+  purple: "border-purple-500 text-purple-500 focus:ring-purple-200",
+};
 
 const formatPerCredit = (plan) => {
   if (!plan.price || !plan.credits) return null;
@@ -181,25 +186,31 @@ export function PaidPlans() {
         {/* Success/Error Messages */}
         {message && (
           <div className="mb-8" role={messageType === 'error' ? 'alert' : 'status'}>
-            <Alert
-              color={messageType === 'success' ? 'green' : 'red'}
-              icon={messageType === 'success' ? <CheckCircleIcon className="h-5 w-5" /> : <XMarkIcon className="h-5 w-5" />}
-              onClose={() => setMessage('')}
-              dismissible
-            >
-              {message}
-            </Alert>
+            <div className={`relative flex w-full text-base px-4 py-4 rounded-lg text-white ${messageType === 'success' ? 'bg-green-500' : 'bg-red-500'}`}>
+              <div className="shrink-0">
+                {messageType === 'success' ? <CheckCircleIcon className="h-5 w-5" /> : <XMarkIcon className="h-5 w-5" />}
+              </div>
+              <div className="ml-3 mr-12">{message}</div>
+              <button
+                type="button"
+                aria-label="Dismiss message"
+                onClick={() => setMessage('')}
+                className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-lg text-white transition-all hover:bg-white/10 active:bg-white/30"
+              >
+                <XMarkIcon aria-hidden="true" className="h-6 w-6" strokeWidth={2} />
+              </button>
+            </div>
           </div>
         )}
 
         {/* Header Section */}
         <div className="text-center mb-10 sm:mb-14">
-          <Typography variant="h1" className="mb-3 text-3xl font-bold text-gray-900 dark:text-slate-50 sm:text-4xl lg:text-5xl">
+          <h1 className={`${HEADING} mb-3 text-3xl dark:text-slate-50 sm:text-4xl lg:text-5xl`}>
             Plans &amp; Credits
-          </Typography>
-          <Typography variant="lead" className="mx-auto mb-6 max-w-3xl text-base text-gray-600 dark:text-slate-300 sm:text-lg">
+          </h1>
+          <p className="block antialiased font-sans font-normal mx-auto mb-6 max-w-3xl text-base text-gray-600 dark:text-slate-300 sm:text-lg">
             Purchase one-time simulation credit packs via Stripe Checkout. There is no recurring subscription.
-          </Typography>
+          </p>
           {currentCredits !== null && (
             <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm font-medium text-slate-700 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
               <span>Current balance:</span>
@@ -227,23 +238,23 @@ export function PaidPlans() {
             const isTrialDone = plan.name === 'Trial' && trialClaimed;
             return (
               <div key={plan.name} className="relative flex">
-                <Card className="flex h-full w-full flex-col shadow-lg transition-all duration-300 hover:shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900">
-                  <CardBody className="flex h-full flex-col p-6 sm:p-8">
+                <div className="relative bg-clip-border rounded-xl bg-white text-gray-700 flex h-full w-full flex-col shadow-lg transition-all duration-300 hover:shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex h-full flex-col p-6 sm:p-8">
                     <div className="text-center mb-6">
-                      <Typography variant="h4" className="mb-2 font-bold text-gray-900 dark:text-slate-100">
+                      <h4 className={`${HEADING} mb-2 text-2xl leading-snug dark:text-slate-100`}>
                         {plan.name}
-                      </Typography>
-                      <Typography className="mb-5 min-h-[3rem] text-sm text-gray-600 dark:text-slate-300">
+                      </h4>
+                      <p className={`${TEXT} mb-5 min-h-[3rem] text-gray-600 dark:text-slate-300`}>
                         {plan.subtitle}
-                      </Typography>
+                      </p>
 
                       <div className="mb-3">
                         <div className="flex items-baseline justify-center">
-                          <Typography variant="h2" className="text-4xl font-bold text-gray-900 tabular-nums dark:text-slate-100">
+                          <h2 className={`${HEADING} text-4xl leading-[1.3] tabular-nums dark:text-slate-100`}>
                             {plan.price ? `$${plan.price}` : 'Free'}
-                          </Typography>
+                          </h2>
                           {plan.price ? (
-                            <Typography className="ml-1.5 text-sm text-gray-500 dark:text-slate-400">one-time</Typography>
+                            <p className={`${TEXT} ml-1.5 text-gray-500 dark:text-slate-400`}>one-time</p>
                           ) : null}
                         </div>
                         <p className="mt-1 text-xs font-medium text-brand-700 tabular-nums dark:text-brand-300">
@@ -251,18 +262,18 @@ export function PaidPlans() {
                         </p>
                       </div>
 
-                      <Typography className="text-sm text-gray-600 dark:text-slate-300">
+                      <p className={`${TEXT} text-gray-600 dark:text-slate-300`}>
                         {plan.description}
-                      </Typography>
+                      </p>
                     </div>
 
                     <div className="flex-1 space-y-3 mb-8">
                       {plan.features.map((feature, idx) => (
                         <div key={idx} className="flex items-start gap-3">
                           <CheckIcon aria-hidden="true" className="h-5 w-5 text-green-500 mt-0.5 flex-shrink-0" />
-                          <Typography className="text-sm text-gray-700 dark:text-slate-200">
+                          <p className={`${TEXT} text-gray-700 dark:text-slate-200`}>
                             {feature}
-                          </Typography>
+                          </p>
                         </div>
                       ))}
                     </div>
@@ -274,13 +285,11 @@ export function PaidPlans() {
                         </p>
                       ) : (
                         <>
-                          <Button
+                          <button
+                            type="button"
                             onClick={() => handlePlanSelection(plan)}
                             aria-label={plan.name === 'Trial' ? 'Claim Trial credits' : `Purchase ${plan.name} credit pack`}
-                            color={plan.buttonColor}
-                            size="lg"
-                            className="w-full"
-                            variant="outlined"
+                            className={`${PLAN_BUTTON} ${PLAN_BUTTON_COLORS[plan.buttonColor]}`}
                             disabled={Boolean(loadingPlan) || isTrialDone}
                           >
                             {loadingPlan === plan.name ? (
@@ -293,7 +302,7 @@ export function PaidPlans() {
                             ) : (
                               plan.buttonText
                             )}
-                          </Button>
+                          </button>
                           {plan.price > 0 && (
                             <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">
                               Opens Stripe Checkout; credits apply automatically on confirmation.
@@ -302,8 +311,8 @@ export function PaidPlans() {
                         </>
                       )}
                     </div>
-                  </CardBody>
-                </Card>
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -311,12 +320,12 @@ export function PaidPlans() {
 
         {/* Additional Info Section */}
         <div className="mt-14 text-center">
-          <Typography className="mb-4 text-sm text-gray-600 dark:text-slate-400 sm:text-base">
+          <p className={`${TEXT} mb-4 text-gray-600 dark:text-slate-400 sm:text-base`}>
             New customers receive 50 credits automatically at signup. The Trial adds 4 more credits when claimed, once per account. Paid packs are added automatically after payment.
-          </Typography>
-          <Typography className="text-sm text-gray-500 dark:text-slate-400">
+          </p>
+          <p className={`${TEXT} text-gray-500 dark:text-slate-400`}>
             Questions about our plans? <a href="mailto:sales@asinex.com?subject=Plan%20inquiry" className="text-blue-600 hover:underline dark:text-blue-300">Contact our sales team</a>
-          </Typography>
+          </p>
         </div>
       </div>
     </div>

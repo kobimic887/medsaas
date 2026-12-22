@@ -55,6 +55,17 @@ const prefetchResultsUi = () => {
   void loadMultiSmartsFilter().catch(() => {});
 };
 
+// Docking takes a while and ends on the viewer page, so fetch what that page needs
+// meanwhile. Plain requests, because Safari ignores <link rel="prefetch">. Bodies are
+// read to the end or the browser would not cache them. Same URLs as molstar/index.html.
+const VIEWER_FILES = ['/molstar/5.11.0/molstar.js', '/molstar/5.11.0/molstar.css'].map((file) => withAppBase(file));
+const prefetchViewer = () => {
+  void import('@/pages/dashboard/molstar3d').catch(() => {});
+  for (const file of VIEWER_FILES) {
+    void fetch(file, { priority: 'low' }).then((response) => response.blob()).catch(() => {});
+  }
+};
+
 const moleculeSelectionId = (molecule, index) => molecule.isMacrocycleRow && molecule.macrocycleRowId !== null && molecule.macrocycleRowId !== undefined
   ? `macrocycle-${molecule.macrocycleSource}-${molecule.macrocycleRowId}`
   : molecule.isStockRow && molecule.stockRowId !== null && molecule.stockRowId !== undefined
@@ -1998,6 +2009,12 @@ export function Simulation({ active = true }) {
       notifyCreditsChanged();
     }
   };
+
+  // Runs once a docking or DiffDock request is on its way, never on page load.
+  const dockingInFlight = simLoading || diffDockLoading;
+  useEffect(() => {
+    if (dockingInFlight) prefetchViewer();
+  }, [dockingInFlight]);
 
   // Redirect to Molstar3D when simulation results are available
   useEffect(() => {

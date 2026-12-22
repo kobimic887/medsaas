@@ -23,7 +23,7 @@ async function visit(folder) {
     files++; originalBytes += original.length; brotliBytes += br.length;
   }
 }
-for (const folder of ['assets', 'ketcher/static', '3dmol']) {
+for (const folder of ['assets', 'ketcher/static', '3dmol', 'molstar']) {
   try { await visit(path.join(directory, folder)); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
 }

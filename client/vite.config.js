@@ -109,7 +109,7 @@ export default defineConfig(({ command, mode }) => {
     https: false,
     port: 5173,
     headers: {
-      'Content-Security-Policy': "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: data: https://cdn.jsdelivr.net https://api.nepcha.com https://3dmol.csb.pitt.edu https://unpkg.com; worker-src 'self' blob: data:"
+      'Content-Security-Policy': "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: data: https://cdn.jsdelivr.net https://api.nepcha.com https://3dmol.csb.pitt.edu; worker-src 'self' blob: data:"
     },
     proxy: {
       '/api': {

@@ -20,6 +20,11 @@ test('immutable asset classifier scopes long-lived cache headers to hashed build
   assert.equal(isImmutablePublicAsset('assets/roboto-latin-wght-normal-ccAYIvAh.woff2'), true);
   assert.equal(isImmutablePublicAsset('assets/appEnv-DDzQgwA7.js'), true);
   assert.equal(isImmutablePublicAsset('ketcher/static/js/58.d9a0d434.chunk.js'), true);
+  assert.equal(isImmutablePublicAsset('molstar/5.11.0/molstar.js'), true);
+  assert.equal(isImmutablePublicAsset('molstar/5.11.0/molstar.css'), true);
+  assert.equal(isImmutablePublicAsset('molstar/index.html'), false);
+  assert.equal(isImmutablePublicAsset('molstar/molstar.js'), false);
+  assert.equal(isImmutablePublicAsset('molstar/5.11.0/../index.js'), false);
   assert.equal(isImmutablePublicAsset('3dmol/3Dmol-min.js'), false);
   assert.equal(isImmutablePublicAsset('index.html'), false);
   assert.equal(isImmutablePublicAsset('assets/../index.html'), false);
@@ -45,6 +50,12 @@ test('real HTTP serves identical compiled code compressed; normal ranges/API and
   await writeFile(`${dmolFile}.br`, brotliCompressSync(dmol));
   await writeFile(`${dmolFile}.gz`, gzipSync(dmol));
   await writeFile(path.join(root, 'index.html'), '<!doctype html>');
+  const viewer = Buffer.from('var molstar = {};\n'.repeat(200));
+  const viewerFile = path.join(root, 'molstar/5.11.0/molstar.js');
+  await mkdir(path.dirname(viewerFile), { recursive: true });
+  await writeFile(viewerFile, viewer);
+  await writeFile(`${viewerFile}.br`, brotliCompressSync(viewer));
+  await writeFile(path.join(root, 'molstar/index.html'), '<!doctype html>');
   const app = express();
   app.use(precompressedAssets(root));
   app.use(express.static(root, staticAssetOptions(root)));
@@ -81,6 +92,12 @@ test('real HTTP serves identical compiled code compressed; normal ranges/API and
     assert.match(dmolBr.headers.vary, /Accept-Encoding/);
     assert.doesNotMatch(dmolBr.headers['cache-control'] || '', /immutable/);
     assert.deepEqual(brotliDecompressSync(dmolBr.body), dmol);
+    const viewerBr = await request('/molstar/5.11.0/molstar.js', { 'accept-encoding': 'br' });
+    assert.equal(viewerBr.status, 200); assert.equal(viewerBr.headers['content-encoding'], 'br');
+    assert.equal(viewerBr.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.deepEqual(brotliDecompressSync(viewerBr.body), viewer);
+    const viewerPage = await request('/molstar/index.html', { 'accept-encoding': 'br' });
+    assert.equal(viewerPage.status, 200); assert.doesNotMatch(viewerPage.headers['cache-control'] || '', /immutable/);
     const html = await request('/index.html', { 'accept-encoding': 'br' });
     assert.equal(html.status, 200); assert.doesNotMatch(html.headers['cache-control'] || '', /immutable/);
     assert.equal((await request('/api/test.js', { 'accept-encoding': 'br' })).status, 404);

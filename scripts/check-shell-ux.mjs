@@ -92,7 +92,7 @@ const checks = [
   ['gromacs page stays readable in dark mode', gromacs.includes('dark:bg-slate-900') && gromacs.includes('dark:text-slate-100')],
   ['glioblastoma page stays readable in dark mode', glioblastoma.includes('dark:bg-slate-900') && glioblastoma.includes('dark:text-slate-100')],
   ['gromacs and glioblastoma requests abort on route exit', gromacs.includes('requestControllerRef.current?.abort()') && glioblastoma.includes('requestControllerRef.current?.abort()')],
-  ['literature ghost chips stay readable in dark mode', literature.includes('variant="ghost"') && literature.includes('cb-activity-chip')],
+  ['literature ghost chips stay readable in dark mode', /const CHIP =\s*"[^"]*bg-gray-900\/10[^"]* cb-activity-chip"/.test(literature) && (literature.match(/className=\{CHIP\}/g) || []).length === 2],
   ['navbar derives display from live AuthContext with stored fallback', navbar.includes('getStoredNavbarUser(authUser)')],
   ['cross-tab auth listens to storage events, guards mount re-render, and remounts Dashboard on session switch',
     authContext.includes('window.addEventListener("storage", handleStorage)')

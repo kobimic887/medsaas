@@ -15,10 +15,13 @@ export function acceptedAssetEncodings(header = '') {
 
 const IMMUTABLE_ASSET_RE = /^(?:assets|ketcher\/static)\/[\w./-]*[.-][\w-]{8,}(?:\.chunk)?\.(?:js|css|svg|wasm|woff2?|ttf|otf|eot|png|jpe?g|webp|avif|gif|ico)$/;
 
+// Vendored viewer files: the version folder is their cache key.
+const VERSIONED_VIEWER_RE = /^molstar\/\d+\.\d+\.\d+\/[\w.-]+\.(?:js|css)$/;
+
 export function isImmutablePublicAsset(relativePath = '') {
   const normalized = String(relativePath).replace(/\\/g, '/').replace(/^\/+/, '');
   if (normalized.split('/').some(part => part === '..' || part === '.')) return false;
-  return IMMUTABLE_ASSET_RE.test(normalized);
+  return IMMUTABLE_ASSET_RE.test(normalized) || VERSIONED_VIEWER_RE.test(normalized);
 }
 
 // Apply long-lived immutable caching to content-hashed build assets that bypass
@@ -42,7 +45,7 @@ export function precompressedAssets(directory) {
   const root = path.resolve(directory);
   return (req, res, next) => {
     if (!['GET', 'HEAD'].includes(req.method) || req.headers.range
-      || !/^\/(?:assets|ketcher\/static|3dmol)\/[\w./-]+\.(?:js|css|svg|wasm)$/.test(req.path)
+      || !/^\/(?:assets|ketcher\/static|3dmol|molstar)\/[\w./-]+\.(?:js|css|svg|wasm)$/.test(req.path)
       || req.path.split('/').some(part => part === '..' || part === '.')) return next();
     const original = path.resolve(root, req.path.slice(1));
     if (!original.startsWith(`${root}${path.sep}`) || !fs.existsSync(original)) return next();

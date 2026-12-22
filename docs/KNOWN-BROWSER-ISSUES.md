@@ -16,6 +16,16 @@ as protein cartoons and selection behavior. Forcing WebGL 1 alone did not
 resolve the original shader-link failure. Chromium or Firefox is a useful
 comparison when diagnosing an affected browser.
 
+## Molstar files and upgrades
+
+The viewer script and stylesheet are the unmodified files of the molstar npm
+package, in `client/public/molstar/<version>/` with their license. They are
+cached as immutable, so an upgrade adds a new version folder and removes the
+old one; never edit a file in place. Update the two URLs and integrity values in
+`client/public/molstar/index.html` and `VIEWER_FILES` in `simulation.jsx`,
+which prefetches the viewer while a docking or DiffDock request runs.
+`test:viewer-handoff` checks that they agree with the files.
+
 ## Opening the Molstar page directly
 
 A bare `/dashboard/molstar3d` visit restores the last docking or DiffDock

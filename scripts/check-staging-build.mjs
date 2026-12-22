@@ -62,6 +62,11 @@ check('Bootstrap precedes app overrides and Roboto uses staged font files',
   css.includes('--bs-blue:') && css.indexOf('--bs-blue:') < css.indexOf('.skip-link') &&
   /url\(["']?\/staging\/assets\/roboto-latin-wght-normal-[^)]*\.woff2/.test(css));
 
+// client/postcss.config.cjs drops Bootstrap selectors whose class appears nowhere in the app.
+check('startup stylesheet stays below 260 KiB', css.length < 260 * 1024, String(css.length));
+check('Bootstrap keeps element rules and used utilities, not unused components',
+  /\bh1\{/.test(css.replace(/\s/g, '')) && css.includes('var(--bs-border-width)') && !css.includes('.offcanvas') && !css.includes('.btn-outline-'));
+
 const appEnvFiles = fs.readdirSync(distAssets).filter((f) => f.startsWith('appEnv-'));
 const appEnv = appEnvFiles.map((f) => fs.readFileSync(path.join(distAssets, f), 'utf8')).join('\n');
 check('runtime base path compiled to /staging/', appEnv.includes('`/staging/`'));
@@ -92,10 +97,16 @@ function dashboardBudget(route, label, limitKiB) {
 }
 const homeFiles = dashboardBudget('simulation', 'Home', 480);
 const historyFiles = dashboardBudget('controlpanel', 'History', 400);
+// These pages render plain elements; Material Tailwind alone is about 650 KiB.
+for (const route of ['paidplans', 'literature', 'deep-similarity', 'sar-explorer']) dashboardBudget(route, route, 400);
 for (const ext of ['js', 'wasm']) {
   const file = assets.find((name) => name.startsWith('RDKit_minimal-') && name.endsWith('.' + ext));
   check('RDKit ' + ext + ' is local, compressed and lazy', file && assets.includes(file + '.br')
     && assets.includes(file + '.gz') && allJs.includes('/staging/assets/' + file) && !homeFiles.has(file) && !historyFiles.has(file));
+}
+for (const file of ['molstar.js', 'molstar.css']) {
+  const viewerFile = path.join(OUT_DIR, 'molstar/5.11.0', file);
+  check('viewer ' + file + ' ships precompressed', ['', '.br', '.gz'].every((ext) => fs.existsSync(viewerFile + ext)));
 }
 check('staging namespace prefix present', allJs.includes('pxstg__'));
 check('folding history client present', allJs.includes('folding-history'));
@@ -133,8 +144,9 @@ for (const [i, store] of stores.entries()) {
 // Source-level guard: any app-authored literal for the in-app iframes/samples
 // must be routed through withAppBase() so it cannot escape the staging scope.
 const SRC = path.join(ROOT, 'client', 'src');
-const targets = ['/molstar/index.html', '/ketcher/index.html', '/folding-samples/'];
+const targets = ['/molstar/', '/ketcher/index.html', '/folding-samples/'];
 const offenders = [];
+const assembledClasses = [];
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -142,6 +154,7 @@ function walk(dir) {
     else if (/\.[jt]sx?$/.test(entry.name)) {
       const lines = fs.readFileSync(full, 'utf8').split('\n');
       lines.forEach((line, i) => {
+        if (/className=\{[^}`]*`[^`]*\w-\$\{/.test(line)) assembledClasses.push(`${path.relative(ROOT, full)}:${i + 1}`);
         const trimmed = line.trim();
         // Comments/URLs in prose are not app-authored resource references.
         if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
@@ -154,6 +167,9 @@ function walk(dir) {
 }
 walk(SRC);
 check('in-app iframe/sample literals are base-aware in source', offenders.length === 0, offenders.join(','));
+
+// Neither Tailwind nor the Bootstrap pruning can see a class name built from parts.
+check('no class name is assembled from parts', assembledClasses.length === 0, assembledClasses.join(','));
 
 console.log(`\n[staging-build] ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);
