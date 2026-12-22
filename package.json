@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "scripts": {
     "install:all": "bun install && bun --cwd=client install && bun --cwd=server install",
+    "install:frozen": "bun install --frozen-lockfile && bun --cwd=client install --frozen-lockfile && bun --cwd=server install --frozen-lockfile",
     "install:all:bun": "bun install && bun --cwd=client install && bun --cwd=server install",
     "install:all:node": "npm ci && npm --prefix client ci && npm --prefix server ci",
     "lockfiles:refresh": "bun install && npm install --package-lock-only && bun --cwd=client install && npm --prefix client install --package-lock-only && bun --cwd=server install && npm --prefix server install --package-lock-only",
@@ -98,6 +99,6 @@
   "devDependencies": {
     "@biomejs/biome": "^2.5.0",
     "concurrently": "^10.0.3",
-    "playwright-core": "^1.66.1"
+    "playwright-core": "1.66.1"
   }
 }

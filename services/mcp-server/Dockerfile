@@ -1,4 +1,4 @@
-FROM oven/bun:1.3.14-slim AS mcp
+FROM oven/bun:1.4.5-slim AS mcp
 WORKDIR /app
 
 COPY package.json bun.lock ./

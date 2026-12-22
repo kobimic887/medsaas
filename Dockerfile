@@ -1,11 +1,11 @@
-FROM oven/bun:1.3.14-slim AS frontend
+FROM oven/bun:1.4.5-slim AS frontend
 WORKDIR /app/client
 COPY client/package.json client/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY client ./
 RUN bun run build
 
-FROM oven/bun:1.3.14-slim AS api
+FROM oven/bun:1.4.5-slim AS api
 WORKDIR /app/server
 COPY server/package.json server/bun.lock ./
 RUN bun install --frozen-lockfile --production

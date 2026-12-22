@@ -111,9 +111,7 @@
   },
   "overrides": {
     "mongodb": "^7.10.1",
-    "swagger-jsdoc": {
-      "glob": "14.0.9"
-    },
+    "glob": "14.0.9",
     "path-to-regexp": "0.1.13"
   }
 }

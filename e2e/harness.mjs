@@ -23,7 +23,9 @@ const ARTIFACTS = path.join(ROOT, 'e2e/artifacts');
 const BUN = process.env.BUN_PATH || 'bun';
 // The installed Chrome. E2E_BROWSER names another Playwright channel (msedge) or
 // the full path of a Chromium-based browser, for a machine without Chrome.
-const chosen = process.env.E2E_BROWSER || 'chrome';
+const onMac = Object.entries({ chrome: 'Google Chrome', msedge: 'Microsoft Edge', 'msedge-beta': 'Microsoft Edge Beta' })
+  .find(([, name]) => existsSync(`/Applications/${name}.app`))?.[0];
+const chosen = process.env.E2E_BROWSER || onMac || 'chrome';
 const BROWSER = path.isAbsolute(chosen) ? { executablePath: chosen } : { channel: chosen };
 const WEBHOOK_SECRET = 'whsec_browser_flows';
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -113,7 +115,7 @@ export async function startApp() {
       return fetch(`${origin}/health/db`).then((response) => response.ok, () => false);
     }, 'the server to start', 40_000).catch((error) => { throw new Error(`${error.message}\n${log}`); });
 
-    const browser = await chromium.launch({ ...BROWSER, args: ['--enable-unsafe-swiftshader'] });
+    const browser = await chromium.launch({ ...BROWSER, args: ['--enable-unsafe-swiftshader', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'] });
     closers.push(() => browser.close());
 
     return {
@@ -160,7 +162,13 @@ async function openVisitor(app, { as, width = 1440, height = 900 } = {}) {
   context.setDefaultTimeout(TIMEOUT);
   const problems = [];
   const expected = [];
-  await context.route((url) => /^(https?|wss?):$/.test(url.protocol) && url.origin !== app.origin && url.origin !== app.stub.origin, (route) => {
+  const local = (url) => [app.origin, app.stub.origin].includes(new URL(url).origin.replace(/^ws/, 'http'));
+  // Routes miss WebSockets and later redirect hops; both are caught separately below.
+  await context.routeWebSocket((url) => !local(url), (socket) => {
+    problems.push(`the page tried to open ${socket.url()}`);
+    return socket.close();
+  });
+  await context.route((url) => /^https?:$/.test(url.protocol) && !local(url), (route) => {
     problems.push(`the page tried to reach ${route.request().url()}`);
     return route.abort();
   });
@@ -180,7 +188,10 @@ async function openVisitor(app, { as, width = 1440, height = 900 } = {}) {
   });
   // Playwright's own "networkidle" can miss an idle page after an in-app move.
   const loading = new Set();
-  page.on('request', (request) => loading.add(request));
+  page.on('request', (request) => {
+    loading.add(request);
+    if (request.redirectedFrom() && /^https?:/.test(request.url()) && !local(request.url())) problems.push(`a redirect led to ${request.url()}`);
+  });
   for (const event of ['requestfinished', 'requestfailed']) page.on(event, (request) => loading.delete(request));
   const busy = () => [...loading].filter((request) => !request.frame().isDetached());
   /** Waits until everything the page asked for has arrived and been drawn. */

@@ -273,8 +273,6 @@ for (const width of [390, 1440]) {
     const everyone = [{ page, expect, settled }, await visitor({ as: 'olga', width }), await visitor({ as: 'stan', width })];
     const seen = new Set();
     for (const person of everyone) {
-      // Protein Folding asks whether this is staging; the ordinary product has no such address.
-      person.expect('404 GET /api/staging/status');
       await person.page.goto('/dashboard/simulation');
       await homeReady(person.page);
       const menu = person.page.locator('#sidebar-menu');
