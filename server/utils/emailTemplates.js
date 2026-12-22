@@ -8,7 +8,7 @@ import { DEFAULT_BRAND_PALETTE, normalizeBrandPalette } from './companyBranding.
 // href contexts, but any value interpolated into an attribute or element text
 // must be escaped. Escaping `&` first avoids double-encoding the entities we
 // emit below. `"`, `'`, `<`, `>` cover both attribute and element-text breakouts.
-function escapeHtml(value) {
+export function escapeHtml(value) {
   const str = value == null ? '' : String(value);
   return str
     .replace(/&/g, '&amp;')

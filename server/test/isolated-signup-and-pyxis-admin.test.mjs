@@ -1309,7 +1309,9 @@ async function main() {
   assert.equal(failed, 0, `${failed} assertion(s) failed`);
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+main()
+  .then(() => import('./account-safety.test.mjs')) // separate server and database, same command
+  .catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });

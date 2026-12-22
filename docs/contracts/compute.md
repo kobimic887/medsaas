@@ -101,6 +101,9 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
 
 - MOLMIM shows missing structures explicitly. Its local .smi download includes
   only returned SMILES in result order, preserving duplicates and stereochemistry.
+- `/api/simulation` runs one identical dock (company, PDB ID, SMILES) at a time per process, so
+  a double submit waits and gets the saved result without a second charge. The company's
+  monthly run is reserved before docking (`reserveCompanyRun`) and released on failure.
 
 ### Local structure rendering
 

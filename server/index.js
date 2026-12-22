@@ -23,7 +23,7 @@ import os from 'os';
 import crypto from 'crypto';
 
 // Import email templates
-import { generatePasswordResetEmailHTML, generateInviteEmailHTML } from './utils/emailTemplates.js';
+import { escapeHtml, generatePasswordResetEmailHTML, generateInviteEmailHTML } from './utils/emailTemplates.js';
 import { getBrandName, getPlatformName, } from './config/branding.js';
 import { sendTitanEmail, testEmailConfiguration } from './utils/emailService.js';
 import { validateEmailCredentials, getTitanMailHelp } from './utils/emailDebug.js';
@@ -119,7 +119,7 @@ import {
   validateUsernameInput,
 } from './utils/customerSignup.js';
 import { serializeOrderAddresses } from './utils/orderAddresses.js';
-import { isDemoAccount } from './utils/pyxisAdmin.js';
+import { isAuthorizedPyxisAdmin, isDemoAccount, parsePyxisAdminUserIds } from './utils/pyxisAdmin.js';
 import { createPyxisAdminRouter } from './routes/pyxisAdmin.js';
 import { safeUpstreamUrl } from './utils/upstreamRetry.js';
 import scientificServicesRouter from './routes/scientificServices.js';
@@ -906,6 +906,19 @@ app.get('/tanimoto/health', ensureMongoConnected, authenticateToken, requireActi
   }
 });
 
+// Search datasets are shared by every customer, so changing them is staff work.
+function requireDatasetManager(req, res, next) {
+  const allowed = isAuthorizedPyxisAdmin({
+    reqUser: req.user,
+    dbUser: req.dbUser,
+    adminUserIds: parsePyxisAdminUserIds(process.env.PYXIS_ADMIN_USER_IDS || ''),
+    demoMode: DEMO_MODE,
+    demoUsername: process.env.DEMO_USERNAME || '',
+  });
+  if (!allowed) return res.status(403).json({ error: 'Pyxis staff access required', code: 'PYXIS_ADMIN_REQUIRED' });
+  next();
+}
+
 // Upload CSV
 /**
  * @swagger
@@ -923,7 +936,7 @@ app.get('/tanimoto/health', ensureMongoConnected, authenticateToken, requireActi
  *       200:
  *         description: Upload response
  */
-app.post('/tanimoto/v1/upload', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+app.post('/tanimoto/v1/upload', ensureMongoConnected, authenticateToken, requireActiveUser, requireDatasetManager, async (req, res) => {
   try {
     const response = await axios.post(`${TANIMOTO_API_BASE}/v1/upload`, req.body, {
       headers: { 'Content-Type': 'application/json' },
@@ -1113,7 +1126,7 @@ app.get('/tanimoto/v1/datasets', ensureMongoConnected, authenticateToken, requir
  */
 app.get('/tanimoto/v1/datasets/:dataset_id', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   try {
-    const response = await axios.get(`${TANIMOTO_API_BASE}/v1/datasets/${req.params.dataset_id}`);
+    const response = await axios.get(`${TANIMOTO_API_BASE}/v1/datasets/${encodeURIComponent(req.params.dataset_id)}`);
     res.json(response.data);
   } catch (error) {
     res.status(upstreamProxyStatus(error)).json({ error: error.message });
@@ -1138,9 +1151,9 @@ app.get('/tanimoto/v1/datasets/:dataset_id', ensureMongoConnected, authenticateT
  *       200:
  *         description: Dataset deleted
  */
-app.delete('/tanimoto/v1/datasets/:dataset_id', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+app.delete('/tanimoto/v1/datasets/:dataset_id', ensureMongoConnected, authenticateToken, requireActiveUser, requireDatasetManager, async (req, res) => {
   try {
-    const response = await axios.delete(`${TANIMOTO_API_BASE}/v1/datasets/${req.params.dataset_id}`);
+    const response = await axios.delete(`${TANIMOTO_API_BASE}/v1/datasets/${encodeURIComponent(req.params.dataset_id)}`);
     res.json(response.data);
   } catch (error) {
     res.status(upstreamProxyStatus(error)).json({ error: error.message });
@@ -1395,7 +1408,9 @@ async function ensureMongoConnected(_req, res, next) {
     // Try to reconnect once
     try {
       console.log('Attempting to reconnect to MongoDB...');
-      await client.close();
+      // Never close the shared client here: that fails every other request in
+      // progress, and concurrent retries then keep closing each other's client.
+      // The driver replaces its own broken connections.
       await client.connect();
       await client.db().admin().ping();
       lastMongoPingAt = performance.now();
@@ -1413,6 +1428,21 @@ async function ensureMongoConnected(_req, res, next) {
       });
     }
   }
+}
+
+// Express 4 ignores a rejected handler: the request hangs and the unhandled
+// rejection ends the process, signing everyone's work out with it. Wrap every
+// async route that does not answer all of its own errors.
+function asyncRoute(handler) {
+  return (req, res) => Promise.resolve(handler(req, res)).catch((error) => {
+    console.error(`[api] ${req.method} ${req.path} failed:`, error?.message);
+    if (!res.headersSent) res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  });
+}
+
+// bcrypt throws on a missing hash; an account without one simply matches nothing.
+function storedPasswordHash(user) {
+  return typeof user.password === 'string' ? user.password : '';
 }
 
 function escapeRegExp(value) {
@@ -1456,6 +1486,14 @@ function getCurrentMonthKey(date = new Date()) {
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   return `${year}-${month}`;
+}
+
+// Number(null), Number('') and Number([]) are 0: a blank value must be refused,
+// never saved as "no credits".
+function wholeNumberOrNull(raw) {
+  if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) return null;
+  const value = Math.floor(Number(raw));
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 function normalizeUsagePolicy(rawPolicy = {}) {
@@ -1606,39 +1644,6 @@ async function getCompanyRecord(companyId, { includeBlobs = false } = {}) {
   };
 }
 
-async function incrementCompanyMonthlyUsage(companyId) {
-  if (!companyId) return;
-
-  const company = await getCompanyRecord(companyId);
-  if (!company) return;
-
-  const monthKey = getCurrentMonthKey();
-  if (company.monthlyUsage?.monthKey === monthKey) {
-    await companiesCollection.updateOne(
-      { _id: company._id },
-      {
-        $inc: { 'monthlyUsage.simulationsRun': 1 },
-        $set: { 'monthlyUsage.updatedAt': new Date(), updatedAt: new Date() }
-      }
-    );
-    return;
-  }
-
-  await companiesCollection.updateOne(
-    { _id: company._id },
-    {
-      $set: {
-        monthlyUsage: {
-          monthKey,
-          simulationsRun: 1,
-          updatedAt: new Date()
-        },
-        updatedAt: new Date()
-      }
-    }
-  );
-}
-
 async function getRequestLigandServiceConfig(req) {
   if (!req?.user?.companyId) {
     return { ...DEFAULT_LIGAND_SERVICE_CONFIG };
@@ -1763,7 +1768,7 @@ async function recordAuditEvent(req, action, details = {}, status = 'success') {
       targetType: details.targetType || null,
       targetId: details.targetId || null,
       details,
-      ipAddress: req?.ip || null,
+      ipAddress: req?.headers ? clientAddress(req) : null,
       userAgent: req?.headers?.['user-agent'] || null,
       timestamp: new Date()
     };
@@ -1787,7 +1792,7 @@ async function requireCompanyAdmin(req, res, next) {
       { username: req.user.username, companyId: req.user.companyId },
       { projection: { username: 1, role: 1, active: 1, companyId: 1, companyName: 1, isolatedTenant: 1 } }
     );
-    if (!dbUser) {
+    if (!dbUser || !sessionMatchesAccount(req.user, dbUser)) {
       return res.status(403).json({ error: 'User not found in company context' });
     }
     if (dbUser.active === false) {
@@ -1837,7 +1842,7 @@ async function requireActiveUser(req, res, next) {
       projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 }
     });
 
-    if (!dbUser) {
+    if (!dbUser || !sessionMatchesAccount(req.user, dbUser)) {
       return res.status(403).json({ error: 'User not found' });
     }
     if (dbUser.active === false) {
@@ -1899,6 +1904,7 @@ async function chargeSimulationToken(req, res, feature, { refundOnDisconnect = t
   }
 
   req.simulationTokenCharged = feature;
+  unfinishedCharges.add(req);
 
   // Backstop. Metered routes have many early returns between the charge and the
   // upstream call — a missing key, a bad SMILES, an unreachable PDB — and each one
@@ -1934,6 +1940,7 @@ async function chargeSimulationToken(req, res, feature, { refundOnDisconnect = t
     const originalEnd = res.end;
     res.end = function (...args) {
       refundErrorStatus();
+      unfinishedCharges.delete(req);
       return originalEnd.apply(this, args);
     };
   }
@@ -1955,6 +1962,14 @@ async function chargeSimulationToken(req, res, feature, { refundOnDisconnect = t
   });
 
   return { ok: true };
+}
+
+// Requests that took a credit and have not answered yet. A restart kills them, so
+// shutdown refunds what is left here.
+const unfinishedCharges = new Set();
+function markWorkDelivered(req) {
+  unfinishedCharges.delete(req);
+  req.reservedCompanyRun = null;
 }
 
 function consumeSimulationToken(feature) {
@@ -1983,6 +1998,7 @@ function consumeSimulationToken(feature) {
  */
 async function refundSimulationToken(req, reason) {
   const feature = req?.simulationTokenCharged;
+  unfinishedCharges.delete(req);
   if (!feature) return false;
   req.simulationTokenCharged = null;
 
@@ -2360,7 +2376,7 @@ app.get('/checkout-session/:sessionId', ensureMongoConnected, authenticateToken,
  *       403:
  *         description: Public signup is closed (the default). Accounts are invite-only.
  */
-app.post('/api/signup', authRateLimit, ensureMongoConnected, async (req, res) => {
+app.post('/api/signup', authRateLimit, ensureMongoConnected, asyncRoute(async (req, res) => {
   // Public signup is closed by default (ALLOW_PUBLIC_SIGNUP=true opts in).
   // When open, every signup creates ONE isolated single-customer tenant and
   // ONE member login — never joining or claiming an existing organization, and
@@ -2491,7 +2507,7 @@ app.post('/api/signup', authRateLimit, ensureMongoConnected, async (req, res) =>
     console.error('[auth] public signup failed:', error.message);
     res.status(500).json({ error: 'Unable to complete signup. Please try again.' });
   }
-});
+}));
 
 app.get('/api/verify-email', ensureMongoConnected, async (req, res) => {
   const { token } = req.query;
@@ -2503,7 +2519,8 @@ app.get('/api/verify-email', ensureMongoConnected, async (req, res) => {
     
     // Send success HTML page
     const signInUrl = `${getPublicAppUrl()}/auth/sign-in`;
-    const brandName = getBrandName(companyName);
+    // Any signed-up user chooses the company name in their own token.
+    const brandName = escapeHtml(getBrandName(companyName));
     const successHTML = `
     <!DOCTYPE html>
     <html lang="en">
@@ -2576,10 +2593,10 @@ app.get('/api/verify-email', ensureMongoConnected, async (req, res) => {
     </head>
     <body>
         <div class="container">
-            <div class="logo">${brandName.toUpperCase()}</div>
+            <div class="logo">${escapeHtml(getBrandName(companyName).toUpperCase())}</div>
             <div class="success-icon">✓</div>
             <h1>Email Verified Successfully!</h1>
-            <p>Welcome to ${brandName}, ${username || 'User'}! Your email has been verified and your account is now active.</p>
+            <p>Welcome to ${brandName}, ${escapeHtml(username || 'User')}! Your email has been verified and your account is now active.</p>
             <p>You can now access all features of our molecular research platform.</p>
             <a href="${signInUrl}" class="login-button">Sign In to Your Account</a>
         </div>
@@ -2657,7 +2674,7 @@ function resolveCompanyEmailPalette(company) {
   }
 }
 
-app.post('/api/password-reset/request', authRateLimit, ensureMongoConnected, async (req, res) => {
+app.post('/api/password-reset/request', authRateLimit, ensureMongoConnected, asyncRoute(async (req, res) => {
   const identifier = typeof req.body?.email === 'string' && req.body.email.trim()
     ? req.body.email.trim()
     : (typeof req.body?.username === 'string' ? req.body.username.trim() : '');
@@ -2733,7 +2750,7 @@ app.post('/api/password-reset/request', authRateLimit, ensureMongoConnected, asy
   }
 
   res.json({ message: 'If the account exists, a reset email has been sent.' });
-});
+}));
 
 app.post('/api/password-reset/confirm', authRateLimit, ensureMongoConnected, async (req, res) => {
   const { token, password } = req.body || {};
@@ -2784,7 +2801,7 @@ app.post('/api/password-reset/confirm', authRateLimit, ensureMongoConnected, asy
         return res.status(403).json({ error: 'Company is disabled' });
       }
     }
-    if (typeof decoded.pwv === 'string' && decoded.pwv) {
+    if (typeof decoded.pwv === 'string') {
       const currentTag = passwordVersionTag(targetUser.password);
       if (!secretsEqual(decoded.pwv, currentTag)) {
         return res.status(400).json({ error: 'Invalid or expired reset token' });
@@ -2792,8 +2809,9 @@ app.post('/api/password-reset/confirm', authRateLimit, ensureMongoConnected, asy
     }
 
     const hash = await bcrypt.hash(password, 10);
-    await usersCollection.updateOne(
-      { _id: targetUser._id },
+    // Match the hash read above: two submits of one link must not both win.
+    const saved = await usersCollection.updateOne(
+      { _id: targetUser._id, password: targetUser.password ?? null },
       {
         $set: {
           password: hash,
@@ -2803,6 +2821,8 @@ app.post('/api/password-reset/confirm', authRateLimit, ensureMongoConnected, asy
         }
       }
     );
+
+    if (!saved.matchedCount) return res.status(400).json({ error: 'Invalid or expired reset token' });
 
     await recordAuditEvent(req, 'auth.password.reset_confirm', {
       actorUsername: targetUser.username,
@@ -2870,7 +2890,7 @@ app.post('/api/password-reset/confirm', authRateLimit, ensureMongoConnected, asy
 // DEMO_USERNAME is required; unset means no demo and the button hides itself.
 // The account is an ordinary user record, so every downstream guard — active,
 // verified, company, credits — applies to it unchanged.
-app.post('/api/demo-session', authRateLimit, ensureMongoConnected, async (req, res) => {
+app.post('/api/demo-session', authRateLimit, ensureMongoConnected, asyncRoute(async (req, res) => {
   const demoUsername = (process.env.DEMO_USERNAME || '').trim();
   if (!demoUsername) {
     return res.status(404).json({ error: 'No demo account is configured' });
@@ -2927,7 +2947,7 @@ app.post('/api/demo-session', authRateLimit, ensureMongoConnected, async (req, r
     targetType: 'user',
     targetId: user.username
   });
-});
+}));
 
 /**
  * @swagger
@@ -2940,7 +2960,7 @@ app.get('/api/demo-session', (_req, res) => {
   res.json({ available: Boolean((process.env.DEMO_USERNAME || '').trim()) });
 });
 
-app.post('/api/signin', authRateLimit, ensureMongoConnected, async (req, res) => {
+app.post('/api/signin', authRateLimit, ensureMongoConnected, asyncRoute(async (req, res) => {
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   // Identifier may be a username or an email; trim it and match email
   // case-insensitively so autofill quirks don't lock users out.
@@ -2968,7 +2988,7 @@ app.post('/api/signin', authRateLimit, ensureMongoConnected, async (req, res) =>
     if (company.active === false) return res.status(403).json({ error: 'Company is disabled' });
   }
   if (!user.verified) return res.status(403).json({ error: 'Email not verified. Please check your email.' });
-  const valid = await bcrypt.compare(password, user.password);
+  const valid = await bcrypt.compare(password, storedPasswordHash(user));
   if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
   // Prefer ensure-on-login over bulk Atlas surgery: when exactly one company exists,
   // stamp missing companyId/role/active so this JWT is tenant-ready. No JWT_SECRET rotate.
@@ -3009,9 +3029,9 @@ app.post('/api/signin', authRateLimit, ensureMongoConnected, async (req, res) =>
     targetType: 'user',
     targetId: tenantUser.username
   });
-});
+}));
 
-app.post('/api/change-password', authRateLimit, ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+app.post('/api/change-password', authRateLimit, ensureMongoConnected, authenticateToken, requireActiveUser, asyncRoute(async (req, res) => {
   const demoUsername = (process.env.DEMO_USERNAME || '').trim();
   if (req.user?.demo === true || isDemoAccount(req.dbUser, demoUsername)) {
     return res.status(403).json({ error: 'Demo sessions cannot change account passwords' });
@@ -3035,7 +3055,7 @@ app.post('/api/change-password', authRateLimit, ensureMongoConnected, authentica
     if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > PASSWORD_MAX_LENGTH) {
       return res.status(400).json({ error: 'currentPassword is required' });
     }
-    const currentPasswordValid = await bcrypt.compare(currentPassword, user.password);
+    const currentPasswordValid = await bcrypt.compare(currentPassword, storedPasswordHash(user));
     if (!currentPasswordValid) {
       // 400, not 401: the session is valid; only the submitted currentPassword
       // field is wrong. A 401 here would trip the client's auth interceptor and
@@ -3063,7 +3083,7 @@ app.post('/api/change-password', authRateLimit, ensureMongoConnected, authentica
   });
 
   res.json({ message: 'Password changed successfully' });
-});
+}));
 
 app.get('/api/hello', (_req, res) => {
   res.send('{"data":"hello"}');
@@ -3096,6 +3116,12 @@ app.get('/api/test-user/:username', ensureMongoConnected, authenticateToken, req
     res.status(500).json({ error: error.message });
   }
 });
+
+// limit=0, NaN and negative limits mean "everything" or an error to Mongo.
+function boundedInt(raw, fallback, min, max) {
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : fallback;
+}
 
 // Mol Price API Endpoints
 /**
@@ -3147,7 +3173,9 @@ app.get('/api/test-user/:username', ensureMongoConnected, authenticateToken, req
  */
 app.get('/api/mol-price', ensureMongoConnected, async (req, res) => {
   try {
-    const { limit = 10, skip = 0, search } = req.query;
+    const { search } = req.query;
+    const limit = boundedInt(req.query.limit, 10, 1, 100);
+    const skip = boundedInt(req.query.skip, 0, 0, 10_000_000);
     const db = client.db();
     const molPriceCollection = db.collection('mol_price');
     
@@ -3169,15 +3197,15 @@ app.get('/api/mol-price', ensureMongoConnected, async (req, res) => {
     const totalCount = await molPriceCollection.countDocuments(filter);
     const molecules = await molPriceCollection
       .find(filter)
-      .limit(parseInt(limit, 10))
-      .skip(parseInt(skip, 10))
+      .limit(limit)
+      .skip(skip)
       .toArray();
     
     res.json({
       total: totalCount,
       count: molecules.length,
-      limit: parseInt(limit, 10),
-      skip: parseInt(skip, 10),
+      limit,
+      skip,
       molecules
     });
   } catch (error) {
@@ -3272,7 +3300,11 @@ app.get('/api/mol-price/count', ensureMongoConnected, async (_req, res) => {
  */
 app.get('/api/mol-price/search', ensureMongoConnected, async (req, res) => {
   try {
-    const { query, smiles, formula, limit = 10, skip = 0 } = req.query;
+    // A repeated or bracketed parameter arrives as an object, not text.
+    const [query, smiles, formula] = ['query', 'smiles', 'formula']
+      .map((name) => (typeof req.query[name] === 'string' ? req.query[name] : undefined));
+    const limit = boundedInt(req.query.limit, 10, 1, 100);
+    const skip = boundedInt(req.query.skip, 0, 0, 10_000_000);
     const db = client.db();
     const molPriceCollection = db.collection('mol_price');
     
@@ -3305,8 +3337,8 @@ app.get('/api/mol-price/search', ensureMongoConnected, async (req, res) => {
     const totalCount = await molPriceCollection.countDocuments(filter);
     const molecules = await molPriceCollection
       .find(filter)
-      .limit(parseInt(limit, 10))
-      .skip(parseInt(skip, 10))
+      .limit(limit)
+      .skip(skip)
       .toArray();
     
     res.json({
@@ -3465,30 +3497,101 @@ function relayUpstreamStatus(status) {
   return status === 401 ? 502 : status;
 }
 
+// Password-reset links are signed with the same secret and sit in browser
+// history and mail logs, so they must never work as a session.
+function verifySessionToken(token) {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    return decoded.reset ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
+// Usernames can be reused after an account is removed. A session belongs to the
+// account it was issued for, not to whoever holds the name now.
+function sessionMatchesAccount(session, account) {
+  return !session.userId || String(session.userId) === String(account._id);
+}
+
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'No token provided' });
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    // 401 (not 403): the token is missing/expired/invalid, so the client should
-    // re-authenticate. Authorization failures (wrong role, disabled account, no
-    // tokens left) deliberately stay 403 — the client must NOT log out on those.
-    if (err) return res.status(401).json({ error: 'Invalid token' });
-    req.user = user;
-    next();
-  });
+  const user = verifySessionToken(token);
+  // 401 (not 403): the token is missing/expired/invalid, so the client should
+  // re-authenticate. Authorization failures (wrong role, disabled account, no
+  // tokens left) deliberately stay 403 — the client must NOT log out on those.
+  if (!user) return res.status(401).json({ error: 'Invalid token' });
+  req.user = user;
+  next();
 }
 
 app.post('/api/shop', ensureMongoConnected, authenticateToken, requireActiveUser, refuseRetiredCatalog);
 
 
 
-app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+// Docking takes minutes. A double click, or a reload and a second try, used to
+// charge and dock the same pair twice. Identical requests from one company now
+// run one at a time, so the later one finds the saved result and stays free.
+const runningDocks = new Map();
+function oneDockAtATime(handler) {
+  return async (req, res) => {
+    const { pdbid, smiles } = req.method === 'GET' ? req.query : (req.body || {});
+    if ([pdbid, smiles].some((value) => typeof value !== 'string' || !value)) {
+      return res.status(400).json({ error: 'pdbid and smiles are required' });
+    }
+    const key = JSON.stringify([req.user.companyId || null, req.user.companyId ? null : req.user.username, pdbid, smiles]);
+    const previous = runningDocks.get(key) || Promise.resolve();
+    let release;
+    const mine = previous.then(() => new Promise((resolve) => { release = resolve; }));
+    runningDocks.set(key, mine);
+    await previous;
+    try {
+      await handler(req, res);
+    } finally {
+      release();
+      if (runningDocks.get(key) === mine) runningDocks.delete(key);
+    }
+  };
+}
+
+// Count a run before it starts, in one conditional write. Counting afterwards let
+// every request already in progress past the company's monthly cap.
+async function reserveCompanyRun(req) {
+  const company = await getCompanyRecord(req.user.companyId); // rolls the month over
+  if (!company) return true;
+  const { monthKey } = company.monthlyUsage;
+  const cap = company.usagePolicy.monthlySimulationCap;
+  const now = new Date();
+  const reserved = await companiesCollection.updateOne(
+    {
+      _id: company._id,
+      'monthlyUsage.monthKey': monthKey,
+      ...(cap !== null && { 'monthlyUsage.simulationsRun': { $not: { $gte: cap } } })
+    },
+    {
+      $inc: { 'monthlyUsage.simulationsRun': 1 },
+      $set: { 'monthlyUsage.updatedAt': now, updatedAt: now }
+    }
+  );
+  if (!reserved.matchedCount) return false;
+  req.reservedCompanyRun = { _id: company._id, 'monthlyUsage.monthKey': monthKey };
+  return true;
+}
+
+// Give the run back when nothing was docked. Never throws, like the credit refund.
+async function releaseCompanyRun(req) {
+  const reserved = req.reservedCompanyRun;
+  if (!reserved) return;
+  req.reservedCompanyRun = null;
+  await companiesCollection.updateOne(reserved, { $inc: { 'monthlyUsage.simulationsRun': -1 } })
+    .catch((error) => console.error('[simulation] monthly usage release failed:', error.message));
+}
+
+app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiveUser, oneDockAtATime(async (req, res) => {
   const { pdbid, smiles } = req.query;
   let dockingSucceeded = false;
-  if (!pdbid || !smiles) {
-    return res.status(400).json({ error: 'pdbid and smiles are required as query parameters' });
-  }
   try {
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
@@ -3536,8 +3639,12 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
     // findOne-then-update: two concurrent requests on a single remaining token would both
     // pass a separate read and drive the balance negative.
     const { dockingApiUrl } = await getRequestLigandServiceConfig(req);
+    if (req.user.companyId && !await reserveCompanyRun(req)) {
+      return res.status(403).json({ error: 'Monthly simulation cap reached for your company' });
+    }
     const charged = await chargeSimulationToken(req, res, 'simulation', { refundOnDisconnect: false });
     if (!charged.ok) {
+      await releaseCompanyRun(req);
       return res.status(403).json({ error: charged.error });
     }
     // Generate a 12-character random key
@@ -3568,14 +3675,12 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
       simulationKey,
       timestamp: new Date()
     });
+    markWorkDelivered(req);
 
     // Bookkeeping only. The result is already persisted and the user has paid for
     // work that was done, so a failure here must not fail the request — that would
     // refund a dock that succeeded and is now a free cache hit forever after.
     try {
-      if (req.user.companyId) {
-        await incrementCompanyMonthlyUsage(req.user.companyId);
-      }
       await recordAuditEvent(req, 'simulation.run', {
         targetType: 'simulation',
         targetId: simulationKey,
@@ -3593,6 +3698,7 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
     // status distinguishes cause: reporting a Mongo failure as a docking outage
     // would send launch-day debugging at the wrong machine.
     const refunded = await refundSimulationToken(req, `simulation GET: ${error.message}`);
+    await releaseCompanyRun(req);
     await recordAuditEvent(req, 'simulation.run', {
       targetType: 'simulation',
       targetId: `${pdbid || ''}:${smiles || ''}`,
@@ -3605,7 +3711,7 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
     const failure = dockingFailureResponse(error, refunded);
     res.status(failure.status).json(failure.body);
   }
-});
+}));
 
 /**
  * @swagger
@@ -3647,14 +3753,11 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
  *       500:
  *         description: Server error
  */
-app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
+app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActiveUser, oneDockAtATime(async (req, res) => {
   const { pdbid, smiles } = req.body;
   // The dashboard only needs the key and loads structures from the artifact routes.
   const keyOnly = req.query.includeResult === 'false';
   let dockingSucceeded = false;
-  if (!pdbid || !smiles) {
-    return res.status(400).json({ error: 'pdbid and smiles are required in request body' });
-  }
   try {
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
@@ -3700,8 +3803,12 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
     // Charge the credit — see the GET handler for why this stays inline and is a
     // conditional update rather than a separate read.
     const { dockingApiUrl } = await getRequestLigandServiceConfig(req);
+    if (req.user.companyId && !await reserveCompanyRun(req)) {
+      return res.status(403).json({ error: 'Monthly simulation cap reached for your company' });
+    }
     const charged = await chargeSimulationToken(req, res, 'simulation', { refundOnDisconnect: false });
     if (!charged.ok) {
+      await releaseCompanyRun(req);
       return res.status(403).json({ error: charged.error });
     }
     // Generate a 12-character random key
@@ -3734,13 +3841,11 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       timestamp: new Date(),
       method: 'POST'
     });
+    markWorkDelivered(req);
 
     // Bookkeeping only — see the GET handler. A failure here must not fail a
     // request whose result is already persisted.
     try {
-      if (req.user.companyId) {
-        await incrementCompanyMonthlyUsage(req.user.companyId);
-      }
       await recordAuditEvent(req, 'simulation.run', {
         targetType: 'simulation',
         targetId: simulationKey,
@@ -3757,6 +3862,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
     // Nothing returned to the user, so the credit goes back either way; the status
     // distinguishes a docking outage from a failure to record a successful dock.
     const refunded = await refundSimulationToken(req, `simulation POST: ${error.message}`);
+    await releaseCompanyRun(req);
     await recordAuditEvent(req, 'simulation.run', {
       targetType: 'simulation',
       targetId: `${pdbid || ''}:${smiles || ''}`,
@@ -3769,7 +3875,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
     const failure = dockingFailureResponse(error, refunded);
     res.status(failure.status).json(failure.body);
   }
-});
+}));
 
 app.get('/api/simulation-logs', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   try {
@@ -3974,38 +4080,37 @@ app.get('/api/sanitizedspecificsdf/:simulationKey/:smiles', ensureMongoConnected
 
 
 // Add this to your Express server setup
-app.post('/api/validate-token', ensureMongoConnected, async (req, res) => {
+app.post('/api/validate-token', ensureMongoConnected, asyncRoute(async (req, res) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return res.json({ valid: false, error: 'No token provided' });
-  jwt.verify(token, JWT_SECRET, async (err, decoded) => {
-    if (err || !decoded || !decoded.username) return res.json({ valid: false, error: 'Invalid token' });
-    const userQuery = decoded.companyId
-      ? { username: decoded.username, companyId: decoded.companyId }
-      : { username: decoded.username };
-    const user = await usersCollection.findOne(userQuery, { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 } });
-    if (!user) return res.json({ valid: false, error: 'User not found' });
-    if (user.active === false) return res.json({ valid: false, error: 'User account is disabled' });
-    if (decoded.companyId && user.companyId && decoded.companyId !== user.companyId) {
-      return res.json({ valid: false, error: 'Tenant mismatch' });
+  const decoded = verifySessionToken(token);
+  if (!decoded?.username) return res.json({ valid: false, error: 'Invalid token' });
+  const userQuery = decoded.companyId
+    ? { username: decoded.username, companyId: decoded.companyId }
+    : { username: decoded.username };
+  const user = await usersCollection.findOne(userQuery, { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 } });
+  if (!user || !sessionMatchesAccount(decoded, user)) return res.json({ valid: false, error: 'User not found' });
+  if (user.active === false) return res.json({ valid: false, error: 'User account is disabled' });
+  if (decoded.companyId && user.companyId && decoded.companyId !== user.companyId) {
+    return res.json({ valid: false, error: 'Tenant mismatch' });
+  }
+  if (user.companyId) {
+    const company = await getCompanyRecord(user.companyId);
+    if (!company) return res.json({ valid: false, error: 'Company not found' });
+    if (company.active === false) return res.json({ valid: false, error: 'Company is disabled' });
+  }
+  res.json({
+    valid: true,
+    user: {
+      ...user,
+      role: user.role || 'member',
+      companyId: user.companyId || null,
+      companyName: user.companyName || null,
+      active: user.active !== false
     }
-    if (user.companyId) {
-      const company = await getCompanyRecord(user.companyId);
-      if (!company) return res.json({ valid: false, error: 'Company not found' });
-      if (company.active === false) return res.json({ valid: false, error: 'Company is disabled' });
-    }
-    res.json({
-      valid: true,
-      user: {
-        ...user,
-        role: user.role || 'member',
-        companyId: user.companyId || null,
-        companyName: user.companyName || null,
-        active: user.active !== false
-      }
-    });
   });
-});
+}));
 
 app.get('/api/company/branding', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   try {
@@ -4188,19 +4293,20 @@ app.patch('/api/company/usage-policy', ensureMongoConnected, authenticateToken, 
       const capRaw = req.body.monthlySimulationCap;
       if (capRaw === null || capRaw === '' || capRaw === undefined) {
         updates.monthlySimulationCap = null;
-      } else if (!Number.isFinite(Number(capRaw)) || Number(capRaw) <= 0) {
-        return res.status(400).json({ error: 'monthlySimulationCap must be a positive number or null' });
       } else {
-        updates.monthlySimulationCap = Math.floor(Number(capRaw));
+        // A cap that rounds down to 0 would be stored as "no cap".
+        const cap = wholeNumberOrNull(capRaw);
+        if (!cap) return res.status(400).json({ error: 'monthlySimulationCap must be a positive number or null' });
+        updates.monthlySimulationCap = cap;
       }
     }
 
     if (Object.hasOwn(req.body, 'defaultSimulationTokensPerUser')) {
-      const defaultTokensRaw = req.body.defaultSimulationTokensPerUser;
-      if (!Number.isFinite(Number(defaultTokensRaw)) || Number(defaultTokensRaw) < 0) {
+      const defaultTokens = wholeNumberOrNull(req.body.defaultSimulationTokensPerUser);
+      if (defaultTokens === null) {
         return res.status(400).json({ error: 'defaultSimulationTokensPerUser must be 0 or a positive number' });
       }
-      updates.defaultSimulationTokensPerUser = Math.floor(Number(defaultTokensRaw));
+      updates.defaultSimulationTokensPerUser = defaultTokens;
     }
 
     if (Object.keys(updates).length === 0) {
@@ -4516,11 +4622,11 @@ app.patch('/api/company/members/:username', ensureMongoConnected, authenticateTo
     }
 
     if (Object.hasOwn(req.body, 'simulationTokens')) {
-      const tokens = Number(req.body.simulationTokens);
-      if (!Number.isFinite(tokens) || tokens < 0) {
+      const tokens = wholeNumberOrNull(req.body.simulationTokens);
+      if (tokens === null) {
         return res.status(400).json({ error: 'simulationTokens must be 0 or a positive number' });
       }
-      updates.simulationTokens = Math.floor(tokens);
+      updates.simulationTokens = tokens;
     }
 
     if (Object.keys(updates).length === 0) {
@@ -5574,6 +5680,130 @@ app.get('/api/asinex/health', ensureMongoConnected, authenticateToken, requireAc
 // The worker authenticates with its callback secret, not a browser session.
 app.put('/api/simulation/:simulationKey/admet', ensureMongoConnected, requireAdmetCallbackAuth, saveAdmetResult);
 
+/**
+ * @swagger
+ * /api/send-email:
+ *   post:
+ *     summary: Send an email using the configured email service
+ *     tags: [Email]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 description: Name of the sender/recipient for email formatting
+ *                 example: "John Doe"
+ *               subject:
+ *                 type: string
+ *                 description: Email subject line
+ *                 example: "Welcome to Pyxis Discovery"
+ *               message:
+ *                 type: string
+ *                 description: Email body/content
+ *                 example: "Thank you for joining our platform!"
+ *               recipientEmail:
+ *                 type: string
+ *                 format: email
+ *                 description: Email address of the recipient
+ *                 example: "user@example.com"
+ *             required:
+ *               - name
+ *               - subject
+ *               - message
+ *               - recipientEmail
+ *     responses:
+ *       200:
+ *         description: Email sent successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Email sent successfully"
+ *       400:
+ *         description: Missing required fields
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 error:
+ *                   type: string
+ *                   example: "All fields including recipient email are required"
+ *       500:
+ *         description: Email sending failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 error:
+ *                   type: string
+ *                   example: "Failed to send email. Please check email configuration."
+ */
+// Email sending endpoint. Keep it above the authenticated `app.use('/api', …)`
+// mount: visitors use the contact form signed out, and below it they get 401.
+app.post('/api/send-email', publicEmailRateLimit, async (req, res) => {
+  try {
+    const { name, subject, message, recipientEmail } = req.body;
+    if (![name, subject, message].every((value) => typeof value === 'string' && value.trim())) {
+      return res.status(400).json({
+        success: false,
+        error: 'name, subject, and message are required'
+      });
+    }
+
+    // SECURITY: this endpoint is public (contact form). The destination is
+    // server-controlled — NOT taken from the request — so it cannot be abused
+    // as an open relay to send mail to arbitrary recipients. Any client-supplied
+    // recipientEmail is treated only as the visitor's own contact address and
+    // surfaced in the body for the support team to reply to.
+    const destination = process.env.CONTACT_RECIPIENT || process.env.EMAIL_USER;
+    if (!destination) {
+      console.error('send-email: no CONTACT_RECIPIENT/EMAIL_USER configured');
+      return res.status(500).json({ success: false, error: 'Email destination is not configured' });
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const senderContact = typeof recipientEmail === 'string' && emailRegex.test(recipientEmail.trim())
+      ? recipientEmail.trim()
+      : null;
+
+    const bodyWithContact = senderContact
+      ? `From: ${name} <${senderContact}>\n\n${message}`
+      : `From: ${name}\n\n${message}`;
+
+    await sendTitanEmail({
+      name,
+      subject: `[Contact] ${subject}`,
+      message: bodyWithContact,
+      recipientEmail: destination
+    });
+    res.json({ success: true, message: 'Email sent successfully' });
+  } catch (error) {
+    console.error('Email sending error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to send email. Please check email configuration.'
+    });
+  }
+});
+
 // Require a valid session for the scientific microservice proxies. These were
 // previously mounted with no auth, exposing compute (GROMACS/glioblastoma) and
 // the upstream URL path params to anonymous callers.
@@ -5584,6 +5814,7 @@ const PORT = process.env.PORT || 3000;
 // reachable through nginx, never directly. Production keeps 0.0.0.0.
 const BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
 
+let httpServer = null;
 // Initialize database and start server
 async function startServer() {
   if (DEMO_MODE) {
@@ -5610,13 +5841,13 @@ async function startServer() {
       key: fs.readFileSync(sslKeyPath),
       cert: fs.readFileSync(sslCertPath)
     };
-    https.createServer(httpsOptions, app).listen(PORT, BIND_HOST, () => {
+    httpServer = https.createServer(httpsOptions, app).listen(PORT, BIND_HOST, () => {
       console.log(`✅ HTTPS Server running on port ${PORT}`);
       console.log(`📚 API Documentation: https://localhost:${PORT}/api-docs`);
     });
   } catch (_error) {
     console.log('SSL certificates not found, starting HTTP server for development...');
-    app.listen(PORT, BIND_HOST, () => {
+    httpServer = app.listen(PORT, BIND_HOST, () => {
       console.log(`✅ HTTP Server running on port ${PORT}`);
       console.log(`📚 API Documentation: http://localhost:${PORT}/api-docs`);
       console.log(`🔍 Health Check: http://localhost:${PORT}/health`);
@@ -5624,19 +5855,36 @@ async function startServer() {
   }
 }
 
-// Handle graceful shutdown
-process.on('SIGINT', async () => {
+// Handle graceful shutdown. systemd restarts with SIGTERM. Short requests get a
+// moment to finish; a dock can run for half an hour, so it is refunded instead of
+// keeping the site down until it ends.
+const SHUTDOWN_GRACE_MS = 3000;
+let shuttingDown = false;
+async function shutDown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log('\n🛑 Shutting down server...');
-  if (client) {
-    try {
+  try {
+    if (httpServer) {
+      const closed = new Promise((resolve) => { httpServer.close(resolve); });
+      httpServer.closeIdleConnections?.();
+      await Promise.race([closed, sleep(SHUTDOWN_GRACE_MS)]);
+    }
+    if (client) {
+      await Promise.all([...unfinishedCharges].map(async (req) => {
+        await refundSimulationToken(req, 'server restarted before the result was ready');
+        await releaseCompanyRun(req);
+      }));
       await client.close();
       console.log('✓ MongoDB connection closed');
-    } catch (err) {
-      console.error('Error closing MongoDB connection:', err);
     }
+  } catch (err) {
+    console.error('Error during shutdown:', err.message);
   }
   process.exit(0);
-});
+}
+process.on('SIGINT', shutDown);
+process.on('SIGTERM', shutDown);
 
 /**
  * @swagger
@@ -5849,7 +6097,8 @@ app.post('/api/issueSimulationTokens', ensureMongoConnected, authenticateToken, 
       ? req.body.username.trim()
       : req.user.username;
     if (!username) return res.status(400).json({ error: 'No username provided' });
-    const amount = typeof req.body.simulationTokens === 'number' && req.body.simulationTokens > 0 ? req.body.simulationTokens : 50;
+    const amount = req.body.simulationTokens === undefined ? 50 : wholeNumberOrNull(req.body.simulationTokens);
+    if (amount === null) return res.status(400).json({ error: 'simulationTokens must be 0 or a positive number' });
     const userFilter = { username, companyId: req.user.companyId };
     const result = await usersCollection.updateOne(
       userFilter,
@@ -5927,130 +6176,6 @@ app.post('/api/send-test-email', ensureMongoConnected, authenticateToken, requir
 
 /**
  * @swagger
- * /api/send-email:
- *   post:
- *     summary: Send an email using the configured email service
- *     tags: [Email]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               name:
- *                 type: string
- *                 description: Name of the sender/recipient for email formatting
- *                 example: "John Doe"
- *               subject:
- *                 type: string
- *                 description: Email subject line
- *                 example: "Welcome to Pyxis Discovery"
- *               message:
- *                 type: string
- *                 description: Email body/content
- *                 example: "Thank you for joining our platform!"
- *               recipientEmail:
- *                 type: string
- *                 format: email
- *                 description: Email address of the recipient
- *                 example: "user@example.com"
- *             required:
- *               - name
- *               - subject
- *               - message
- *               - recipientEmail
- *     responses:
- *       200:
- *         description: Email sent successfully
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: true
- *                 message:
- *                   type: string
- *                   example: "Email sent successfully"
- *       400:
- *         description: Missing required fields
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 error:
- *                   type: string
- *                   example: "All fields including recipient email are required"
- *       500:
- *         description: Email sending failed
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 error:
- *                   type: string
- *                   example: "Failed to send email. Please check email configuration."
- */
-// Email sending endpoint
-app.post('/api/send-email', publicEmailRateLimit, async (req, res) => {
-  try {
-    const { name, subject, message, recipientEmail } = req.body;
-    if (!name || !subject || !message) {
-      return res.status(400).json({
-        success: false,
-        error: 'name, subject, and message are required'
-      });
-    }
-
-    // SECURITY: this endpoint is public (contact form). The destination is
-    // server-controlled — NOT taken from the request — so it cannot be abused
-    // as an open relay to send mail to arbitrary recipients. Any client-supplied
-    // recipientEmail is treated only as the visitor's own contact address and
-    // surfaced in the body for the support team to reply to.
-    const destination = process.env.CONTACT_RECIPIENT || process.env.EMAIL_USER;
-    if (!destination) {
-      console.error('send-email: no CONTACT_RECIPIENT/EMAIL_USER configured');
-      return res.status(500).json({ success: false, error: 'Email destination is not configured' });
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const senderContact = typeof recipientEmail === 'string' && emailRegex.test(recipientEmail.trim())
-      ? recipientEmail.trim()
-      : null;
-
-    const bodyWithContact = senderContact
-      ? `From: ${name} <${senderContact}>\n\n${message}`
-      : `From: ${name}\n\n${message}`;
-
-    await sendTitanEmail({
-      name,
-      subject: `[Contact] ${subject}`,
-      message: bodyWithContact,
-      recipientEmail: destination
-    });
-    res.json({ success: true, message: 'Email sent successfully' });
-  } catch (error) {
-    console.error('Email sending error:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to send email. Please check email configuration.'
-    });
-  }
-});
-
-
-/**
- * @swagger
  * /api/projects:
  *   post:
  *     summary: Create a new project
@@ -6071,7 +6196,7 @@ app.post('/api/send-email', publicEmailRateLimit, async (req, res) => {
  */
 app.post('/api/projects', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   const { name } = req.body;
-  if (!name) return res.status(400).json({ error: 'Project name is required' });
+  if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Project name is required' });
   try {
     const projectsCollection = client.db().collection('projects');
     const project = {
@@ -6288,8 +6413,8 @@ app.get('/api/molecules', ensureMongoConnected, async (req, res) => {
     const molPriceCollection = db.collection('mol_price');
     
     // Parse query parameters
-    const limit = parseInt(req.query.limit, 10) || 50;
-    const offset = parseInt(req.query.offset, 10) || 0;
+    const limit = boundedInt(req.query.limit, 50, 1, 500);
+    const offset = boundedInt(req.query.offset, 0, 0, 10_000_000);
     const search = req.query.search;
     const maxPrice = req.query.maxPrice ? parseFloat(req.query.maxPrice) : null;
     const minWeight = req.query.minWeight ? parseFloat(req.query.minWeight) : null;

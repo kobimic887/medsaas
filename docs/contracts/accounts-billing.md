@@ -52,3 +52,21 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   filters only from the Filter button. The audit action filter matches any part of the
   action as the table shows it: letter case is ignored, and spaces, dots and underscores
   are the same. Run `bun run test:company-admin`.
+- A session belongs to the account it was issued for: `sessionMatchesAccount` compares the
+  token's `userId` with the Mongo `_id`, because a removed member's username can be reused.
+  Ownership by username must also check the company, and orders must match `userId` when they
+  carry one (`orderReader`, `buildAccountOrdersFilter`, `buildTenantFilter`). Password-reset
+  tokens are signed with the same secret and are refused as sessions (`verifySessionToken`).
+- Express 4 does not catch a rejected async handler, and the rejection ends the process.
+  Wrap a route in `asyncRoute` unless its whole body is inside `try`.
+- Every charged request stays in `unfinishedCharges` until it answers or its result is saved.
+  `SIGTERM` waits up to 3 seconds for short requests, then refunds the rest and exits; a new
+  route that saves a result before answering must call `markWorkDelivered(req)` after the save.
+- Never close the shared Mongo client on a failed ping: that fails every other request.
+- Credit balances, defaults and the monthly cap must be whole numbers. Blank, `null` and text
+  values are 400, never 0 or a default. Changing shared search datasets
+  (`/tanimoto/v1/upload`, `DELETE /tanimoto/v1/datasets/:id`) is Pyxis staff only.
+- The public contact form `/api/send-email` must stay above the authenticated
+  `app.use('/api', …)` mount in `server/index.js`; below it signed-out visitors get 401.
+- `server/test/account-safety.test.mjs` covers these rules and runs inside
+  `bun --cwd=server run test:pyxis-admin`.

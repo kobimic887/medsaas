@@ -34,13 +34,13 @@ const conflict = (res) => res.status(409).json({ error: 'These details have chan
 function buildAccountOrdersFilter(user) {
   const userId = user._id.toString();
   const companyId = String(user.companyId || '');
-  const clauses = [
-    { username: user.username, companyId },
-    { userId },
-  ];
+  // Match by name only when the order names no account: a removed member's
+  // username can be reused by someone else.
+  const byName = { username: user.username, userId: { $in: ['', null] } };
+  const clauses = [{ ...byName, companyId }, { userId }];
   // Cover legacy accounts that placed orders before companyId was backfilled.
   if (companyId) {
-    clauses.push({ username: user.username, companyId: '' });
+    clauses.push({ ...byName, companyId: '' });
   }
   return { $or: clauses };
 }
@@ -176,7 +176,7 @@ export function createPyxisAdminRouter({
       for (const bucket of grouped) {
         const key = bucket._id || {};
         const matchesUserId = key.userId && key.userId === uid;
-        const matchesUsernameCompany = key.username === user.username && (String(key.companyId || '') === cid || String(key.companyId || '') === '');
+        const matchesUsernameCompany = !key.userId && key.username === user.username && (String(key.companyId || '') === cid || String(key.companyId || '') === '');
         if (!matchesUserId && !matchesUsernameCompany) continue;
         summary.totalOrders += bucket.totalOrders || 0;
         summary.paidOrders += bucket.paidOrders || 0;
@@ -240,7 +240,11 @@ export function createPyxisAdminRouter({
     const byUsername = new Map(userDocs.map((u) => [u.username, u]));
 
     for (const order of orderDocs) {
-      const matchedUser = (order.userId && byId.get(String(order.userId))) || byUsername.get(order.username) || null;
+      // Same rule as buildAccountOrdersFilter: never show one customer's order
+      // under another account that now has the same username.
+      const namesake = byUsername.get(order.username);
+      const sameCompany = !order.companyId || order.companyId === namesake?.companyId;
+      const matchedUser = (order.userId ? byId.get(String(order.userId)) : sameCompany && namesake) || null;
       const cid = matchedUser?.companyId || order.companyId || null;
       const company = cid ? companyMap.get(cid) || null : null;
       summaryByOrderId.set(String(order._id), {
@@ -533,7 +537,8 @@ export function createPyxisAdminRouter({
       if (!saved.username || (saved.userId && !isCanonicalObjectId(saved.userId))) {
         return res.status(409).json({ error: 'Order ownership cannot be verified.' });
       }
-      const owner = { username: saved.username, companyId: saved.companyId ?? '' };
+      // Orders from before companyId was backfilled carry none.
+      const owner = { username: saved.username, ...(saved.companyId && { companyId: saved.companyId }) };
       if (saved.userId) owner._id = new ObjectId(saved.userId);
       const user = await getUsers().findOne(owner, { projection: STAFF_USER_PROJECTION });
       if (!editableCustomer(req, res, user)) return;

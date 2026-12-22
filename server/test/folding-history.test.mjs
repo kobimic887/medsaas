@@ -61,7 +61,7 @@ const start = async (staging = true) => {
 const stop = async () => { if (child && child.exitCode === null) { const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited; } };
 const alice = { username: 'fold-alice', userId: 'alice-id', companyId: 'co-a' };
 const bob = { username: 'fold-bob', userId: 'bob-id', companyId: 'co-a' };
-const eve = { username: 'fold-eve', userId: 'alice-id', companyId: 'co-b' };
+const eve = { username: 'fold-eve', userId: 'eve-id', companyId: 'co-b' };
 const solo = { username: 'fold-solo', userId: 'solo-id' };
 const disabled = { username: 'fold-disabled', userId: 'disabled-id' };
 const call = (path = '', { user = alice, method = 'GET', body } = {}) => fetch(`${base}/api/folding-history${path}`, {
@@ -73,7 +73,7 @@ const payload = { name: 'Complex [A]', provider: 'openfold3-nvidia', request: { 
   structures: [{ name: 'model-1', format: 'pdb', text: coordinates, scores: { confidence_score: 0.9, complex_plddt_score: 85, ptm_score: 'invalid', unwanted: 'omit' } }, { name: 'model-2', format: 'mmcif', text: 'data_saved\n#\n' }] };
 try {
   await db.collection('companies').insertMany([{ companyId: 'co-a', slug: 'co-a', active: true }, { companyId: 'co-b', slug: 'co-b', active: true }]);
-  await db.collection('users').insertMany([alice, bob, eve, solo, disabled].map(user => ({ ...user, active: user !== disabled, simulationTokens: 7 })));
+  await db.collection('users').insertMany([alice, bob, eve, solo, disabled].map(({ userId, ...user }) => ({ ...user, _id: userId, active: userId !== disabled.userId, simulationTokens: 7 })));
   await start();
   assert.equal((await call('', { user: null })).status, 401);
   assert.deepEqual(await (await call('/status')).json(), { historyAvailable: true });

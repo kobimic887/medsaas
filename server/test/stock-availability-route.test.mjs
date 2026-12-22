@@ -52,7 +52,7 @@ try {
   mongo = new MongoClient(memory.getUri(dbName));
   await mongo.connect();
   const db = mongo.db(dbName);
-  await db.collection('users').insertOne({ ...user, active: true, verified: true, email: 'buyer@example.test', simulationTokens: 17 });
+  await db.collection('users').insertOne({ ...user, _id: user.userId, active: true, verified: true, email: 'buyer@example.test', simulationTokens: 17 });
   await db.collection('companies').insertOne({ companyId: user.companyId, active: true, name: 'Stock fixture' });
   const runtime = process.env.SERVER_RUNTIME || 'bun';
   const searchBase = `http://127.0.0.1:${search.address().port}`;

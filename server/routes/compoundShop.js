@@ -6,7 +6,7 @@ import { assertStockOffersAvailable } from '../utils/stockAvailability.js';
 import { MADE_TO_ORDER_SOURCES, PRICE_BOOK_VERSION, SHOP_CURRENCIES } from '../../shared/compoundPriceBook.js';
 import {
   CHECKOUT_SESSION_ID, COMPOUND_ORDER_ID, CompoundOrderError, SHIPPING_NOTE,
-  compoundOrderId, handleCompoundShopSession, manualOrderContacts, orderItem, orderOwner, publicCompoundOrder,
+  compoundOrderId, handleCompoundShopSession, manualOrderContacts, orderItem, orderOwner, orderReader, publicCompoundOrder,
 } from '../utils/compoundShopOrders.js';
 
 // Stripe SDK 18.3 ShippingAddressCollection.AllowedCountry, excluding its
@@ -188,7 +188,7 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
   router.get('/orders', async (req, res) => {
     try {
       const orders = await getOrders();
-      const rows = await orders.find(orderOwner(req.user)).sort({ createdAt: -1 }).limit(50).toArray();
+      const rows = await orders.find(orderReader(req.user)).sort({ createdAt: -1 }).limit(50).toArray();
       res.json({ orders: rows.map(publicCompoundOrder) });
     } catch (error) { sendError(res, error); }
   });
@@ -196,7 +196,7 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
     try {
       if (!COMPOUND_ORDER_ID.test(req.params.id)) throw new CompoundOrderError(400, 'SHOP_INVALID_REQUEST', 'Invalid order ID.');
       const orders = await getOrders();
-      const filter = { _id: req.params.id, ...orderOwner(req.user) };
+      const filter = { _id: req.params.id, ...orderReader(req.user) };
       let order = await orders.findOne(filter);
       if (!order) throw new CompoundOrderError(404, 'SHOP_ORDER_NOT_FOUND', 'Order not found.');
       const sessionId = req.query.session_id;

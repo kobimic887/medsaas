@@ -12,6 +12,7 @@ function matches(row, filter) {
   return Object.entries(filter).every(([key, value]) => {
     if (key === '$or') return value.some((entry) => matches(row, entry));
     if (value && typeof value === 'object' && '$ne' in value) return row[key] !== value.$ne;
+    if (value && typeof value === 'object' && '$in' in value) return value.$in.includes(row[key] ?? null);
     if (value && typeof value === 'object') return JSON.stringify(row[key]) === JSON.stringify(value);
     return value === null ? row[key] == null : row[key] === value;
   });

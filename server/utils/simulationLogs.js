@@ -19,8 +19,11 @@ export function buildTenantFilter(user) {
   }
 
   if (user?.username) {
-    clauses.push({ username: user.username });
-    clauses.push({ 'user.username': user.username });
+    // A username can be reused after its account is removed. A row stamped with
+    // another company never belongs to this user; unstamped rows are legacy.
+    const legacyOnly = user.companyId ? { companyId: null } : {};
+    clauses.push({ username: user.username, ...legacyOnly });
+    clauses.push({ 'user.username': user.username, ...legacyOnly });
   }
 
   if (clauses.length === 0) return {};
@@ -38,6 +41,9 @@ export const SIMULATION_LOG_INDEXES = [
   { companyId: 1, timestamp: -1 },
   { username: 1, timestamp: -1 },
   { 'user.username': 1, timestamp: -1 },
+  // The legacy branches of a company user ask for rows without a companyId.
+  { username: 1, companyId: 1, timestamp: -1 },
+  { 'user.username': 1, companyId: 1, timestamp: -1 },
   { companyId: 1, pdbid: 1, smiles: 1 },
   { simulationKey: 1 },
 ];

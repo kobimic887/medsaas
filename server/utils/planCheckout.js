@@ -7,7 +7,8 @@ export const PLAN_CATALOG = Object.freeze({
 
 export function getPlan(planName) {
   if (typeof planName !== 'string') return null;
-  return PLAN_CATALOG[planName.trim()] || null;
+  const key = planName.trim();
+  return Object.hasOwn(PLAN_CATALOG, key) ? PLAN_CATALOG[key] : null;
 }
 
 export function buildPlanCheckoutSessionParams({ appUrl, plan, user }) {

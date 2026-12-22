@@ -17,6 +17,12 @@ export function orderOwner(user) {
   return { username: String(user.username), companyId: String(user.companyId || '') };
 }
 
+// Orders carry the buyer's address. A later account with a reused username in the
+// same company must not read them. Orders without a userId predate the field.
+export function orderReader(user) {
+  return { ...orderOwner(user), userId: { $in: [String(user.userId || ''), '', null] } };
+}
+
 export function compoundOrderId(owner, key) {
   return `pc_${createHash('sha256').update(JSON.stringify([owner.username, owner.companyId, key])).digest('hex')}`;
 }
@@ -82,7 +88,7 @@ export async function handleCompoundShopSession(session, { orders, eventType } =
   }
   const order = await orders.findOne({ _id: metadata.orderId });
   if (!order) throw new CompoundOrderError(409, 'SHOP_ORDER_NOT_FOUND', 'Payment order was not found.');
-  if (order.orderMethod === 'manual' || metadata.username !== order.username || metadata.companyId !== order.companyId ||
+  if (order.orderMethod === 'manual' || metadata.username !== order.username || String(metadata.companyId || '') !== String(order.companyId || '') ||
       String(metadata.userId || '') !== String(order.userId || '') ||
       session.client_reference_id !== order._id ||
       (order.sessionId && order.sessionId !== session.id) ||
