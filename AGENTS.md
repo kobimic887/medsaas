@@ -63,9 +63,9 @@ at 41 KB it had lost the commands, release rules and skills table below.
   `server/routes/scientificServices.js`.
 - Dashboard URLs are older than their labels: Home is `/dashboard/simulation`, History is
   `/dashboard/controlpanel`, Scaffolding Hop is `/dashboard/link-fragments`. Keep the URLs.
-- Client builds write `.br`/`.gz` siblings for `assets/`, `ketcher/static/` and `3dmol/`;
+- Client builds write `.br`/`.gz` siblings for `assets/`, `ketcher/static/`, `3dmol/` and `molstar/`;
   `server/utils/precompressedAssets.js` serves them and marks hashed `assets/` and
-  `ketcher/static/` files immutable (including fonts and small chunks). Ship them with `client/dist`.
+  `ketcher/static/` files and versioned `molstar/<version>/` files immutable (including fonts and small chunks). Ship them with `client/dist`.
   `compression()` in `server/index.js` encodes other responses over 1 KB, structure downloads included.
 - Client routes: `client/src/routes.jsx`. Dashboard, Notifications and SAR Explorer are `hideFromMenu`
   (owner request); their routes stay for existing links. Use `API_CONFIG.buildApiUrl()` for `/api/*`

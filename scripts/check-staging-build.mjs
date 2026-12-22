@@ -97,6 +97,10 @@ for (const ext of ['js', 'wasm']) {
   check('RDKit ' + ext + ' is local, compressed and lazy', file && assets.includes(file + '.br')
     && assets.includes(file + '.gz') && allJs.includes('/staging/assets/' + file) && !homeFiles.has(file) && !historyFiles.has(file));
 }
+for (const file of ['molstar.js', 'molstar.css']) {
+  const viewerFile = path.join(OUT_DIR, 'molstar/5.11.0', file);
+  check('viewer ' + file + ' ships precompressed', ['', '.br', '.gz'].every((ext) => fs.existsSync(viewerFile + ext)));
+}
 check('staging namespace prefix present', allJs.includes('pxstg__'));
 check('folding history client present', allJs.includes('folding-history'));
 
@@ -133,7 +137,7 @@ for (const [i, store] of stores.entries()) {
 // Source-level guard: any app-authored literal for the in-app iframes/samples
 // must be routed through withAppBase() so it cannot escape the staging scope.
 const SRC = path.join(ROOT, 'client', 'src');
-const targets = ['/molstar/index.html', '/ketcher/index.html', '/folding-samples/'];
+const targets = ['/molstar/', '/ketcher/index.html', '/folding-samples/'];
 const offenders = [];
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

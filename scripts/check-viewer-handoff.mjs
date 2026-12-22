@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -8,6 +9,9 @@ const simulation = readFileSync(path.join(root, 'client/src/pages/dashboard/simu
 const storage = readFileSync(path.join(root, 'client/src/utils/viewerStorage.js'), 'utf8');
 const frame = readFileSync(path.join(root, 'client/public/molstar/index.html'), 'utf8');
 const server = readFileSync(path.join(root, 'server/index.js'), 'utf8');
+const viewerDir = path.join(root, 'client/public/molstar');
+const viewerFiles = [...frame.matchAll(/(?:src|href)="([^"]+)"\s+integrity="([^"]+)"/g)]
+  .map(([, url, integrity]) => ({ url, integrity }));
 
 const memory = new Map();
 const sessionMemory = new Map();
@@ -148,8 +152,18 @@ const checks = [
       && !parent.includes('sdfText: resultText')],
   ['legacy unimplemented clear command is absent', !parent.includes('clearSdfStructure')],
   ['parent no longer reaches into iframe with eval', !parent.includes('.contentWindow.eval(')],
-  ['Molstar CDN release is pinned', frame.includes('molstar@5.11.0') && !frame.includes('molstar@latest')],
-  ['Molstar assets carry integrity metadata', (frame.match(/integrity="sha384-/g) || []).length === 2],
+  ['viewer loads its script and stylesheet from its own versioned folder', viewerFiles.length === 2
+    && viewerFiles.every(({ url }) => /^\d+\.\d+\.\d+\/molstar\.(?:js|css)$/.test(url))
+    && !/(?:src|href)="(?:https?:)?\//.test(frame)],
+  ['served viewer files match the integrity values and keep their license', viewerFiles.every(({ url, integrity }) =>
+    `sha384-${createHash('sha384').update(readFileSync(path.join(viewerDir, url))).digest('base64')}` === integrity
+      && existsSync(path.join(viewerDir, path.dirname(url), 'LICENSE')))],
+  ['docking prefetches exactly the files the viewer page loads, and only while a request runs',
+    viewerFiles.every(({ url }) => simulation.includes(`'/molstar/${url}'`))
+      && (simulation.match(/'\/molstar\/\d[^']*'/g) || []).length === viewerFiles.length
+      && (simulation.match(/prefetchViewer\(\)/g) || []).length === 1
+      && simulation.includes('if (dockingInFlight) prefetchViewer();')
+      && simulation.includes('const dockingInFlight = simLoading || diffDockLoading;')],
   ['desktop Safari disables broken impostor shaders without changing touch devices',
     frame.includes('installDesktopSafariMeshFallback();')
       && frame.includes('tryUseImpostor: false')
