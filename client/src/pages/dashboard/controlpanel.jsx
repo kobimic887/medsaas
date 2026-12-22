@@ -29,9 +29,9 @@ const TEXT_SMALL_MONO = "block antialiased text-sm font-light leading-normal tex
 const BUTTON_BASE =
   "align-middle select-none font-sans font-bold text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none rounded-lg";
 const BUTTON_FILLED_BLUE =
-  "bg-blue-500 text-white shadow-md shadow-blue-500/20 hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none";
+  "bg-blue-700 text-white shadow-md shadow-blue-500/20 hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none";
 const BUTTON_OUTLINED_BLUE =
-  "border border-blue-500 text-blue-500 hover:opacity-75 focus:ring focus:ring-blue-200 active:opacity-[0.85]";
+  "border border-blue-700 text-blue-700 hover:opacity-75 focus:ring focus:ring-blue-200 active:opacity-[0.85]";
 const BUTTON_OUTLINED_GRAY =
   "border border-gray-900 text-gray-900 hover:opacity-75 focus:ring focus:ring-gray-300 active:opacity-[0.85]";
 const STATUS_CHIP_GRADIENTS = {
@@ -41,8 +41,8 @@ const STATUS_CHIP_GRADIENTS = {
   gray: "from-gray-900 to-gray-800",
 };
 const ALERT_TONES = {
-  red: "bg-red-500",
-  blue: "bg-blue-500",
+  red: "bg-red-700",
+  blue: "bg-blue-700",
 };
 
 const HISTORY_SECTIONS = {
@@ -609,7 +609,7 @@ export function ControlPanel() {
                   <button
                     type="button"
                     onClick={() => navigate('/dashboard/simulation')}
-                    className="text-blue-600 underline transition-colors hover:text-blue-800 hover:no-underline dark:text-brand-300 dark:hover:text-brand-200"
+                    className="text-blue-700 underline transition-colors hover:text-blue-800 hover:no-underline dark:text-brand-300 dark:hover:text-brand-200"
                   >
                     Run a new simulation
                   </button>
@@ -687,7 +687,7 @@ export function ControlPanel() {
                         style={index === 1 ? { width: '60px', minWidth: '60px', maxWidth: '60px', padding: '12px 4px' } : {}}
                         title={el === "ADMET" ? "ADMET-AI is a simple, fast, and accurate web interface for predicting the Absorption, Distribution, Metabolism, Excretion, and Toxicity (ADMET) properties of molecules using machine learning models" : ""}
                       >
-                        <p className="block antialiased font-sans text-[12px] font-medium uppercase text-blue-gray-400 dark:text-slate-500">
+                        <p className="block antialiased font-sans text-[12px] font-medium uppercase text-blue-gray-600 dark:text-slate-300">
                           {el}
                         </p>
                       </th>
@@ -779,7 +779,7 @@ export function ControlPanel() {
                                   {hasAdmetData(log) ? (
                                     <CheckIcon className="h-3 w-3 text-green-600" />
                                   ) : (
-                                    <span className="text-red-500 font-bold text-xs">O</span>
+                                    <span className="text-red-700 font-bold text-xs dark:text-red-300">O</span>
                                   )}
                                   ADMET
                                 </>

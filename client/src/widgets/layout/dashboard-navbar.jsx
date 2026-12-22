@@ -514,7 +514,7 @@ export function DashboardNavbar() {
                     <p className="m-0 block font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased dark:text-slate-300">
                       Total Amount: {cartItems.reduce((sum, item) => sum + (item.amountMg || item.amount || 0) * (item.quantity || 1), 0)}mg
                     </p>
-                    <p className="m-0 block font-sans text-lg font-bold leading-normal text-brand-500 antialiased">
+                    <p className="m-0 block font-sans text-lg font-bold leading-normal text-brand-700 antialiased dark:text-brand-300">
                       Total: {shopMoney(Math.round(cartTotal * 100), shopCurrency())}
                     </p>
                   </div>
@@ -537,7 +537,7 @@ export function DashboardNavbar() {
                             <span className="block font-sans text-xs font-normal leading-normal text-blue-gray-900 antialiased dark:text-slate-300">
                               {item.amountMg || item.amount} mg × {item.quantity || 1}
                             </span>
-                            <span className="block font-sans text-xs font-bold leading-normal text-brand-500 antialiased">
+                            <span className="block font-sans text-xs font-bold leading-normal text-brand-700 antialiased dark:text-brand-300">
                               {isOwnedCartItem(item) ? shopMoney(shopUnitCents(item) * item.quantity, shopCurrency()) : 'Unavailable legacy item'}
                             </span>
                           </div>
@@ -588,7 +588,7 @@ export function DashboardNavbar() {
                         navigate('/dashboard/review-order');
                       }}
                       disabled={cartAction !== null || shopConfig?.enabled === false || cartItems.some((item) => !isOwnedCartItem(item))}
-                      className="block w-full select-none rounded-lg bg-blue-500 px-4 py-2 text-center font-sans text-xs font-bold uppercase text-white shadow-md shadow-blue-500/20 transition-all hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 active:opacity-[0.85] active:shadow-none disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none"
+                      className="block w-full select-none rounded-lg bg-blue-700 px-4 py-2 text-center font-sans text-xs font-bold uppercase text-white shadow-md shadow-blue-500/20 transition-all hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 active:opacity-[0.85] active:shadow-none disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none"
                     >
                       Review order
                     </button>
@@ -596,7 +596,7 @@ export function DashboardNavbar() {
                       type="button"
                       onClick={handleSendEnquiry}
                       disabled={cartAction !== null}
-                      className="block w-full select-none rounded-lg bg-brand-500 px-4 py-2 text-center font-sans text-xs font-bold uppercase text-white shadow-md shadow-brand-500/20 transition-all hover:shadow-lg hover:shadow-brand-500/40 focus:opacity-[0.85] focus:shadow-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 active:opacity-[0.85] active:shadow-none disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none"
+                      className="block w-full select-none rounded-lg bg-brand-700 px-4 py-2 text-center font-sans text-xs font-bold uppercase text-white shadow-md shadow-brand-500/20 transition-all hover:shadow-lg hover:shadow-brand-500/40 focus:opacity-[0.85] focus:shadow-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 active:opacity-[0.85] active:shadow-none disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none"
                     >
                       {cartAction === "enquiry" ? "Sending enquiry…" : "Send Enquiry"}
                     </button>

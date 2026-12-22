@@ -24,7 +24,7 @@ import { DANGER, DemoStorageNotice, INPUT, LABEL, NameAndNote, PRIMARY, ProjectS
 const LINKS_MAX = 50;
 const ERROR_TEXT = 'text-sm text-red-700 dark:text-red-300';
 const MUTED = 'text-xs text-slate-500 dark:text-slate-300';
-const TEXT_BUTTON = 'rounded text-sm font-semibold text-brand-600 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50 dark:text-brand-200';
+const TEXT_BUTTON = 'rounded text-sm font-semibold text-brand-700 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50 dark:text-brand-200';
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const date = (value) => {
   const parsed = new Date(value);
@@ -35,7 +35,7 @@ const focusSoon = (id) => window.requestAnimationFrame(() => document.getElement
 // The server only accepts https and /dashboard/ links; check again before
 // rendering an href so stored data can never become a script URL.
 function ProjectLink({ link }) {
-  const className = 'break-all text-brand-600 underline dark:text-brand-200';
+  const className = 'break-all text-brand-700 underline dark:text-brand-200';
   if (link.url.startsWith('/dashboard/')) return <Link to={link.url} className={className}>{link.label}</Link>;
   if (/^https:\/\//i.test(link.url)) return <a href={link.url} target="_blank" rel="noopener noreferrer" className={className}>{link.label}<span className="sr-only"> (opens in a new tab)</span></a>;
   return <span className="break-all">{link.label}</span>;

@@ -314,6 +314,16 @@ const inertFor = new Function('sidenavDocked', 'openSidenav', `return ${sidenav.
 checks.push(['only a closed, undocked sidebar leaves the tab order',
   inertFor(false, false) === '' && inertFor(false, true) === undefined
   && inertFor(true, true) === undefined && inertFor(true, false) === undefined]);
+// Default brand 500/600 and Material blue 500/600 are below 4.5:1 with white, either way round.
+const faintClasses = ['widgets/layout/dashboard-navbar', 'widgets/layout/main-navbar', 'layouts/dashboard', 'components/workspace/WorkspacePanel',
+  'components/SearchHistory', 'components/LinkFragmentHistory', 'pages/dashboard/controlpanel', 'pages/main/about-us', 'pages/main/contact-us',
+  'pages/main/insights', 'pages/main/paidplansdescription', 'pages/main/services'].flatMap((name) =>
+  [...read(`client/src/${name}.jsx`).matchAll(/"[^"\n]*"|'[^'\n]*'/g)].map(([text]) => ` ${text.slice(1, -1)} `)
+    .filter((text) => (/\stext-white\s/.test(text) && /\sbg-(?:brand|blue)-[56]00\s/.test(text)) || (/\stext-brand-[56]00\s/.test(text) && !/\sh-\d/.test(text)))
+    .map((text) => `${name}:${text}`));
+if (faintClasses.length) console.error('faint text:', faintClasses);
+checks.push(['History, top bar and public buttons and links use readable colour steps', faintClasses.length === 0
+  && /html\.dark \.text-white\.dark\\:text-slate-950 \{\s*color: #03120f !important;/.test(read('client/src/tailwind.css'))]);
 checks.push(['Tab stays inside the open sidebar drawer',
   sidenav.includes('if (event.key === "Tab") {') && sidenav.includes('!aside.contains(document.activeElement)')]);
 checks.push(['sidebar drawer takes focus, closes on Escape and returns focus to the menu button',

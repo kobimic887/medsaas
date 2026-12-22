@@ -40,7 +40,7 @@ class DashboardErrorBoundary extends React.Component {
         </p>
         <button
           type="button"
-          className="mt-4 rounded-md bg-brand-500 px-4 py-2 text-sm font-medium text-white"
+          className="mt-4 rounded-md bg-brand-700 px-4 py-2 text-sm font-medium text-white"
           onClick={() => window.location.reload()}
         >
           Reload page

@@ -52,7 +52,7 @@ export function LinkFragmentHistory() {
         <h2 id="linker-history-heading" className="text-lg font-semibold text-blue-gray-900 dark:text-white">Linker searches</h2>
         <div className="flex gap-4 text-sm font-semibold">
           <button type="button" onClick={refresh} disabled={loading} className="underline disabled:opacity-50">{loading && jobs.length ? 'Refreshing…' : 'Refresh searches'}</button>
-          <Link to="/dashboard/link-fragments" className="text-brand-600 underline dark:text-brand-200">New linker search</Link>
+          <Link to="/dashboard/link-fragments" className="text-brand-700 underline dark:text-brand-200">New linker search</Link>
         </div>
       </div>
       <p className="mt-1 text-xs text-slate-500 dark:text-slate-300">Automatically saved for up to 30 days.</p>
@@ -61,7 +61,7 @@ export function LinkFragmentHistory() {
       {(jobs.length > 0 || (!loading && !error)) && (
         <>
           {jobs.length > 0 && <fieldset className="mt-4 flex flex-wrap gap-2" aria-label="Filter linker searches">
-            {[['all', 'All'], ['active', 'Running'], ['complete', 'Complete'], ['partial', 'Stopped / partial']].map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={`rounded-full border px-3 py-1 text-xs ${filter === value ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 text-slate-700 dark:border-slate-600 dark:text-slate-200'}`}>{label}</button>)}
+            {[['all', 'All'], ['active', 'Running'], ['complete', 'Complete'], ['partial', 'Stopped / partial']].map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={`rounded-full border px-3 py-1 text-xs ${filter === value ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 text-slate-700 dark:border-slate-600 dark:text-slate-200'}`}>{label}</button>)}
           </fieldset>}
           {shown.length ? <ul className="mt-3 divide-y divide-slate-200 dark:divide-slate-700">
             {shown.map(job => <li key={job.id}>
