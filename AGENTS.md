@@ -135,7 +135,7 @@ bun run test:sar-explorer   # SAR Explorer download page: links, platform guess,
 bun run test:stock-availability # offline CompChem stock availability snapshot: vial sums, guards, reruns
 bun run test:macrocycle-index # macrocycle index contract: RDKit parity, format-1/2, count stream
 bun run test:count-morgan    # count-Morgan support parity vs RDKit + count Tanimoto/Dice math
-bun --cwd=server run test:diffdock # explicit ID vs short SMILES, single input, fixture refunds
+bun --cwd=server run test:diffdock # explicit ID vs short SMILES, single input, monthly rollover races, fixture refunds
 bun --cwd=server run test:request-path # real server: compression, per-request DB reads, saved-run payloads, indexes
 bun --cwd=server run test:folding-history # normal-app history, large compressed saves, privacy and restart durability
 bun --cwd=server run test:compound-searches # Home search history: uniqueness, ownership, 400/503

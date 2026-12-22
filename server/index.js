@@ -1641,7 +1641,12 @@ async function getCompanyRecord(companyId, { includeBlobs = false } = {}) {
 
   if (Object.keys(patch).length > 0) {
     patch.updatedAt = new Date();
-    await companiesCollection.updateOne({ _id: company._id }, { $set: patch });
+    // A concurrent first request may already have rolled the month over
+    // and reserved a run. Never overwrite its counter with our stale zero.
+    const filter = { _id: company._id };
+    if (patch.monthlyUsage) filter['monthlyUsage.monthKey'] = { $eq: company.monthlyUsage?.monthKey ?? null };
+    const result = await companiesCollection.updateOne(filter, { $set: patch });
+    if (patch.monthlyUsage && !result.matchedCount) return getCompanyRecord(companyId, { includeBlobs });
     company = { ...company, ...patch };
   }
 

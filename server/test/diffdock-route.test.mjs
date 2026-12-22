@@ -55,6 +55,22 @@ const loaded = await loadCompany('company');
 assert.deepEqual(savedCompanyPatch.ligandServiceConfig, {});
 assert.equal(loaded.ligandServiceConfig.dockingApiUrl, 'http://127.0.0.1:18000/docking');
 
+// Another request rolls over and reserves a run between this read and write.
+for (const prior of [undefined, 'previous']) {
+  let reads = 0;
+  const loadRacing = new Function('companiesCollection', 'toObjectIdSafe', 'normalizeUsagePolicy', 'normalizeMonthlyUsage', 'normalizeLigandServiceConfig', 'normalizeBrandPalette', companySource + '; return getCompanyRecord;')({
+    async findOne() {
+      const monthlyUsage = ++reads === 1 ? (prior ? { monthKey: prior } : undefined) : { monthKey: 'current', simulationsRun: 1 };
+      return { ...company, ligandServiceConfig: {}, monthlyUsage };
+    },
+    async updateOne(filter) {
+      assert.deepEqual(filter['monthlyUsage.monthKey'], { $eq: prior ?? null });
+      return { matchedCount: 0 };
+    },
+  }, () => null, x => x, x => x.monthKey === 'current' ? x : { monthKey: 'current', simulationsRun: 0 }, x => x, x => x);
+  assert.equal((await loadRacing('company')).monthlyUsage.simulationsRun, 1);
+}
+
 const creditSource = source.slice(source.indexOf('async function chargeSimulationToken('), source.indexOf('\nfunction secretsEqual('));
 const start = source.indexOf('// Supplier catalog retirement does not disable the owner-authorized scientific providers.');
 const routeSource = source.slice(start, source.indexOf('\n/**\n * @swagger\n * /api/diffdock/generate_file:', start));

@@ -106,6 +106,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
 - `/api/simulation` runs one identical dock (company, PDB ID, SMILES) at a time per process, so
   a double submit waits and gets the saved result without a second charge. The company's
   monthly run is reserved before docking (`reserveCompanyRun`) and released on failure.
+  Reset monthly usage only if the stored month still matches the original read.
+  A late reset can otherwise erase a simultaneous reservation. Reload on conflict.
   Look up the saved result before checking the cap: reopening a finished dock is free at the cap.
 
 ### Local structure rendering

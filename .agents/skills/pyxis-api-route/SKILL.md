@@ -48,6 +48,9 @@ Never return same-origin **401** for authorization or upstream credential failur
 
 ## Credits
 
+Keep monthly rollover conditional on the month read by `getCompanyRecord`.
+Reload after a lost race so a late reset cannot erase a reserved run.
+
 1. Grant tokens **only** from the verified Stripe webhook (metadata username +
    credits). Never trust the client to increment `simulationTokens`.
 2. Metered science routes: charge with `consumeSimulationToken(feature)` or
