@@ -13,6 +13,8 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { PyxisAdminManualOrder } from "@/components/PyxisAdminManualOrder";
+import { PyxisAdminOrdersQueue } from "@/components/PyxisAdminOrdersQueue";
+import { formatDateTime, formatMg, PAYMENT_TONE_CLASSES } from "@/components/pyxisAdminOrderDisplay";
 import { PyxisAdminCustomerProfile, PyxisAdminOrderAddresses } from "@/components/PyxisAdminAddressEditors";
 import { useAuth } from "@/context/auth";
 import { usePyxisAdmin } from "@/context/pyxisAdmin";
@@ -25,6 +27,7 @@ import {
   formatPaymentStatus,
   getAccountStatusProtectionReason,
   getFulfillmentBlockReason,
+  accountFromOrder,
   getPyxisAdminAccount,
   isAdminAccessRevokedError,
   isSelfAccount,
@@ -44,30 +47,9 @@ const EMPTY_PAGINATION = Object.freeze({
   hasPrevPage: false,
 });
 
-const PAYMENT_TONE_CLASSES = Object.freeze({
-  emerald: "border-green-200 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-900/50 dark:text-green-200",
-  sky: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-900/50 dark:text-blue-200",
-  amber: "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-900/50 dark:text-amber-200",
-  rose: "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-900/50 dark:text-red-200",
-  violet: "border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-500/30 dark:bg-purple-900/50 dark:text-purple-200",
-  slate: "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200",
-});
-
-function formatDateTime(value) {
-  if (!value) return "Not recorded";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Not recorded";
-  return date.toLocaleString();
-}
-
 function formatCredits(value) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
   return Number(value).toLocaleString();
-}
-
-function formatMg(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
-  return `${Number(value).toLocaleString()} mg`;
 }
 
 function displayAccountName(account) {
@@ -266,8 +248,10 @@ function AdminOrderCard({ order, account, isSaving, error, onToggleFulfillment, 
 
   return (
     <article
+      id={`pyxis-order-${order.orderId}`}
+      tabIndex={-1}
       aria-label={`Order ${order.orderId}`}
-      className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900/90"
+      className="scroll-mt-24 space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-slate-800 dark:bg-slate-900/90"
     >
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
         <div className="min-w-0 flex-1">
@@ -460,6 +444,9 @@ export function PyxisAdmin() {
     markDenied,
   } = usePyxisAdmin();
 
+  const [view, setView] = useState("accounts"); // 'accounts' | 'orders'
+  const [targetOrderId, setTargetOrderId] = useState(""); // order opened from the queue
+
   const [searchInput, setSearchInput] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all"); // 'all' | 'active' | 'disabled'
@@ -505,6 +492,7 @@ export function PyxisAdmin() {
   const fulfillmentControllersRef = useRef(new Map());
   const fulfillmentSeqRef = useRef(new Map());
   const statusActionButtonRef = useRef(null);
+  const shownTargetRef = useRef("");
 
   currentAccountKeyRef.current = accountKey;
   selectedAccountIdRef.current = selectedAccountId;
@@ -533,6 +521,8 @@ export function PyxisAdmin() {
   // logout, or revocation of Pyxis Admin access.
   useEffect(() => {
     abortAllRequests();
+    setView("accounts");
+    setTargetOrderId("");
     setAccounts([]);
     setPagination(EMPTY_PAGINATION);
     setAccountsLoading(false);
@@ -761,6 +751,7 @@ export function PyxisAdmin() {
   const handleSelectAccount = (account) => {
     if (!account?.id) return;
     setActionBanner(null);
+    setTargetOrderId("");
     setOrdersFilter("all");
     if (account.id === selectedAccountId) {
       setDetailReloadNonce((value) => value + 1);
@@ -774,6 +765,24 @@ export function PyxisAdmin() {
     setSelectedAccountId(account.id);
     setSelectedAccount(account);
   };
+
+  const handleOpenQueuedOrder = (order) => {
+    handleSelectAccount(accountFromOrder(order));
+    setOrdersPage(1);
+    shownTargetRef.current = "";
+    setTargetOrderId(order.orderId);
+    setView("accounts");
+  };
+
+  // Bring the order opened from the queue into view once its account has loaded.
+  useEffect(() => {
+    if (!targetOrderId || detailLoading || shownTargetRef.current === targetOrderId) return;
+    const card = document.getElementById(`pyxis-order-${targetOrderId}`);
+    if (!card || !orders.some((order) => order.orderId === targetOrderId)) return;
+    shownTargetRef.current = targetOrderId;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "start" });
+  }, [targetOrderId, detailLoading, orders]);
 
   const handleOpenStatusConfirmation = () => {
     if (!activeAccount || statusProtectionReason) return;
@@ -1124,6 +1133,29 @@ export function PyxisAdmin() {
           <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
             Review customer accounts, business profiles, and credit balances, perform audited enable/disable updates, and track compound order fulfillment.
           </p>
+          <nav
+            aria-label="Pyxis Admin views"
+            className="mt-4 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-950"
+          >
+            {[
+              { key: "accounts", label: "Accounts" },
+              { key: "orders", label: "Orders" },
+            ].map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                aria-pressed={view === option.key}
+                onClick={() => setView(option.key)}
+                className={`rounded-md px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                  view === option.key
+                    ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </nav>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1147,7 +1179,19 @@ export function PyxisAdmin() {
         </div>
       </header>
 
-      {/* Master-detail responsive workspace */}
+      {/* The key drops all queue data in the same render as an account switch; losing
+          access unmounts this whole screen. */}
+      <PyxisAdminOrdersQueue
+        key={accountKey}
+        active={view === "orders"}
+        accountKey={accountKey}
+        reloadNonce={listReloadNonce}
+        onOpenOrder={handleOpenQueuedOrder}
+        onAccessRevoked={markDenied}
+      />
+
+      {/* Master-detail responsive workspace. Hidden, not unmounted, so open edits survive a look at the queue. */}
+      <div hidden={view !== "accounts"}>
       <div className="grid gap-6 lg:grid-cols-[minmax(320px,400px)_1fr] lg:items-start">
         {/* Accounts directory panel */}
         <section
@@ -1713,6 +1757,13 @@ export function PyxisAdmin() {
                   }}
                 />
 
+                {targetOrderId && !detailLoading && orders.length > 0
+                  && !orders.some((order) => order.orderId === targetOrderId) && (
+                  <p role="status" className="m-0 break-all text-sm text-amber-900 dark:text-amber-200">
+                    Order {targetOrderId} is not on this page. Use Previous or Next orders to find it.
+                  </p>
+                )}
+
                 {!detailLoading && !detailError && orders.length === 0 && (
                   <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
                     No compound orders recorded for this account.
@@ -1767,6 +1818,7 @@ export function PyxisAdmin() {
             </>
           )}
         </section>
+      </div>
       </div>
 
       {confirmState && (

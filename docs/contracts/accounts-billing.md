@@ -31,6 +31,12 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   `/api/pyxis-admin/status` says so. Key its access check on `accountIdentityOf`,
   never the user object: token validation replaces that object and a re-check
   wipes the open screen. Run `bun run test:pyxis-admin` (uses the server serializers).
+  Its Orders view (`client/src/components/PyxisAdminOrdersQueue.jsx`) lists orders of
+  all customers and is read-only: fulfillment and address edits stay on the account's
+  order card, the single write path. Card checkouts are stored as pending before
+  payment, so rows with `awaiting_payment`, `payment_failed` or `expired` must stay
+  marked "Not paid". The queue is keyed on the account identity and unmounts on 403,
+  which is what clears customer data; do not lift its orders into the page.
 - Company Admin (`client/src/pages/dashboard/company-admin.jsx`) reloads all members
   and settings after every save. Merge that reload through
   `client/src/utils/companyAdminDrafts.js`: it keeps fields still being edited and
