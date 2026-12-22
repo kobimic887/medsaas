@@ -451,8 +451,8 @@ export function DashboardNavbar() {
             <MagnifyingGlassIcon className="h-5 w-5 shrink-0 text-blue-gray-500 dark:text-slate-300 sm:h-4 sm:w-4 sm:text-slate-400 dark:sm:text-slate-400" aria-hidden="true" />
             <span className="hidden sm:inline lg:min-w-[7.5rem]">Search…</span>
             <kbd className="hidden rounded border border-slate-200 bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-slate-500 shadow-sm sm:inline-block dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
-              {/* ⌘ is outside Roboto's Latin files. In the system font it no longer
-                  makes every dashboard load fetch the 21 KB symbols file. */}
+              {/* ⌘ is outside Roboto's Latin files. In the page font it would make
+                  the browser fetch the 21 KB symbols file just for this hint. */}
               <span style={{ fontFamily: "system-ui, sans-serif" }}>{shortcutLabel}</span>
             </kbd>
           </button>
