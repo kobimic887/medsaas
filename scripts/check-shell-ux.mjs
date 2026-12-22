@@ -40,6 +40,7 @@ import { documentTitleFor, pageTitleFor } from '../client/src/utils/pageTitles.j
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { routeScrollTarget } from '../client/src/utils/settleScroll.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relativePath) => readFileSync(path.join(root, relativePath), 'utf8');
@@ -266,6 +267,19 @@ checks.push(['returning activates the retained Home workspace', visit('/dashboar
 checks.push(['a new authenticated layout starts with no previous Home instance', !visit('/dashboard/controlpanel', {}).retained]);
 checks.push(['Home uses a stable boundary outside the pathname-keyed routes', dashboard.includes('<div hidden={!homeActive} inert={homeActive ? undefined : \'\'}>') && dashboard.includes('React.cloneElement(homeRoute.element, { active: homeActive })') && dashboard.includes('pages.filter(({ path }) => path !== \'/simulation\' && path !== \'/link-fragments\')')]);
 checks.push(['Scaffolding Hop keeps a single visited workspace across dashboard navigation', dashboard.includes('React.cloneElement(linkerRoute.element, { active: linkerActive })') && dashboard.includes('<div hidden={!linkerActive} inert={linkerActive ? undefined : \'\'}>') && dashboard.includes('<Route path="link-fragments" element={null} />')]);
+
+checks.push(['the top bar stays on screen: no scroll container between it and the page',
+  /id="dashboard-layout" className="[^"]*\boverflow-x-clip\b/.test(dashboard) && !/className="[^"]*overflow-(x-)?hidden/.test(dashboard)
+    && dashboard.includes('<header id="top-header" className="sticky top-0')]);
+checks.push(['a new page opens at its top and Back returns to the old position',
+  routeScrollTarget({ samePage: false, navigationType: 'PUSH', saved: 900 }) === 0
+    && routeScrollTarget({ samePage: false, navigationType: 'REPLACE' }) === 0
+    && routeScrollTarget({ samePage: false, navigationType: 'POP', saved: 900 }) === 900
+    && routeScrollTarget({ samePage: false, navigationType: 'POP' }) === 0
+    && dashboard.includes('useRouteScroll();') && mainpage.includes('useRouteScroll();')]);
+checks.push(['filters, focus links and #sections never jump the page to the top',
+  routeScrollTarget({ samePage: true, navigationType: 'PUSH', saved: 5 }) === null
+    && routeScrollTarget({ samePage: false, navigationType: 'PUSH', hash: '#linker-history' }) === null]);
 
 // The sidebar controller and the 2xl: dock classes must switch at one width;
 // withMT's 1320px 2xl left 1320–1535px screens with the sidebar over Home.

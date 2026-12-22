@@ -6,11 +6,13 @@ import { RouteFallback } from "@/widgets/layout/route-fallback";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { useRouteScroll } from "@/hooks/useRouteScroll";
 import routes from "@/routes";
 
 export function MainPage() {
   const { pathname } = useLocation();
   useDocumentTitle(pathname);
+  useRouteScroll();
   const isLandingPage = pathname.includes("/mainHome");
 
   return (

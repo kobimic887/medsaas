@@ -9,6 +9,7 @@ import { useMaterialTailwindController, MaterialTailwindControllerProvider } fro
 import { useAuth } from "@/context/auth";
 import { PyxisAdminProvider } from "@/context/pyxisAdmin";
 import { useBranding } from "@/hooks/useBranding";
+import { useRouteScroll } from "@/hooks/useRouteScroll";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";
 
@@ -63,6 +64,7 @@ function DashboardRouteBoundary({ children, path }) {
 // context without forcing the dashboard shell to bundle @material-tailwind/react.
 // DashboardShell consumes the controller, so it has to sit *below* the provider.
 export function Dashboard() {
+  useRouteScroll();
   return (
     <MaterialTailwindControllerProvider>
       <PyxisAdminProvider>
@@ -96,8 +98,10 @@ function DashboardShell() {
   // it is only the wordmark that stops varying.
   const { platformName, logo } = useBranding();
 
+  // overflow-x-clip, not -hidden: hidden turns this box into a scroll container,
+  // and the sticky header below then scrolls away with the page.
   return (
-    <div id="dashboard-layout" className="flex min-h-screen overflow-x-hidden bg-blue-gray-50/50 text-blue-gray-900 dark:bg-slate-950 dark:text-slate-100">
+    <div id="dashboard-layout" className="flex min-h-screen overflow-x-clip bg-blue-gray-50/50 text-blue-gray-900 dark:bg-slate-950 dark:text-slate-100">
       <SkipLink />
       {/* Left Sidebar Navigation */}
       <div id="sidebar-container" className="relative">
