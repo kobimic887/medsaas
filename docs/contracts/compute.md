@@ -10,6 +10,11 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   Never enqueue work on refresh. Ship `server/utils/dockingArtifacts.js` with
   the server and demo router. Ligand identifiers are case-sensitive and viewer
   results must keep the submitted receptor even when the form changes.
+- `simulation_logs` needs an index for every ownership branch of `buildTenantFilter`;
+  one missing branch scans the whole collection. Keep `SIMULATION_LOG_INDEXES` in
+  `server/utils/simulationLogs.js` in step with it and ship it with `server/index.js`.
+  Startup creates them additively and continues if one fails. Database reads of saved
+  runs must project the fields they need, since each run holds a full receptor.
 - Folding and molecule generation stay hosted NVIDIA services. DiffDock replacement is
   OSS DiffDock — do not re-propose NVIDIA NIM / AI Enterprise for DiffDock.
 - Compute cutovers retain a measured, supported service endpoint for rollback;

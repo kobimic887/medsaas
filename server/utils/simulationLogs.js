@@ -29,6 +29,20 @@ export function buildTenantFilter(user) {
 }
 
 /**
+ * One index per buildTenantFilter branch: a single unindexed `$or` branch makes
+ * Mongo scan the whole collection, and each document carries a full receptor.
+ * History sorts by timestamp; the repeat-docking lookup adds pdbid and smiles;
+ * downloads and ADMET look up one run by its key.
+ */
+export const SIMULATION_LOG_INDEXES = [
+  { companyId: 1, timestamp: -1 },
+  { username: 1, timestamp: -1 },
+  { 'user.username': 1, timestamp: -1 },
+  { companyId: 1, pdbid: 1, smiles: 1 },
+  { simulationKey: 1 },
+];
+
+/**
  * Fields written on insert so both stack shapes can find the row.
  * Only stores `user.username` — never the full JWT (security finding #5).
  */

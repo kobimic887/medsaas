@@ -103,6 +103,7 @@ import {
   serializeCompanyBranding
 } from './utils/companyBranding.js';
 import {
+  SIMULATION_LOG_INDEXES,
   buildSimulationLogOwnership,
   buildTenantFilter,
 } from './utils/simulationLogs.js';
@@ -1323,6 +1324,9 @@ async function initializeDatabase() {
       () => compoundOrdersCollection.createIndex({ username: 1, companyId: 1, createdAt: -1 }),
       () => compoundOrdersCollection.createIndex({ userId: 1, createdAt: -1 }),
       () => compoundOrdersCollection.createIndex({ createdAt: -1 }),
+      // Also dropped by the August merge b0ea769. Atlas may still hold some of them,
+      // possibly under another name; that refusal is caught below like any other.
+      ...SIMULATION_LOG_INDEXES.map((key) => () => client.db().collection('simulation_logs').createIndex(key)),
     ];
     for (const ensureIndex of indexTasks) {
       try {

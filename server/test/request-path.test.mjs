@@ -1,7 +1,8 @@
 // What the real server sends and reads for ordinary authenticated requests:
-// compressed responses, no database work beyond the user and company checks, and
-// only the part of a saved run that was asked for. Boots index.js against an in-memory MongoDB, because
-// the August merge b0ea769 silently dropped this wiring and no unit test noticed.
+// compressed responses, no database work beyond the user and company checks, only
+// the part of a saved run that was asked for, and the simulation_logs indexes.
+// Boots index.js against an in-memory MongoDB, because the August merge b0ea769
+// silently dropped this wiring and no unit test noticed.
 //
 // Run: SERVER_RUNTIME=bun bun test/request-path.test.mjs
 
@@ -18,6 +19,7 @@ import { brotliCompressSync, brotliDecompressSync, gunzipSync } from 'node:zlib'
 import jwt from 'jsonwebtoken';
 import { MongoClient } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { SIMULATION_LOG_INDEXES } from '../utils/simulationLogs.js';
 
 const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BUN_PATH = process.env.BUN_PATH || `${process.env.HOME}/.bun/bin/bun`;
@@ -111,6 +113,9 @@ try {
     });
   }).listen(0, '127.0.0.1');
   await once(docking, 'listening');
+
+  // Atlas may already hold one of these under another name; startup must carry on.
+  await logs.createIndex({ companyId: 1, timestamp: -1 }, { name: 'older_history_index' });
 
   child = spawn(runtimeBin, ['index.js'], {
     cwd: SERVER_DIR,
@@ -268,7 +273,14 @@ try {
     assert.equal((await request('/api/sanitizedpdb/saved1', { headers: { Authorization: `Bearer ${foreign}` } })).status, 404);
   });
 
-  // -- request path sections --
+  await test('startup adds the simulation_logs indexes and tolerates one that exists under another name', async () => {
+    const indexes = await logs.indexes();
+    assert.deepEqual(
+      indexes.map(({ key }) => JSON.stringify(key)).sort(),
+      [{ _id: 1 }, ...SIMULATION_LOG_INDEXES].map((key) => JSON.stringify(key)).sort(),
+    );
+    assert.ok(indexes.some(({ name }) => name === 'older_history_index'));
+  });
 
   await test('a database restart inside the ping window is noticed and recovered', async () => {
     assert.equal((await request('/api/simulation-logs')).status, 200);
