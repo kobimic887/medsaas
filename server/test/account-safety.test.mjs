@@ -197,16 +197,27 @@ try {
   const burst = await Promise.all([1, 2, 3, 4, 5].map((n) => dock(capped.token, '1cx7', 'C'.repeat(n))));
   check('requests in progress cannot pass the monthly cap', burst.filter(({ status }) => status === 200).length === 2
     && burst.filter(({ status }) => status === 403).length === 3 && await credits('capped') === 8 && await usage('co-cap') === 2, burst);
+  await companies.insertOne({ companyId: 'co-one', slug: 'co-one', name: 'co-one', active: true, usagePolicy: { monthlySimulationCap: 1, defaultSimulationTokensPerUser: 5 } });
+  const single = await addUser('single', 'co-one');
+  const firstRun = dock(single.token, '1cx7', 'CCO');
+  await delay(250); // the first run holds the only place under the cap
+  const staggered = [await dock(single.token, '1cx7', 'CCO'), await firstRun];
+  check('a later identical submit gets the saved result even when the cap is used up', staggered.every(({ status }) => status === 200)
+    && staggered[0].body.simulationKey === staggered[1].body.simulationKey && await credits('single') === 9 && await usage('co-one') === 1, staggered);
+  const reopened = await api('/api/simulation?pdbid=1cx7&smiles=CCO', { token: single.token });
+  check('a saved result still opens by GET at the cap', reopened.status === 200 && await credits('single') === 9, reopened);
+  check('a new pair is still refused at the cap', (await dock(single.token, '1cx7', 'CCC')).status === 403 && await credits('single') === 9);
 
   // --- company admin numbers
   const member = (body) => api('/api/company/members/john', { method: 'PATCH', token: owner.token, body });
-  const blanks = await Promise.all([null, '', [], true, -1, 1e300].map((simulationTokens) => member({ simulationTokens })));
+  const blanks = await Promise.all([null, '', [], true, -1, 1e300, 0.5, 2.7].map((simulationTokens) => member({ simulationTokens })));
   check('a blank or unusable credit balance is refused, not saved as 0', blanks.every(({ status }) => status === 400) && await credits('john') === 9, blanks);
   const issue = (simulationTokens) => api('/api/issueSimulationTokens', { method: 'POST', token: owner.token, body: { username: 'john', simulationTokens } });
   check('setting 0 credits sets 0, not the default 50', (await issue(0)).status === 200 && await credits('john') === 0);
   check('text and negative balances never grant the default', (await issue('abc')).status === 400 && (await issue(-3)).status === 400 && await credits('john') === 0);
   const policy = (body) => api('/api/company/usage-policy', { method: 'PATCH', token: owner.token, body });
   check('a cap below 1 is refused instead of meaning unlimited', (await policy({ monthlySimulationCap: 0.5 })).status === 400);
+  check('fractions are refused, not rounded', (await policy({ monthlySimulationCap: 2.7 })).status === 400 && (await policy({ defaultSimulationTokensPerUser: 2.7 })).status === 400);
   check('a blank default balance is refused', (await policy({ defaultSimulationTokensPerUser: null })).status === 400);
   check('valid policy still saves', (await policy({ monthlySimulationCap: 100, defaultSimulationTokensPerUser: 5 })).body.usagePolicy?.monthlySimulationCap === 100);
 
@@ -250,10 +261,19 @@ try {
     client_reference_id: soloOrder._id, metadata: { purchaseType: 'pyxis_compounds', orderId: soloOrder._id, username: 'solo', userId: String(solo._id) },
     customer_details: { name: 'Solo', email: 'solo@lab.test', address },
   } } });
-  const webhook = await fetch(`${base}/stripe/webhook`, { method: 'POST', body: payload, headers: {
-    'Content-Type': 'application/json', 'Stripe-Signature': await stripe.webhooks.generateTestHeaderStringAsync({ payload, secret: WEBHOOK_SECRET }),
+  const sendWebhook = async (body) => fetch(`${base}/stripe/webhook`, { method: 'POST', body, headers: {
+    'Content-Type': 'application/json', 'Stripe-Signature': await stripe.webhooks.generateTestHeaderStringAsync({ payload: body, secret: WEBHOOK_SECRET }),
   } });
+  const webhook = await sendWebhook(payload);
   check('a paid order without a company is marked paid', webhook.status === 200 && (await orders.findOne({ _id: soloOrder._id })).status === 'paid');
+  const creditPack = (id, userId) => JSON.stringify({ id: `evt_${id}`, object: 'event', type: 'checkout.session.completed', data: { object: {
+    id: `cs_test_${id}`, object: 'checkout.session', mode: 'payment', status: 'complete', payment_status: 'paid', amount_total: 100, currency: 'usd',
+    metadata: { purchaseType: 'plan_tokens', plan: 'Standard', credits: '7', username: 'solo', userId },
+  } } });
+  const wrongHolder = await sendWebhook(creditPack('reusedname01', String(new ObjectId())));
+  check('bought credits never go to a new holder of the username', wrongHolder.status >= 500 && await credits('solo') === 10, wrongHolder.status);
+  const rightHolder = await sendWebhook(creditPack('samebuyer01', String(solo._id)));
+  check('bought credits reach the buyer', rightHolder.status === 200 && await credits('solo') === 17, rightHolder.status);
   const contactCard = { name: 'Solo', line1: 'New lane 1', city: 'Leiden', postal_code: '1234 AB', country: 'NL' };
   const paidOrder = (await api(`/api/pyxis-admin/orders/${soloOrder._id}`, { token: staff.token })).body.order;
   const corrected = await api(`/api/pyxis-admin/orders/${soloOrder._id}/addresses`, {

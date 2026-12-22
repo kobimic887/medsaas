@@ -367,7 +367,9 @@ export function Molstar3D() {
         }
         loadStructuresWhenReady();
       } else if (messageType === 'resultLoadError') {
-        showMessage('The result files loaded, but the 3D viewer could not render them', 'error');
+        showMessage(event.data.poseMissing
+          ? 'The docking pose could not be shown in the 3D viewer. You can still download the result files.'
+          : 'The result files loaded, but the 3D viewer could not render them', 'error');
       } else if (messageType === 'viewerClearedByUser') {
         // The iframe already emptied the plugin and said so in its own status line.
         handleClearViewer({ announce: false });

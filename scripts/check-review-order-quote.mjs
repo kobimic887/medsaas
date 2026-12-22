@@ -404,6 +404,22 @@ await test('manual submission snapshots only cart lines and removes only confirm
   assert.equal(cartAfterConfirmedOrder([{ ...cart[0], quantity: 2 }], order, snapshot).length, 1);
 });
 
+await test('a gateway page or an empty reply never shows parser text and keeps the cart', async () => {
+  const minted = offer({});
+  const cart = addShopPack([], minted, 5);
+  const quote = quoteCompoundCart([{ offerToken: minted.token, amountMg: 5, quantity: 1 }], { secret: SECRET, now: NOW, currency: 'usd' });
+  for (const body of ['<html>502 Bad Gateway</html>', '']) for (const submitting of [false, true]) {
+    const storage = memoryStorage();
+    writeShopCart(storage, cart);
+    const error = await requestCompoundCheckout({
+      storage, reviewed: submitting ? { signature: basketSignature(cart), quote } : null, reviewOnly: !submitting,
+      fetchImpl: async () => new Response(body, { status: 502 }), buildApiUrl: (route) => route, authToken: 'tok', currency: 'usd',
+    }).catch((caught) => caught);
+    assert.match(error.message, submitting ? /did not confirm your order/ : /could not be checked right now/);
+    assert.equal(readShopCart(storage).length, 1);
+  }
+});
+
 await test('review-order.jsx wires validated quote summary, clears reviewed on refresh/failure, and never totals raw cart', () => {
   assert.ok(reviewPage.includes("from '@/utils/reviewOrderQuote'"));
   assert.ok(reviewPage.includes('const quote = activeReviewedQuote(reviewed, signature);'));

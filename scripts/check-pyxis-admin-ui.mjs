@@ -614,6 +614,8 @@ console.log('\n[pyxis-admin-ui] 7. Orders queue across customers');
   check('queue data is dropped on account switch and 403, and stale responses are ignored',
     /<PyxisAdminOrdersQueue\s+key=\{accountKey\}/.test(page) && page.includes('onAccessRevoked={markDenied}')
       && queue.includes('isAdminAccessRevokedError(requestError)') && queue.includes('canCommitPyxisAdminResponse('));
+  check('the status dialog covers the whole screen (space-y on its parent would leave a gap on top)',
+    page.includes('className="fixed inset-0 !m-0 '));
   check('the queue is read-only: order changes keep one write path',
     !/setPyxisAdmin|updatePyxisAdmin|createPyxisAdmin|type="checkbox"/.test(queue));
 }

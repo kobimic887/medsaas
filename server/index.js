@@ -1492,7 +1492,7 @@ function getCurrentMonthKey(date = new Date()) {
 // never saved as "no credits".
 function wholeNumberOrNull(raw) {
   if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) return null;
-  const value = Math.floor(Number(raw));
+  const value = Number(raw);
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
@@ -1880,9 +1880,7 @@ async function requireActiveUser(req, res, next) {
  * hands back a credit for a dock that completes, gets stored, and is then served free.
  */
 async function chargeSimulationToken(req, res, feature, { refundOnDisconnect = true } = {}) {
-  const identity = req.user.companyId
-    ? { username: req.user.username, companyId: req.user.companyId }
-    : { username: req.user.username };
+  const identity = creditAccountFilter(req);
 
   const result = await usersCollection.updateOne(
     { ...identity, active: { $ne: false }, simulationTokens: { $gt: 0 } },
@@ -1964,6 +1962,16 @@ async function chargeSimulationToken(req, res, feature, { refundOnDisconnect = t
   return { ok: true };
 }
 
+// The account this request was authorized for. A username can be reused while a long
+// run is in progress, and the refund must not go to the new holder.
+function creditAccountFilter(req) {
+  return {
+    username: req.user.username,
+    ...(req.user.companyId && { companyId: req.user.companyId }),
+    ...(req.dbUser?._id && { _id: req.dbUser._id })
+  };
+}
+
 // Requests that took a credit and have not answered yet. A restart kills them, so
 // shutdown refunds what is left here.
 const unfinishedCharges = new Set();
@@ -2003,12 +2011,8 @@ async function refundSimulationToken(req, reason) {
   req.simulationTokenCharged = null;
 
   try {
-    const userQuery = req.user.companyId
-      ? { username: req.user.username, companyId: req.user.companyId }
-      : { username: req.user.username };
-
     const result = await usersCollection.updateOne(
-      userQuery,
+      creditAccountFilter(req),
       {
         $inc: { simulationTokens: 1 },
         $set: { updatedAt: new Date() }
@@ -2130,7 +2134,9 @@ async function fulfillCheckoutSession(session) {
       throw new Error('Stripe session is missing username or credits metadata');
     }
 
-    const userFilter = companyId ? { username, companyId } : { username };
+    // The buyer's account id too: the username may belong to someone else by now.
+    const buyerId = toObjectIdSafe(metadata.userId);
+    const userFilter = { username, ...(companyId && { companyId }), ...(buyerId && { _id: buyerId }) };
     // The balance and receipt must change in one Mongo write. Retain every key:
     // a retry can arrive after another purchase if billing_events failed to save.
     const checkoutKey = crypto.createHash('sha256').update(stripeSessionId).digest('hex');
@@ -3604,21 +3610,8 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
       return res.status(403).json({ error: 'Company is disabled' });
     }
 
-    const usagePolicy = company ? normalizeUsagePolicy(company.usagePolicy || {}) : { ...DEFAULT_USAGE_POLICY };
-    const monthlyUsage = company ? normalizeMonthlyUsage(company.monthlyUsage || {}) : null;
-    if (
-      company &&
-      usagePolicy.monthlySimulationCap !== null &&
-      monthlyUsage.simulationsRun >= usagePolicy.monthlySimulationCap
-    ) {
-      return res.status(403).json({
-        error: 'Monthly simulation cap reached for your company',
-        usage: monthlyUsage.simulationsRun,
-        monthlySimulationCap: usagePolicy.monthlySimulationCap
-      });
-    }
-
-    // Check if simulation already exists for this user, pdbid, and smiles
+    // Look for a saved result before the monthly cap: reopening one runs nothing, and
+    // an identical request that waited for this pair must get the result, not a refusal.
     const existing = await simulationLogs.findOne({
       ...tenantFilter,
       pdbid,
@@ -3634,6 +3627,20 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
       });
       return res.json({ ...existing.result, simulationKey: existing.simulationKey });
     }
+    const usagePolicy = company ? normalizeUsagePolicy(company.usagePolicy || {}) : { ...DEFAULT_USAGE_POLICY };
+    const monthlyUsage = company ? normalizeMonthlyUsage(company.monthlyUsage || {}) : null;
+    if (
+      company &&
+      usagePolicy.monthlySimulationCap !== null &&
+      monthlyUsage.simulationsRun >= usagePolicy.monthlySimulationCap
+    ) {
+      return res.status(403).json({
+        error: 'Monthly simulation cap reached for your company',
+        usage: monthlyUsage.simulationsRun,
+        monthlySimulationCap: usagePolicy.monthlySimulationCap
+      });
+    }
+
     // Charge the credit. Kept inline rather than moved to consumeSimulationToken because a
     // cache hit above returns before this point and must stay free. Conditional update, not
     // findOne-then-update: two concurrent requests on a single remaining token would both
@@ -3770,21 +3777,8 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       return res.status(403).json({ error: 'Company is disabled' });
     }
 
-    const usagePolicy = company ? normalizeUsagePolicy(company.usagePolicy || {}) : { ...DEFAULT_USAGE_POLICY };
-    const monthlyUsage = company ? normalizeMonthlyUsage(company.monthlyUsage || {}) : null;
-    if (
-      company &&
-      usagePolicy.monthlySimulationCap !== null &&
-      monthlyUsage.simulationsRun >= usagePolicy.monthlySimulationCap
-    ) {
-      return res.status(403).json({
-        error: 'Monthly simulation cap reached for your company',
-        usage: monthlyUsage.simulationsRun,
-        monthlySimulationCap: usagePolicy.monthlySimulationCap
-      });
-    }
-
-    // Check if simulation already exists for this user, pdbid, and smiles
+    // Look for a saved result before the monthly cap: reopening one runs nothing, and
+    // an identical request that waited for this pair must get the result, not a refusal.
     const existing = await simulationLogs.findOne({
       ...tenantFilter,
       pdbid,
@@ -3800,6 +3794,20 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
       });
       return res.json({ ...(keyOnly ? {} : existing.result), simulationKey: existing.simulationKey });
     }
+    const usagePolicy = company ? normalizeUsagePolicy(company.usagePolicy || {}) : { ...DEFAULT_USAGE_POLICY };
+    const monthlyUsage = company ? normalizeMonthlyUsage(company.monthlyUsage || {}) : null;
+    if (
+      company &&
+      usagePolicy.monthlySimulationCap !== null &&
+      monthlyUsage.simulationsRun >= usagePolicy.monthlySimulationCap
+    ) {
+      return res.status(403).json({
+        error: 'Monthly simulation cap reached for your company',
+        usage: monthlyUsage.simulationsRun,
+        monthlySimulationCap: usagePolicy.monthlySimulationCap
+      });
+    }
+
     // Charge the credit — see the GET handler for why this stays inline and is a
     // conditional update rather than a separate read.
     const { dockingApiUrl } = await getRequestLigandServiceConfig(req);
@@ -4296,7 +4304,7 @@ app.patch('/api/company/usage-policy', ensureMongoConnected, authenticateToken, 
       } else {
         // A cap that rounds down to 0 would be stored as "no cap".
         const cap = wholeNumberOrNull(capRaw);
-        if (!cap) return res.status(400).json({ error: 'monthlySimulationCap must be a positive number or null' });
+        if (!cap) return res.status(400).json({ error: 'The monthly simulation cap must be a positive whole number, or empty for no cap' });
         updates.monthlySimulationCap = cap;
       }
     }
@@ -4304,7 +4312,7 @@ app.patch('/api/company/usage-policy', ensureMongoConnected, authenticateToken, 
     if (Object.hasOwn(req.body, 'defaultSimulationTokensPerUser')) {
       const defaultTokens = wholeNumberOrNull(req.body.defaultSimulationTokensPerUser);
       if (defaultTokens === null) {
-        return res.status(400).json({ error: 'defaultSimulationTokensPerUser must be 0 or a positive number' });
+        return res.status(400).json({ error: 'Default user tokens must be 0 or a positive whole number' });
       }
       updates.defaultSimulationTokensPerUser = defaultTokens;
     }
@@ -4624,7 +4632,7 @@ app.patch('/api/company/members/:username', ensureMongoConnected, authenticateTo
     if (Object.hasOwn(req.body, 'simulationTokens')) {
       const tokens = wholeNumberOrNull(req.body.simulationTokens);
       if (tokens === null) {
-        return res.status(400).json({ error: 'simulationTokens must be 0 or a positive number' });
+        return res.status(400).json({ error: 'Tokens must be 0 or a positive whole number' });
       }
       updates.simulationTokens = tokens;
     }
@@ -5384,7 +5392,8 @@ app.get('/api/open-compounds/export', ensureMongoConnected, authenticateToken, r
  */
 // Supplier catalog retirement does not disable the owner-authorized scientific providers.
 async function validateDiffdockProvider(req, res, next) {
-  if (!req.body?.protein || !req.body?.ligand) return res.status(400).json({ error: 'protein and ligand are required' });
+  // Checked before the credit is taken: a list or an object is not a structure.
+  if (![req.body?.protein, req.body?.ligand].every((value) => typeof value === 'string' && value.trim())) return res.status(400).json({ error: 'protein and ligand are required' });
   try {
     req.diffdockNumPoses = configuredDiffDockPoseCount(process.env.DIFFDOCK_NUM_POSES);
     await getRequestLigandServiceConfig(req);
@@ -5418,13 +5427,14 @@ app.post('/api/diffdock/generate', ensureMongoConnected, authenticateToken, requ
     let ligand_raw;
     let protein_bytes;
     try {
-        const pdbResponse = await fetchWithTimeout(`https://files.rcsb.org/download/${protein.toUpperCase()}.pdb`, {
+        const pdbResponse = await fetchWithTimeout(`https://files.rcsb.org/download/${encodeURIComponent(protein.trim().toUpperCase())}.pdb`, {
           method: 'GET',
           headers: {
             'Accept': 'text/plain'
           }
         });
 
+        if (pdbResponse.status >= 500) throw new Error(`protein source answered ${pdbResponse.status}`);
         if (!pdbResponse.ok) {
           return res.status(400).json({ error: `Failed to fetch protein PDB file: ${pdbResponse.statusText}` });
         }
@@ -5450,6 +5460,7 @@ app.post('/api/diffdock/generate', ensureMongoConnected, authenticateToken, requ
             }
           });
 
+          if (sdfResponse.status >= 500) throw new Error(`ligand source answered ${sdfResponse.status}`);
           if (!sdfResponse.ok) {
             return res.status(400).json({ error: `Failed to fetch ligand SDF file: ${sdfResponse.statusText}` });
           }
@@ -5473,6 +5484,7 @@ app.post('/api/diffdock/generate', ensureMongoConnected, authenticateToken, requ
             body: JSON.stringify(smilesRequestBody)
           });
 
+          if (sdfResponse.status >= 500) throw new Error(`converter answered ${sdfResponse.status}`);
           if (!sdfResponse.ok) {
             logToFile('SMILES->SDF RESPONSE ERROR: ' + sdfResponse.statusText);
             return res.status(400).json({ error: `Failed to convert SMILES to SDF: ${sdfResponse.statusText}` });
@@ -5488,7 +5500,9 @@ app.post('/api/diffdock/generate', ensureMongoConnected, authenticateToken, requ
         }
     } 
     catch (error) {
-      return res.status(400).json({ error: `Failed to fetch protein PDB or ligand SDF file: ${error.message}` });
+      // The source did not answer. Not the customer's input, and never raw socket text.
+      logToFile(`DIFFDOCK INPUT ERROR: id=${requestId} ${error.message}`);
+      return res.status(502).json({ error: 'The protein or ligand structure could not be downloaded. Please try again shortly.' });
     }
 
     
@@ -5754,7 +5768,7 @@ app.put('/api/simulation/:simulationKey/admet', ensureMongoConnected, requireAdm
  *                   example: false
  *                 error:
  *                   type: string
- *                   example: "Failed to send email. Please check email configuration."
+ *                   example: "Your message could not be sent right now. Please try again later."
  */
 // Email sending endpoint. Keep it above the authenticated `app.use('/api', …)`
 // mount: visitors use the contact form signed out, and below it they get 401.
@@ -5799,7 +5813,7 @@ app.post('/api/send-email', publicEmailRateLimit, async (req, res) => {
     console.error('Email sending error:', error);
     res.status(500).json({
       success: false,
-      error: 'Failed to send email. Please check email configuration.'
+      error: 'Your message could not be sent right now. Please try again later.'
     });
   }
 });
@@ -6098,7 +6112,7 @@ app.post('/api/issueSimulationTokens', ensureMongoConnected, authenticateToken, 
       : req.user.username;
     if (!username) return res.status(400).json({ error: 'No username provided' });
     const amount = req.body.simulationTokens === undefined ? 50 : wholeNumberOrNull(req.body.simulationTokens);
-    if (amount === null) return res.status(400).json({ error: 'simulationTokens must be 0 or a positive number' });
+    if (amount === null) return res.status(400).json({ error: 'Tokens must be 0 or a positive whole number' });
     const userFilter = { username, companyId: req.user.companyId };
     const result = await usersCollection.updateOne(
       userFilter,

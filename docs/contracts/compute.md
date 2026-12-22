@@ -13,6 +13,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
 - Home fetches the viewer page chunk and the two versioned `molstar/<version>/` files
   while a docking or DiffDock request runs, never on page load. Upgrade steps:
   [KNOWN-BROWSER-ISSUES](../KNOWN-BROWSER-ISSUES.md#molstar-files-and-upgrades).
+- Mol* logs a failed download or parse and resolves normally. `client/public/molstar/index.html`
+  loads receptors and files through `requireNewStructure`, or an empty view reads as loaded.
 - `simulation_logs` needs an index for every ownership branch of `buildTenantFilter`;
   one missing branch scans the whole collection. Keep `SIMULATION_LOG_INDEXES` in
   `server/utils/simulationLogs.js` in step with it and ship it with `server/index.js`.
@@ -104,6 +106,7 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
 - `/api/simulation` runs one identical dock (company, PDB ID, SMILES) at a time per process, so
   a double submit waits and gets the saved result without a second charge. The company's
   monthly run is reserved before docking (`reserveCompanyRun`) and released on failure.
+  Look up the saved result before checking the cap: reopening a finished dock is free at the cap.
 
 ### Local structure rendering
 

@@ -73,6 +73,10 @@ const credits = new Function('usersCollection', 'recordAuditEvent', `${creditSou
 let mode = 'success';
 const submitted = [];
 const fixture = http.createServer(async (req, res) => {
+  if (mode === 'source-down' && req.url === '/pdb') return req.socket.destroy();
+  if (mode === 'source-503' && req.url === '/pdb') { res.statusCode = 503; return res.end('busy'); }
+  if (mode === 'source-404' && req.url === '/pdb') { res.statusCode = 404; return res.end('none'); }
+  if (mode === 'ligand-503' && req.url === '/ligand') { res.statusCode = 503; return res.end('busy'); }
   if (req.url === '/pdb') return res.end('ATOM      1  N   MET A   1       0.000   0.000   0.000\nEND\n');
   if (req.url === '/ligand') return res.end(pose.ligand);
   let raw = '';
@@ -121,13 +125,14 @@ async function run(setting, scenario, expectedStatus, charged, expectedCalls = 1
   const result = await response.json();
   assert.equal(response.status, expectedStatus, JSON.stringify(result));
   assert.equal(balance, 10 - charged);
-  assert.equal(refunds, expectedStatus === 502 || scenario === 'busy' ? 1 : 0);
+  assert.equal(refunds, expectedStatus === 502 || ['busy', 'source-404'].includes(scenario) ? 1 : 0);
   assert.equal(submitted.length, expectedCalls);
   if (scenario === 'busy' || scenario === 'timeout' || scenario === 'engine-timeout') {
     assert.equal(result.code, scenario === 'busy' ? 'DIFFDOCK_BUSY' : 'DIFFDOCK_TIMEOUT');
     assert.match(result.error, /No credits were charged/);
     assert.match(result.requestId, /^[a-f0-9-]{36}$/);
   }
+  if (['source-down', 'source-503', 'ligand-503'].includes(scenario)) assert.equal(result.error, 'The protein or ligand structure could not be downloaded. Please try again shortly.');
   if (scenario === 'refund-failed') {
     assert.equal(result.refundStatus, 'unconfirmed');
     assert.match(result.error, /refund could not be confirmed/);
@@ -157,6 +162,16 @@ try {
   await run('10', 'engine-timeout', 502, 0);
   await run('10', 'refund-failed', 503, 1);
   await run('10', 'retry', 200, 1, 2);
+  await run('10', 'source-down', 502, 0, 0);
+  await run('10', 'source-503', 502, 0, 0);
+  await run('10', 'ligand-503', 502, 0, 0);
+  await run('10', 'source-404', 400, 0, 0);
+  for (const body of [{ protein: ['2rh1'], ligand: 'E20' }, { protein: '2rh1', ligand: { a: 1 } }, { protein: ' ', ligand: 'E20' }]) {
+    balance = 10; refunds = 0; mode = 'success';
+    const refused = await fetch(`${base}/api/diffdock/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(refused.status, 400);
+    assert.equal(balance, 10); assert.equal(refunds, 0, 'malformed input is refused before the credit is taken');
+  }
 } finally {
   if (previous === undefined) delete process.env.DIFFDOCK_NUM_POSES;
   else process.env.DIFFDOCK_NUM_POSES = previous;

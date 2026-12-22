@@ -577,6 +577,36 @@ checks.push(
   checks.push(['owned response from wrong source is rejected atomically', refused]);
 }
 
+{
+  // A failed page used to read "No more results to load" and take the button away.
+  const body = simulation.split('const loadMoreSearchResults = async () => {')[1].split('\n  };')[0];
+  const updates = [];
+  let pages = 0;
+  const context = {
+    AbortController, console: { error() {} }, getAuthToken: () => 'fixture',
+    runStockSearch: async () => { pages += 1; if (pages === 1) throw new Error('HTTP 500'); },
+  };
+  for (const name of new Set(body.match(/\b\w+Ref\b/g))) context[name] = { current: null };
+  for (const name of new Set(body.match(/\bset[A-Z]\w*/g))) context[name] ??= value => updates.push([name, value]);
+  Object.assign(context, {
+    isSearchActiveRef: { current: true }, lastSearchQueryRef: { current: 'CCO' }, searchRequestIdRef: { current: 1 },
+    searchSourceRef: { current: 'stock' }, hasMoreRef: { current: true },
+  });
+  const loadMore = () => new AsyncFunction(...Object.keys(context), body)(...Object.values(context));
+  await loadMore();
+  checks.push(['a failed next page keeps the retry button but stops scroll from repeating it',
+    updates.some(([name, value]) => name === 'setSearchError' && value.includes('Could not load more results'))
+      && !updates.some(([name]) => name === 'setHasMore') && context.hasMoreRef.current === false]);
+  updates.length = 0;
+  await loadMore();
+  checks.push(['retrying the next page clears the error and resumes paging',
+    pages === 2 && updates.some(([name, value]) => name === 'setSearchError' && value === '') && context.hasMoreRef.current === true]);
+  checks.push(['Open compounds never shows customers the server-setting reason AI is off', !simulation.includes('openStatus.ai?.reason')]);
+  checks.push(['Enter in a docking field runs that docking form',
+    simulation.includes('<form id="simulation-inputs" onSubmit={event => { event.preventDefault(); handleSimulation(); }}')
+      && simulation.includes('<form id="diffdock-inputs" onSubmit={event => { event.preventDefault(); handleDiffDock(); }}')]);
+}
+
 const { openResultsFromPayload } = await import(
   pathToFileURL(path.join(root, 'client/src/utils/openResults.js')).href
 );

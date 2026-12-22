@@ -30,9 +30,9 @@ const GlioblastomaPredict = () => {
         },
         body: JSON.stringify(body),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || data.details || "Prediction failed");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        throw new Error(data?.error || data?.details || `Prediction failed (HTTP ${response.status}). Please try again.`);
       }
       setResult(data);
     } catch (err) {

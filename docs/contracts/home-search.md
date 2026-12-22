@@ -48,7 +48,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   currency and each order allows at most three distinct compounds. Shipping is
   included. Review order submits to `/api/compound-shop/checkout/manual`.
   Only a submission disables the cart and address fields; a re-quote must not, or
-  changing a quantity drops keyboard focus.
+  changing a quantity drops keyboard focus. A reply that is not JSON (gateway page,
+  dropped body) must say the order was not confirmed and keep the cart.
   Signup addresses are optional private defaults from `/api/compound-shop/addresses`.
   Pyxis Admin can PATCH `/api/pyxis-admin/accounts/:userId/profile` with
   `profileVersion` to change customer contact details and either address default.
@@ -117,7 +118,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   (`progressiveRows.js`) + `useIsomorphicLayoutEffect` so `Load more` appends never
   briefly fall back to unfiltered/unsorted counts or CSV (disabling CSV while
   syncing/hydrating descriptors) while preserving original row identities for
-  SMARTS, docking, orders, and saved sets. Report drafts stay in memory only
+  SMARTS, docking, orders, and saved sets. A failed next page keeps its retry button
+  and stops scroll from repeating it; it is not the end of the results. Report drafts stay in memory only
   (reset on new search/source/account); pinned comparison baselines in
   `sessionStorage` are owner-scoped, cleared on sign-out/401/account switch via
   `clearSessionClientStorage()` / `clearTabPrivateStorage()` (never by viewer TTL

@@ -161,6 +161,15 @@ try {
     assert.equal(gunzipSync(encoded.body).toString(), crlf(pdb));
   });
 
+  // Behind the authenticated /api mount this answered 401, which also sent the visitor to sign-in.
+  await test('a guest can reach the contact form, and nothing else after it', async () => {
+    const guest = { Authorization: '' };
+    const form = await request('/api/send-email', { method: 'POST', headers: guest, body: { name: 'Visitor' } });
+    assert.equal(form.status, 400);
+    assert.match(JSON.parse(form.body).error, /name, subject, and message are required/);
+    assert.equal((await request('/api/simulation-logs', { headers: guest })).status, 401);
+  });
+
   await test('small JSON stays plain', async () => {
     const small = await request('/health', { headers: { 'Accept-Encoding': 'br, gzip' } });
     assert.equal(small.status, 200);

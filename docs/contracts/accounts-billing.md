@@ -44,6 +44,12 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   the logo and ligand-file bytes by default, and `req.company` is that trimmed record.
   Pass `{ includeBlobs: true }` before writing `branding` or `ligandUpload` back, or
   the stored logo is erased. Run `test:request-path` and `test:branding`.
+- The public contact form (`POST /api/send-email`) must stay above
+  `app.use('/api', …, scientificServicesRouter)` in `server/index.js`: that mount
+  authenticates every `/api` route declared after it, and a guest's 401 also sends
+  them to sign-in. `test:request-path` covers it.
+- Company Admin says when data did not load instead of showing zeros or an empty team,
+  and a failed reload after a save is reported as saved. Its message stays in view.
 - Company Admin (`client/src/pages/dashboard/company-admin.jsx`) reloads all members
   and settings after every save. Merge that reload through
   `client/src/utils/companyAdminDrafts.js`: it keeps fields still being edited and

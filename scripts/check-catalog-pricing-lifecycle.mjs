@@ -95,7 +95,7 @@ try { await run(); } catch (error) { check('temporary checkout failure surfaces 
 nextReply = new Response('<html><h1>502 Bad Gateway</h1></html>', { status: 502 });
 let gatewayMessage = '';
 try { await run(); } catch (error) { gatewayMessage = error.message; }
-check('a gateway page during checkout shows a plain message, not a JSON parser error', gatewayMessage === 'Checkout is unavailable. Your cart is saved.');
+check('a gateway page during checkout shows a plain message, not a JSON parser error', /Your cart is saved\./.test(gatewayMessage) && !/JSON|token/i.test(gatewayMessage));
 check('checkout failure preserves basket and does not redirect', readShopCart(mem).length === 1 && win.location.href === '');
 nextReply = { ok: true, status: 200, json: async () => ({ url: 'https://checkout.stripe.com/c/pay/fixture', orderId: 'order-fixture' }) }; await run();
 check('accepted review submits authoritative expected total and stable retry key', requests.at(-1).body.currency === 'usd' && requests.at(-1).body.expectedTotalCents === 39000 && requests.at(-1).body.priceBookVersion === 'fixture' && requests.at(-1).body.idempotencyKey === requests.at(-2).body.idempotencyKey);
