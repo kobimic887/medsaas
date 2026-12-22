@@ -116,11 +116,14 @@ export function PaidPlans() {
         if (requestTimedOutRef.current) {
           setMessage('Request timed out. Please try again.');
           setMessageType('error');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         }
         return;
       }
       setMessage(`Failed to start checkout: ${error.message}`);
       setMessageType('error');
+      // The message is above the plans; on a phone the pressed button is far below it.
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       window.clearTimeout(requestTimeoutRef.current);
       if (requestControllerRef.current === controller) {
