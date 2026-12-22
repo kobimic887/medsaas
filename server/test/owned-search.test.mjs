@@ -60,7 +60,7 @@ const provider=http.createServer(async(req,res)=>{
  if(url.pathname==='/verify')return res.end(JSON.stringify({matches:[true,false],useChirality:true}));
  if(url.pathname==='/search'){
   res.statusCode=upstreamStatus;
-  if(upstreamStatus!==200)return res.end(JSON.stringify({error:'Upstream denied'}));
+  if(upstreamStatus!==200)return res.end(JSON.stringify({error:upstreamStatus===503?'Stock search timed out. Narrow the pattern or reduce the batch and try again.':'Upstream denied'}));
   if(input.query==='INVALID'){res.statusCode=400;return res.end(JSON.stringify({error:'Invalid SMILES'}));}
   if(input.source==='smallvirtual')return res.end(JSON.stringify({results:[{source:'smallvirtual',molecule_id:2,canonical_smiles:'CCO',metadata:{ID:'1-2',MAIN_BAS:'1-2'}}],truncated:true}));
   if(input.source==='stock')return res.end(JSON.stringify({results:[{molecule_id:7,canonical_smiles:'CCO',metadata:{MAIN_BAS:'BAS 00123456',CURRENT_TOT_NETTO_MG:'10'}}],truncated:false}));
@@ -81,6 +81,9 @@ try{
   assert.ok(data.results[0].shopOffer?.token);
  });
  const invalid=await owned.run({...query,queries:['INVALID','DUP']});check('per-query bad input preserves valid query results',()=>{assert.equal(invalid.queries[0].status,'error');assert.equal(invalid.results.length,2);});
+ upstreamStatus=503;
+ await assert.rejects(owned.run({...query,source:'stock',mode:'substructure',queries:['C']}),error=>error.status===502 && error.message.includes('timed out. Narrow'));
+ checks++;console.log('PASS stock timeout guidance survives the proxy');
  upstreamStatus=401;await assert.rejects(owned.run(query),error=>error.status===502);checks++;console.log('PASS upstream auth is 502, never a dead browser session');upstreamStatus=200;
  await owned.run({...query,mode:'similarity',queries:['CCO'],offset:150,limit:50});check('batch pagination fetches required per-query candidate prefix',()=>assert.equal(similarityLimit,201));
  let tick=0;const slow=createOwnedSearch({graphBase:base,fetchImpl:fetch,stockConfig:{baseUrl:base},stockResolver:{resolve:async()=>({id:4,name:'Stock'})},macroConfig:{baseUrl:base},macroResolver:{resolve:async source=>datasets[source]},openConfig:{enabled:false},secret,now:()=>(tick++)*100000});
