@@ -645,12 +645,14 @@ checks.push(['catalog handler refuses stock/open source and pending searches bef
   checks.push(['search remains available while multiple results are selected', !simulation.includes('selectedMolecules.size > 1 || sourceSearchDisabled')]);
 
   const submissions = [];
+  let creditSignals = 0;
   const ctx = {
     searchCode, dockingInput: 'CCN', simPdbId: '7WH5', diffDockPdbId: '7WH5', diffDockLigandId: '',
     AbortController, simulationControllerRef: { current: null }, diffDockControllerRef: { current: null }, diffDockSubmittedLigandRef: { current: '' },
     window: { setTimeout: () => 1, clearTimeout() {} },
     API_CONFIG: { buildApiUrl: value => value }, getAuthToken: () => null,
     clearViewerStorage() {}, clearDiffDockStorage() {},
+    notifyCreditsChanged: () => { creditSignals += 1; },
     fetch: async (url, options) => {
       submissions.push({ url, body: JSON.parse(options.body) });
       return { ok: false, status: 400, json: async () => ({ error: 'Local submission fixture: no compute' }) };
@@ -675,6 +677,7 @@ checks.push(['catalog handler refuses stock/open source and pending searches bef
   await Promise.all(pending);
   checks.push(['pending requests keep their original receptor after form edits',
     completed.length === 2 && completed.every(run => run.submittedPdbId === '7WH5')]);
+  checks.push(['every settled dock refreshes the credit balance, including failures that refund', creditSignals === 5]);
 
 }
 

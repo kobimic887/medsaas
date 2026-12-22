@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
+import { notifyCreditsChanged } from "@/utils/sessionQueues";
 
 import { generatedRows, smilesFile } from "../../utils/generatedMolecules";
 import { downloadText } from "../../utils/scientificDownloads";
@@ -85,6 +86,7 @@ const GenerateMolecules = () => {
       setError(err.message);
     } finally {
       if (!controller.signal.aborted) setLoading(false);
+      notifyCreditsChanged();
     }
   };
 

@@ -35,5 +35,23 @@ for (const [source, code, category, cell, values, firstUsd] of [
 check('conversion rate has dated source provenance', PRICE_GUIDE_EUR_USD.rate === 1.1367 && PRICE_GUIDE_EUR_USD.sourceUrl.startsWith('https://www.ecb.europa.eu/'));
 check('RPX USD cents round consistently', workbookPacksForRow('real', 'RPX123').packs.map(({ usd }) => usd).join(',') === '$360.33,$414.90,$477.41');
 check('unknown or mismatched sources never acquire a price', workbookPacksForRow('open', 'CHEMBL1') === null && workbookPacksForRow('stock', 'RPX 1') === null && workbookPacksForRow('real', 'VPX 1') === null && workbookPacksForRow('both', 'RPX 1') === null);
+// --- Cart enquiry email: one currency throughout, legacy lines never priced ---
+{
+  const { SHOP_COLLECTION_NAMES, buildCartEnquiryText } = await import(pathToFileURL(path.join(root, 'client/src/utils/compoundShop.js')).href);
+  const { OWNED_COLLECTIONS } = await import(pathToFileURL(path.join(root, 'client/src/utils/ownedSearch.js')).href);
+  const line = { source: 'pyxis', offerToken: 'signed', catalogSource: 'real', code: 'RPX 123', name: 'RPX 123', smiles: 'CCO', amountMg: 5, quantity: 2, unitAmountCents: 13200, eurCents: 11600 };
+  const legacy = { name: 'Old item', smiles: 'CCN', amount: 10, price: 999 };
+  const details = { name: 'Alice', email: 'alice@example.test', credits: 7, now: new Date(0) };
+  const eur = buildCartEnquiryText([line], { ...details, currency: 'eur' });
+  const usd = buildCartEnquiryText([line], { ...details, currency: 'usd' });
+  const mixed = buildCartEnquiryText([line, legacy], { ...details, currency: 'eur' });
+  check('EU cart enquiry has a euro total and no dollar sign', eur.includes('Price: €232.00 EUR') && eur.includes('TOTAL PRICE: €232.00 EUR') && !eur.includes('$'));
+  check('US cart enquiry has a dollar total and no euro sign', usd.includes('Price: $264.00 USD') && usd.includes('TOTAL PRICE: $264.00 USD') && !usd.includes('€'));
+  check('cart enquiry names code, collection, pack and quantity', eur.includes('1. RPX 123') && eur.includes('Collection: Macrocycles, Real RPX') && eur.includes('Pack: 5mg × 2') && eur.includes('TOTAL AMOUNT: 10mg'));
+  check('legacy cart lines are listed but excluded from the enquiry total', mixed.includes('2. Old item') && mixed.includes('Unavailable legacy item') && mixed.includes('TOTAL PRICE: €232.00 EUR (excludes 1 unavailable legacy item)'));
+  check('enquiry collection names match the search collections', OWNED_COLLECTIONS.every(({ value, fullLabel }) => SHOP_COLLECTION_NAMES[value] === fullLabel.replace(' · ', ', ')) && Object.keys(SHOP_COLLECTION_NAMES).length === OWNED_COLLECTIONS.length);
+  const navbar = readFileSync(path.join(root, 'client/src/widgets/layout/dashboard-navbar.jsx'), 'utf8');
+  check('navbar sends the shared enquiry text', navbar.includes('buildCartEnquiryText(cartItems, {') && !navbar.includes('TOTAL PRICE'));
+}
 console.log(`\nsimulation pricing lifecycle: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

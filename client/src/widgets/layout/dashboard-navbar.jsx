@@ -19,15 +19,20 @@ import { useAuth } from "@/context/auth";
 import { usePyxisAdmin } from "@/context/pyxisAdmin";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { isRoleSensitivePath, validateSessionToken } from "@/utils/authSession";
-import { withAppBase, IS_STAGING_BUILD } from "@/utils/appEnv";
+import { isRoleSensitivePath, resetTokenValidationCache, validateSessionToken } from "@/utils/authSession";
+import { IS_STAGING_BUILD } from "@/utils/appEnv";
+import { createCreditRefresher } from "@/utils/creditRefresh";
+import { CREDITS_CHANGED_EVENT } from "@/utils/sessionQueues";
 import { matchStorageEventKey } from "@/utils/storageNamespace";
-import { readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
+import { buildCartEnquiryText, readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
 import {
   isMacLikePlatform,
   recordRecentPagePath,
   shouldHandleCommandPaletteShortcut,
 } from "@/utils/commandPaletteStorage";
+import avatarUrl from "@/assets/avatar-72.jpeg";
+import { pageTitleFor } from "@/utils/pageTitles";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
 
 const loadCommandPalette = () => import("@/widgets/layout/command-palette");
@@ -62,34 +67,8 @@ export function DashboardNavbar() {
   const { user: authUser, sessionKey, syncUser, isAdmin } = useAuth();
   const { isPyxisAdmin } = usePyxisAdmin();
   const { pathname } = useLocation();
-  const routeSegments = pathname.split("/").filter(Boolean);
-  const page = routeSegments.length === 0 || (routeSegments.length === 1 && routeSegments[0] === "dashboard")
-    ? "simulation"
-    : routeSegments[routeSegments.length - 1];
-  const pageLabels = {
-    dashboardHome: "Dashboard",
-    controlpanel: "History",
-    "link-fragments": "Scaffolding Hop",
-    companyadmin: "Company Admin",
-    "company-admin": "Company Admin",
-    "pyxis-admin": "Pyxis Admin",
-    simulation: "Home",
-    moleculeviewer: "Molecule Viewer",
-    molstar3d: "Molstar 3D",
-    literature: "Literature",
-    "sar-explorer": "SAR Explorer",
-    "generate-molecules": "Generate Molecules",
-    "protein-folding": "Protein Folding",
-    "gromacs-md": "GROMACS MD",
-    "glioblastoma-predict": "Glioblastoma Prediction",
-    "deep-similarity": "Deep Similarity",
-    notifications: "Notifications",
-    paidplans: "Plans & Credits",
-  };
-  const pageLabel = pageLabels[page] || page
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[-_]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
+  const pageLabel = pageTitleFor(pathname);
+  useDocumentTitle(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteLoaded, setPaletteLoaded] = useState(false);
   const shortcutLabel = isMacLikePlatform() ? "⌘K" : "Ctrl K";
@@ -119,6 +98,10 @@ export function DashboardNavbar() {
     // Close the mobile navigation drawer so it never competes with the modal backdrop.
     if (openSidenav && typeof window !== "undefined" && window.innerWidth < SIDENAV_DOCK_MIN_WIDTH) {
       setOpenSidenav(dispatch, false);
+      // Focus cannot return into the closed (inert) drawer.
+      if (document.getElementById("left-sidebar")?.contains(previousFocus.current)) {
+        previousFocus.current = document.getElementById("mobile-menu-toggle");
+      }
     }
     setPaletteLoaded(true);
     setPaletteOpen(true);
@@ -204,17 +187,22 @@ export function DashboardNavbar() {
     if (!accountKey) setPaletteOpen(false);
   }, [accountKey]);
 
-  const validateTokenAndLoadUser = useCallback(async (signal, currentPath) => {
+  const validateTokenAndLoadUser = useCallback(async (signal, currentPath, { fresh = false } = {}) => {
     const token = getAuthToken();
     if (!token) {
+      // Another tab is signing out or in; its storage events settle the session.
+      if (fresh) return;
       authHandlersRef.current.clearAuthSession();
       navigate("/auth/sign-in", { replace: true });
       return;
     }
 
+    // A validation already in flight may have read the balance before the change,
+    // and even a forced call would join it. Drop it so this read is newer.
+    if (fresh) resetTokenValidationCache();
     const outcome = await validateSessionToken({
       token,
-      force: isRoleSensitivePath(currentPath),
+      force: fresh || isRoleSensitivePath(currentPath),
       signal,
       requestUrl: API_CONFIG.buildApiUrl("/validate-token"),
     });
@@ -248,6 +236,19 @@ export function DashboardNavbar() {
       controller.abort();
     };
   }, [pathname, sessionKey, closePalette, validateTokenAndLoadUser]);
+
+  // Re-read the balance after a metered request settles. Same path as the route
+  // check: syncUser keeps sessionKey, and transient errors leave the session alone.
+  useEffect(() => {
+    const refresher = createCreditRefresher({
+      refresh: (signal) => { void validateTokenAndLoadUser(signal, window.location.pathname, { fresh: true }); },
+    });
+    window.addEventListener(CREDITS_CHANGED_EVENT, refresher.schedule);
+    return () => {
+      window.removeEventListener(CREDITS_CHANGED_EVENT, refresher.schedule);
+      refresher.dispose();
+    };
+  }, [validateTokenAndLoadUser]);
 
   const loadCartFromStorage = () => {
     const items = readShopCart(localStorage);
@@ -305,39 +306,11 @@ export function DashboardNavbar() {
         }
       }
 
-      const cartData = {
-        items: cartItems,
-        total: cartTotal,
-        user: { ...user, email: userEmail },
-        timestamp: new Date().toISOString()
-      };
-
-      // Format cart items for email body
-      const cartItemsText = cartData.items.map((item, index) => `
-${index + 1}. SMILES: ${item.smiles || 'N/A'}
-   Pack: ${item.amountMg || item.amount || 'N/A'}mg × ${item.quantity || 1}
-   Price: ${isOwnedCartItem(item) ? shopMoney(shopUnitCents(item) * item.quantity, shopCurrency()) : 'Unavailable legacy item'}
-   ${item.name ? `Name: ${item.name}` : ''}
-      `).join('\n');
-
-      const emailMessage = `
-SHOPPING CART ENQUIRY
-
-Customer Information:
-- Name: ${userName}
-- Email: ${userEmail}
-- Simulation Tokens: ${cartData.user.simulationTokens || 0}
-
-Cart Details:
-${cartItemsText}
-
-TOTAL AMOUNT: ${cartData.items.reduce((sum, item) => sum + (item.amountMg || item.amount || 0) * (item.quantity || 1), 0)}mg
-TOTAL PRICE: $${cartData.total.toFixed(2)}
-
-Timestamp: ${new Date(cartData.timestamp).toLocaleString()}
-
-Please contact the customer at ${userEmail} to process this order.
-      `;
+      const emailMessage = buildCartEnquiryText(cartItems, {
+        name: userName,
+        email: userEmail,
+        credits: user.simulationTokens,
+      });
 
       // Use the existing /api/send-email endpoint with the correct format.
       // It requires a bearer token — without one it answers 401, and the global
@@ -441,10 +414,10 @@ Please contact the customer at ${userEmail} to process this order.
 
           {/* Current page label. The old parent crumb exposed the internal route
               layout name ("Dashboard") and raw slugs ("Deep-Similarity"). */}
-          <div id="breadcrumbs" className="hidden min-w-0 lg:block">
-            <nav aria-label="Breadcrumb" className="w-max">
-              <ol className="m-0 flex w-full list-none flex-wrap items-center rounded-md bg-transparent p-0">
-                <li className="flex items-center font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased">
+          <div id="breadcrumbs" className="hidden min-w-0 sm:block">
+            <nav aria-label="Breadcrumb" className="min-w-0">
+              <ol className="m-0 flex w-full list-none items-center rounded-md bg-transparent p-0">
+                <li className="flex min-w-0 items-center font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased">
                   <span className="block truncate font-sans text-sm font-medium leading-normal text-blue-gray-900 opacity-100 antialiased dark:text-slate-100">
                     {pageLabel}
                   </span>
@@ -478,7 +451,9 @@ Please contact the customer at ${userEmail} to process this order.
             <MagnifyingGlassIcon className="h-5 w-5 shrink-0 text-blue-gray-500 dark:text-slate-300 sm:h-4 sm:w-4 sm:text-slate-400 dark:sm:text-slate-400" aria-hidden="true" />
             <span className="hidden sm:inline lg:min-w-[7.5rem]">Search…</span>
             <kbd className="hidden rounded border border-slate-200 bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-slate-500 shadow-sm sm:inline-block dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
-              {shortcutLabel}
+              {/* ⌘ is outside Roboto's Latin files. In the page font it would make
+                  the browser fetch the 21 KB symbols file just for this hint. */}
+              <span style={{ fontFamily: "system-ui, sans-serif" }}>{shortcutLabel}</span>
             </kbd>
           </button>
 
@@ -664,7 +639,7 @@ Please contact the customer at ${userEmail} to process this order.
               <>
                 <img
                   alt="User Avatar"
-                  src={withAppBase("/img/team-1.jpeg")}
+                  src={avatarUrl}
                   className="relative inline-block h-9 w-9 !rounded-full border border-gray-900 object-cover object-center p-0.5"
                 />
                 <span className="hidden font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-100 lg:block">
@@ -702,6 +677,10 @@ Please contact the customer at ${userEmail} to process this order.
           </NavbarDropdown>
         </div>
       </div>
+      {/* On a phone the buttons fill the first row, so the page name gets its own. */}
+      <p id="mobile-page-title" className="m-0 mt-1 truncate px-4 font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-100 sm:hidden">
+        {pageLabel}
+      </p>
       {paletteLoaded && (
         <Suspense fallback={null}>
           <LazyCommandPalette

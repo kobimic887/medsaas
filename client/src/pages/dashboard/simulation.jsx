@@ -26,6 +26,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/auth';
 import { SAVED_SEARCH_QUEUED_EVENT, SearchHistory, recordCompoundSearch, takeQueuedSavedSearch } from '@/components/SearchHistory';
+import { notifyCreditsChanged } from '@/utils/sessionQueues';
 import { HOME_FOCUS_EVENT, takeQueuedHomeSearchFocus } from '@/utils/commandPaletteStorage';
 import { ReopenReport } from '@/components/workspace/ReopenReport';
 import { REOPEN_PAGE_SIZE, buildSetDraft, nextReopenStep, takeQueuedSetReopen } from '@/utils/savedSets';
@@ -1925,6 +1926,7 @@ export function Simulation({ active = true }) {
     } finally {
       window.clearTimeout(timeout);
       setSimLoading(false);
+      notifyCreditsChanged();
     }
   };
     const clearDiffDockStorage = () => {
@@ -1993,6 +1995,7 @@ export function Simulation({ active = true }) {
     } finally {
       window.clearTimeout(timeout);
       setDiffDockLoading(false);
+      notifyCreditsChanged();
     }
   };
 

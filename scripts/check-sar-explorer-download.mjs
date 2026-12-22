@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SAR Explorer download page: executes the link and platform logic, and checks that the
 // page is routed, listed in navigation and names the upstream program it is built on.
+import { pageTitleFor } from '../client/src/utils/pageTitles.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -64,7 +65,7 @@ const checks = [
   ['page is hidden from both menus but keeps its header label',
     /element: <SarExplorer \/>,\s*hideFromMenu: true,/.test(routes)
     && !navbar.includes('path: "/dashboard/sar-explorer"')
-    && navbar.includes('"sar-explorer": "SAR Explorer"')],
+    && pageTitleFor('/dashboard/sar-explorer') === 'SAR Explorer'],
   ['page renders every installer through the shared link builder',
     page.includes('SAR_EXPLORER_INSTALLERS.map(') && page.includes('sarExplorerDownloadUrl(installer)')],
   ['external links cannot reach back into the app window',

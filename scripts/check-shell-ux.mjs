@@ -34,6 +34,9 @@ import {
 } from '../client/src/utils/authInterceptor.js';
 import { installStorageNamespace, matchStorageEventKey } from '../client/src/utils/storageNamespace.js';
 import { RESULT_BASELINE_STORAGE_KEY } from '../client/src/utils/resultViewStorage.js';
+import { createCreditRefresher } from '../client/src/utils/creditRefresh.js';
+import { CREDITS_CHANGED_EVENT, notifyCreditsChanged } from '../client/src/utils/sessionQueues.js';
+import { documentTitleFor, pageTitleFor } from '../client/src/utils/pageTitles.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -79,8 +82,8 @@ const checks = [
   ['home activity fetch has a hard timeout', dashboardhome.includes('DASHBOARD_FETCH_TIMEOUT_MS') && dashboardhome.includes('controller.abort()')],
   ['History loads logs independently of the activity feed', controlpanel.includes("buildApiUrl('/simulation-logs')") && !controlpanel.includes("'/activity'") && !controlpanel.includes('activityData')],
   ['History timeout leaves loading and allows retry', /setLogsError\("Request timed out"\);\s*setLogsLoading\(false\);[\s\S]*?CONTROL_PANEL_FETCH_TIMEOUT_MS/.test(controlpanel) && controlpanel.includes('Retry')],
-  ['Home opens Simulation and prior activity is labeled History', /name: "home",\s*path: "\/simulation"/.test(routes) && /name: "history",\s*path: "\/controlpanel"/.test(routes) && navbar.includes('simulation: "Home"') && navbar.includes('controlpanel: "History"')],
-  ['Scaffolding Hop retains the linker route and command palette destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && navbar.includes('"link-fragments": "Scaffolding Hop"') && PAGE_DESTINATIONS.some((d) => d.label === 'Scaffolding Hop' && d.path === '/dashboard/link-fragments')],
+  ['Home opens Simulation and prior activity is labeled History', /name: "home",\s*path: "\/simulation"/.test(routes) && /name: "history",\s*path: "\/controlpanel"/.test(routes) && pageTitleFor('/dashboard/simulation') === 'Home' && pageTitleFor('/dashboard/controlpanel') === 'History'],
+  ['Scaffolding Hop retains the linker route and command palette destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && pageTitleFor('/dashboard/link-fragments') === 'Scaffolding Hop' && PAGE_DESTINATIONS.some((d) => d.label === 'Scaffolding Hop' && d.path === '/dashboard/link-fragments')],
   ['home page does not show compute-admin URLs', !controlpanel.includes('Compute services') && !controlpanel.includes('fetchComputeEndpoints')],
   ['notifications activity fetch has a hard timeout', notifications.includes('NOTIFICATIONS_FETCH_TIMEOUT_MS') && notifications.includes('controller.abort()')],
   ['cart enquiry and review-page checkout have a hard timeout', navbar.includes('CART_FETCH_TIMEOUT_MS') && navbar.includes('Enquiry timed out') && read('client/src/pages/dashboard/review-order.jsx').includes('window.setTimeout(() => controller.abort(), 15000)') && read('client/src/pages/dashboard/review-order.jsx').includes('The request timed out')],
@@ -135,6 +138,12 @@ const checks = [
     && !viewerStorage.includes('clearResultViewStorage')
     && constants.includes('clearCommandPaletteStorage()')
     && constants.includes('clearResultViewStorage()')],
+  ['navbar avatar is a small bundled image, not the full-size public photo',
+    navbar.includes('import avatarUrl from "@/assets/avatar-72.jpeg"') && navbar.includes('src={avatarUrl}')
+    && !navbar.includes('/img/team-1.jpeg')
+    && readFileSync(path.join(root, 'client/src/assets/avatar-72.jpeg')).length < 4096],
+  ['navbar shortcut glyph uses the system font instead of the Roboto symbols file',
+    navbar.includes('<span style={{ fontFamily: "system-ui, sans-serif" }}>{shortcutLabel}</span>')],
   ['cart actions use non-blocking status UI', navbar.includes('showActionMessage') && !navbar.includes('alert(')],
   ['cart actions cannot be double-submitted', navbar.includes('disabled={cartAction !== null}')],
   ['cart actions abort on shell exit', navbar.includes('cartRequestControllerRef.current?.abort()') && navbar.includes('signal: controller.signal')],
@@ -153,6 +162,29 @@ const checks = [
   ['company feedback timer clears on route exit', companyAdmin.includes('window.clearTimeout(messageTimerRef.current)')],
   ['company admin fetches abort on route exit', companyAdmin.includes('refreshAll(controller.signal)') && companyAdmin.includes('return () => controller.abort()')],
 ];
+
+// --- Browser tab titles and the top-bar page name ---------------------------
+const layoutRoutes = (layout) => {
+  const block = routes.slice(routes.indexOf('export const routes')).split(/\n {4}layout: "/).find((part) => part.startsWith(`${layout}"`)) || '';
+  return [...block.matchAll(/\bname: "([^"]+)",\s*path: "([^"]+)"/g)].map(([, name, pagePath]) => ({ name, path: `/${layout}${pagePath}` }));
+};
+const dashboardRoutes = layoutRoutes('dashboard');
+checks.push(['every dashboard route has a title equal to its sidebar name',
+  dashboardRoutes.length === 19
+  && dashboardRoutes.every(({ name, path: route }) => pageTitleFor(route).toLowerCase() === name.toLowerCase())]);
+checks.push(['every public and auth route except the landing page has a title',
+  layoutRoutes('main').length === 7 && layoutRoutes('auth').length === 2
+  && [...layoutRoutes('main'), ...layoutRoutes('auth')].every(({ path: route }) => Boolean(pageTitleFor(route)) === (route !== '/main/mainHome'))]);
+checks.push(['tab titles name the page and platform, ignore case and trailing slashes, and never echo unknown paths',
+  documentTitleFor('/dashboard/paid-plans', 'Pyxis') === 'Plans & Credits · Pyxis'
+  && documentTitleFor('/dashboard/PAID-plans/', 'Pyxis') === 'Plans & Credits · Pyxis'
+  && documentTitleFor('/dashboard', 'Pyxis') === 'Home · Pyxis'
+  && documentTitleFor('/main/mainHome', 'Pyxis') === 'Pyxis'
+  && documentTitleFor('/dashboard/secret-molecule', 'Pyxis') === 'Pyxis']);
+checks.push(['all three layouts set the tab title and the page name shows at every width',
+  [navbar, mainpage, read('client/src/layouts/auth.jsx')].every((source) => source.includes('useDocumentTitle(pathname)'))
+  && navbar.includes('id="breadcrumbs" className="hidden min-w-0 sm:block"')
+  && /id="mobile-page-title" className="[^"]*truncate[^"]*sm:hidden"/.test(navbar)]);
 
 const runs = Array.from({ length: 500 }, (_, id) => ({ id: String(id), status: 'completed' }));
 runs[499] = { simulationKey: 'long-run-identifier-499', pdbId: 'TEST', SMILES: 'N%23C', status: 'failed' };
@@ -236,6 +268,25 @@ const dockWidth = Number(read('client/src/context/index.jsx').match(/SIDENAV_DOC
 const tailwind2xl = Number(read('client/tailwind.config.cjs').match(/screens: \{ "2xl": "(\d+)px" \}/)?.[1]);
 checks.push(['sidebar dock width equals the Tailwind 2xl screen', dockWidth > 0 && dockWidth === tailwind2xl]);
 checks.push(['sidenav closes on navigation using the shared dock width', read('client/src/widgets/layout/sidenav.jsx').includes('window.innerWidth < SIDENAV_DOCK_MIN_WIDTH')]);
+
+const sidenav = read('client/src/widgets/layout/sidenav.jsx');
+const shellController = read('client/src/context/index.jsx');
+checks.push(['sidebar logo opens Home inside the dashboard, never the marketing site',
+  /<Link to="\/dashboard\/simulation" aria-label=\{`\$\{brandName\} home`\} onClick=\{closeDrawer\}/.test(sidenav) && !sidenav.includes('to="/"')]);
+// Evaluate the real inert expression for every sidebar state.
+const inertFor = new Function('sidenavDocked', 'openSidenav', `return ${sidenav.match(/inert=\{(.+?)\}\n/)[1]};`);
+checks.push(['only a closed, undocked sidebar leaves the tab order',
+  inertFor(false, false) === '' && inertFor(false, true) === undefined
+  && inertFor(true, true) === undefined && inertFor(true, false) === undefined]);
+checks.push(['sidebar drawer takes focus, closes on Escape and returns focus to the menu button',
+  sidenav.includes('closeButtonRef.current?.focus(') && sidenav.includes('event.key !== "Escape"')
+  && sidenav.includes('getElementById("mobile-menu-toggle")?.focus(') && navbar.includes('id="mobile-menu-toggle"')]);
+const shellReducer = new Function(`${shellController.slice(shellController.indexOf('export function reducer'), shellController.indexOf('// Must equal')).replace('export ', '')} return reducer;`)();
+const undocked = shellReducer({ openSidenav: true, sidenavDocked: true, sidenavType: 'white' }, { type: 'SIDENAV_DOCKED', value: false });
+checks.push(['only crossing the dock width changes the drawer, not every resize',
+  undocked.openSidenav === false && undocked.sidenavDocked === false && undocked.sidenavType === 'white'
+  && shellController.includes("query.addEventListener('change', handleChange)")
+  && !shellController.includes("addEventListener('resize'")]);
 
 // --- Spotlight Command Palette executable regressions -----------------------
 const memberPages = getVisiblePageDestinations({ isAdmin: false });
@@ -680,7 +731,7 @@ checks.push(['authInterceptor extractRequestAuth handles Request, Headers, tuple
   && isSameOrigin('https://api.stripe.com/v1/charges', { href: 'https://pyxis.example/dashboard/simulation', origin: 'https://pyxis.example' }) === false
   && appPathname('/staging/auth/sign-in', '/staging') === '/auth/sign-in']);
 
-async function runInterceptorScenario(fn) {
+async function runInterceptorScenario(fn, basePath = '') {
   const store = new PaletteStorage();
   const loc = { href: 'https://pyxis.example/dashboard/simulation', pathname: '/dashboard/simulation', origin: 'https://pyxis.example' };
   let clears = 0;
@@ -690,8 +741,7 @@ async function runInterceptorScenario(fn) {
     originalFetch: (input, init) => responder(input, init),
     getLocation: () => loc,
     getStorage: () => store,
-    basePath: '',
-    signInPath: '/auth/sign-in',
+    basePath,
     onClearAuth: () => {
       clears += 1;
       store.removeItem('user_info');
@@ -830,6 +880,20 @@ checks.push(['authInterceptor guards delayed 401 across switches & torn writes, 
   && preservesCurrent401Semantics
   && bareAndOtherAuthPreserved]);
 
+// An expired session goes to sign-in carrying the page it was on.
+const redirectFrom = (pathname, search, basePath) => runInterceptorScenario(async ({ store, loc, authFetch, getState }) => {
+  Object.assign(loc, { pathname, search });
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  await authFetch('/api/activity', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  return getState().redirects.join();
+}, basePath);
+checks.push(['a 401 sends the user to sign-in with a return path, inside /staging/ too',
+  await redirectFrom('/dashboard/link-fragments', '?job=j1', '') === '/auth/sign-in?next=%2Fdashboard%2Flink-fragments%3Fjob%3Dj1'
+  && await redirectFrom('/staging/dashboard/link-fragments', '?job=j1', '/staging') === '/staging/auth/sign-in?next=%2Fdashboard%2Flink-fragments%3Fjob%3Dj1'
+  && await redirectFrom('/staging/dashboard/simulation', '', '/staging') === '/staging/auth/sign-in'
+  && await redirectFrom('/main/insights', '', '') === '/auth/sign-in']);
+
 // --- /api/validate-token classification, dedupe & role-sensitive bypass -----
 checks.push(['validate-token classifier separates 200 valid:false / 401 from transient 5xx/429/malformed',
   classifyValidateTokenResponse({ status: 200, ok: true, body: { valid: false, error: 'disabled' } }).status === 'invalid'
@@ -921,6 +985,94 @@ checks.push(['token validator dedupes safely, enforces force on admin routes, is
   && rTimeout.status === 'transient-error' && rTimeout.reason === 'timeout'
   && rInvalid200.status === 'invalid'
   && validateCalls === 4]);
+
+// --- Credit balance refresh after metered requests --------------------------
+{
+  const timers = new Map();
+  let nextTimer = 0;
+  const signals = [];
+  const refresher = createCreditRefresher({
+    refresh: (signal) => signals.push(signal),
+    setTimer: (fn) => { timers.set(++nextTimer, fn); return nextTimer; },
+    clearTimer: (id) => timers.delete(id),
+  });
+  const flush = () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } };
+  refresher.schedule(); refresher.schedule(); refresher.schedule();
+  const oneTimer = timers.size === 1 && signals.length === 0;
+  flush();
+  refresher.schedule();
+  flush();
+  const newestWins = signals.length === 2 && signals[0].aborted && !signals[1].aborted;
+  refresher.schedule();
+  refresher.dispose();
+  flush();
+  checks.push(['credit refresh coalesces a burst, supersedes the older read and stops on unmount',
+    oneTimer && newestWins && signals.length === 2 && signals[1].aborted && timers.size === 0]);
+
+  // Run the navbar's real validation callback against the real token validator.
+  const source = navbar.slice(navbar.indexOf('useCallback(async (signal, currentPath') + 'useCallback('.length, navbar.indexOf('  }, [navigate]);\n\n  useEffect(() => {\n    closePalette(false)')) + '}';
+  let live = realSigninJwt;
+  let session = { user: realSigninUser, key: sessionKeyFor(realSigninUser, realSigninJwt) };
+  let signOuts = 0;
+  let requests = 0;
+  let respond;
+  const balance = (simulationTokens) => ({ status: 200, ok: true, json: async () => ({ valid: true, user: { ...realValidateUser, simulationTokens } }) });
+  const tokens = createTokenValidator({ timeoutMs: 1000, fetchImpl: (_url, options) => { requests += 1; return respond(options); } });
+  const context = {
+    getAuthToken: () => live,
+    authHandlersRef: { current: {
+      clearAuthSession: () => { signOuts += 1; },
+      syncUser: (user, token) => { session = { user, key: sessionKeyFor(user, token) }; },
+    } },
+    navigate: () => {}, resetTokenValidationCache: tokens.reset, validateSessionToken: tokens.validate,
+    isRoleSensitivePath, API_CONFIG: { buildApiUrl: (url) => url },
+  };
+  const validate = new Function(...Object.keys(context), `return (${source});`)(...Object.values(context));
+  const read = (options) => validate(new AbortController().signal, '/dashboard/protein-folding', options);
+  const before = session.key;
+
+  respond = async () => balance(20);
+  await read();
+  await read();
+  const cachedRoutes = requests === 1;
+  respond = async () => balance(19);
+  await read({ fresh: true });
+  checks.push(['a credit refresh bypasses the 30 s cache, updates the balance and keeps sessionKey',
+    cachedRoutes && requests === 2 && session.user.simulationTokens === 19 && session.key === before]);
+
+  // The route check started before the charge; its older balance must not win.
+  tokens.reset();
+  respond = (options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+  });
+  const stale = read();
+  respond = async () => balance(18);
+  await read({ fresh: true });
+  await stale;
+  checks.push(['a credit refresh never reuses a validation that began before the charge', session.user.simulationTokens === 18]);
+
+  const failures = [async () => ({ status: 503, ok: false, json: async () => null }), async () => ({ status: 429, ok: false, json: async () => null }), async () => { throw new TypeError('offline'); }];
+  for (respond of failures) await read({ fresh: true });
+  live = null;
+  await read({ fresh: true });
+  checks.push(['a failed credit refresh changes nothing and signs nobody out',
+    signOuts === 0 && session.user.simulationTokens === 18 && session.key === before]);
+  live = realSigninJwt;
+  respond = async () => ({ status: 200, ok: true, json: async () => ({ valid: false }) });
+  await read({ fresh: true });
+  checks.push(['a credit refresh still honours a session the server rejects', signOuts === 1]);
+
+  let events = 0;
+  globalThis.window = { dispatchEvent: (event) => { if (event.type === CREDITS_CHANGED_EVENT) events += 1; } };
+  try { notifyCreditsChanged(); } finally { delete globalThis.window; }
+  const homePage = readFileSync(path.join(root, 'client/src/pages/dashboard/simulation.jsx'), 'utf8');
+  const settles = (page, count) => (page.match(/finally \{[^}]*notifyCreditsChanged\(\);/g) || []).length === count;
+  checks.push(['docking, DiffDock, folding and generation announce credit changes when they settle',
+    events === 1 && settles(homePage, 2) && settles(folding, 1) && settles(generation, 1)
+    && navbar.includes('window.addEventListener(CREDITS_CHANGED_EVENT, refresher.schedule)')
+    && navbar.includes('window.removeEventListener(CREDITS_CHANGED_EVENT, refresher.schedule)')
+    && navbar.includes('refresher.dispose()')]);
+}
 
 // --- Spotlight independent per-source timeouts, partial failure & retry -----
 let liveToken = tokenAlice1;

@@ -1,8 +1,9 @@
 import { lazy, Suspense } from "react";
-import { Routes, Route } from "react-router-dom";
+import { Routes, Route, useLocation } from "react-router-dom";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 
 // Load auth screens directly rather than importing "@/routes", which pulls all
 // dashboard route descriptors and Heroicons into the signed-out entry path.
@@ -10,6 +11,8 @@ const SignIn = lazy(() => import("@/pages/auth/sign-in"));
 const SignUp = lazy(() => import("@/pages/auth/sign-up"));
 
 export function Auth() {
+  const { pathname } = useLocation();
+  useDocumentTitle(pathname);
   return (
     <div className="relative min-h-screen w-full">
       <StagingBanner />

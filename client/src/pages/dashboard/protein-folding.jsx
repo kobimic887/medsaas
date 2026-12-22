@@ -4,6 +4,7 @@ import FoldHistoryPanel from "@/components/folding/FoldHistoryPanel";
 import { buildFoldRequest, foldInputIssues, foldStructures, isGlueComplex, finiteFoldScores, foldHistoryEntities } from "@/utils/openfold";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
 import { withAppBase } from "@/utils/appEnv";
+import { notifyCreditsChanged } from "@/utils/sessionQueues";
 import { FOLDING_INPUT_SAMPLES, FOLDING_STRUCTURE_SAMPLES } from "@/data/foldingSamples";
 
 const ENTITY_COLORS = {
@@ -335,6 +336,7 @@ const ProteinFolding = () => {
       }
       setError(err.message);
     } finally {
+      notifyCreditsChanged();
       if (mountedRef.current && requestControllerRef.current === controller) {
         setLoading(false);
         requestControllerRef.current = null;

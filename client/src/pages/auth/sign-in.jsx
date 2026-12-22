@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AuthShell } from "@/components/AuthShell";
 import { useAuth } from "@/context/auth";
 import { API_CONFIG } from "@/utils/constants";
+import { safeReturnPath } from "@/utils/returnPath";
 
 const AUTH_FETCH_TIMEOUT_MS = 15_000;
 
@@ -138,7 +139,7 @@ export function SignIn() {
         if (!loginResult.success) {
           throw new Error(loginResult.error || "Login failed");
         }
-        navigate("/dashboard/simulation");
+        navigate(safeReturnPath(searchParams.get("next")));
       } else {
         setError("Invalid credentials");
       }

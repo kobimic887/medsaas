@@ -5,10 +5,12 @@ import { Footer } from "@/widgets/layout/footer";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import routes from "@/routes";
 
 export function MainPage() {
   const { pathname } = useLocation();
+  useDocumentTitle(pathname);
   const isLandingPage = pathname.includes("/mainHome");
 
   return (

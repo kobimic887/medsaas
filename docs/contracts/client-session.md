@@ -27,3 +27,24 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   auth (`Request` + `init.headers` overrides) against live storage and ignores
   delayed same-origin 401s for superseded tokens or mid-login torn writes while
   preserving active-session 401 logout semantics.
+- Credit balance: the navbar shows `simulationTokens` from auth state. When a metered
+  request settles (docking, DiffDock, folding, molecule generation), on success or
+  failure, the page calls `notifyCreditsChanged()` (`client/src/utils/sessionQueues.js`).
+  `DashboardNavbar` waits 500 ms (`client/src/utils/creditRefresh.js`), drops the
+  cached or in-flight validation, which may predate the charge, and re-reads through
+  the same `validateSessionToken` → `syncUser` path. `sessionKey` stays the same, so
+  nothing remounts, and transient errors never sign anyone out. It only reads: credits
+  are still granted, charged and refunded by the server. New metered or
+  credit-granting flows must call it.
+- Return after sign-in: `RequireAuth` and the 401 interceptor send the user to
+  `/auth/sign-in?next=<dashboard path + query>` (`client/src/utils/returnPath.js`).
+  `next` is untrusted input: only `/dashboard/<page>` passes, and everything else
+  becomes Home. Paths in `next` are app-level, without `/staging`; the router's
+  basename or the interceptor adds the base. Read it only through `safeReturnPath` /
+  `returnPathFromSearch`. `sign-in.jsx` and `GuestOnly` must agree, because `login()`
+  re-renders `GuestOnly` first. Demo sign-in always opens Home. `next` is recorded for
+  a missing or expired session, never when a live session ends (Sign Out in any tab,
+  or `valid: false`), so one user's last page is not handed to the next.
+  `RequireAuth` makes that call because its redirect lands after the navbar's own
+  `navigate()`. Stripe's `session_id` is kept only for `compound-orders`, which needs
+  it to confirm the payment.
