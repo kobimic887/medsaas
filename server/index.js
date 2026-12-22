@@ -3,6 +3,7 @@ import fs from 'fs';
 import axios from 'axios';
 import { execFile } from 'child_process';
 import express from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import fetch from 'node-fetch';
 import { MongoClient, ObjectId } from 'mongodb';
@@ -307,6 +308,16 @@ const allowedOrigins = new Set([APP_BASE_URL, FRONTEND_URL].filter(Boolean).map(
   try { return new URL(value).origin; } catch { return value; }
 }));
 
+// Do not drop this line when resolving a merge: the August merge b0ea769 deleted
+// it silently, and every API and structure download went out uncompressed for
+// months. nginx does not compress for us. test/request-path.test.mjs guards it.
+// Precompressed assets already carry Content-Encoding and are left alone; a range
+// response must keep the exact bytes its Content-Range names.
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => !res.getHeader('Content-Range')
+    && (/^chemical\//.test(String(res.getHeader('Content-Type'))) || compression.filter(req, res)),
+}));
 app.use(express.json({ limit: '8mb' }));
 app.use(cors({
   origin(origin, callback) {
