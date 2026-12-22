@@ -119,9 +119,17 @@ export function ResultToolbar({
         {/* Sort, Filter, Columns, Compare, Export, Report */}
         <div className="flex flex-wrap items-center gap-1.5">
           <input type="search" aria-label="Filter loaded results by compound code"
-            placeholder="Find code in results" maxLength={100} value={codeFilter}
+            placeholder="Find code or paste list" value={codeFilter}
+            title="Find part of a code, or paste multiple codes separated by commas, tabs or lines for exact matches"
+            onPaste={(event) => {
+              const codes = event.clipboardData.getData('text').split(/[\r\n\t,]+/).map((code) => code.trim()).filter(Boolean);
+              if (codes.length < 2) return;
+              event.preventDefault();
+              onCodeFilterChange(codes.join(', '));
+            }}
             onChange={(event) => onCodeFilterChange(event.target.value)}
             className="w-44 max-w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" />
+          {codeFilter.includes(',') && <span className="text-xs text-slate-500">Exact code list</span>}
           {/* Quick Sort */}
           <div className="inline-flex items-center gap-1">
             <label htmlFor={`${uid}-sort`} className="sr-only">Sort results by</label>
@@ -350,7 +358,7 @@ export function ResultToolbar({
       )}
       {hiddenSelectedCount > 0 && (
         <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
-          {hiddenSelectedCount} selected {hiddenSelectedCount === 1 ? 'row is' : 'rows are'} hidden by numeric/collection filters and remain included in docking and orders.
+          {hiddenSelectedCount} selected {hiddenSelectedCount === 1 ? 'row is' : 'rows are'} hidden by local filters and remain included in docking and orders.
         </p>
       )}
 

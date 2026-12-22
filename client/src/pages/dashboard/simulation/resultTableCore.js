@@ -256,13 +256,17 @@ export function filterAndSortIndices(topMolecules, baseIndices, options = {}) {
 
   const codeTerm = codeFilter.replace(/\s+/g, '').toLowerCase();
   let filtered = baseIndices;
+  const exactCodes = codeTerm.includes(',') ? new Set(codeTerm.split(',').filter(Boolean)) : null;
   if (codeTerm || activeCollections || activeNumeric.length > 0) {
     filtered = [];
     for (const idx of baseIndices) {
       const mol = topMolecules[idx];
       if (!mol) continue;
       if (activeCollections && !activeCollections.has(rowCollectionKey(mol))) continue;
-      if (codeTerm && !rowDisplayCode(mol, idx).replace(/\s+/g, '').toLowerCase().includes(codeTerm)) continue;
+      if (codeTerm) {
+        const code = rowDisplayCode(mol, idx).replace(/\s+/g, '').toLowerCase();
+        if (exactCodes ? !exactCodes.has(code) : !code.includes(codeTerm)) continue;
+      }
       const descriptor = activeNumeric.length ? descriptorFor(mol) : null;
       let keep = true;
       for (const filter of activeNumeric) {

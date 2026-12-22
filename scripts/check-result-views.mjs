@@ -264,6 +264,8 @@ test('sorting places missing/unparseable values last in both asc and desc and br
   assert.deepEqual(filterAndSortIndices(codeRows, [2, 1, 0], { codeFilter: 'bas10' }).indices, [2, 0]);
   assert.deepEqual(filterAndSortIndices(codeRows, [1, 0], { codeFilter: 'vpx 5' }).indices, [1]);
   assert.equal(filterAndSortIndices(codeRows, [1], { codeFilter: '   ' }).hasActiveFilter, false);
+  assert.deepEqual(filterAndSortIndices(codeRows, [2, 1, 0], { codeFilter: 'bas10, vpx5' }).indices, [2, 0]);
+  assert.deepEqual(filterAndSortIndices(codeRows, [1, 2], { codeFilter: 'BAS 10, VPX55' }).indices, [1, 2]);
   // Natural string collation: BAS 2 sorts before BAS 10.
   const ascCode = filterAndSortIndices(sampleMolecules, [0, 1], {
     sort: { field: 'code', direction: 'asc' },
