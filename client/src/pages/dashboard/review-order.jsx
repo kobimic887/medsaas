@@ -22,7 +22,10 @@ export default function ReviewOrder() {
   const requestRef = useRef(null);
   const requestIdRef = useRef(0);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  // One message, shown once: beside the buttons when a button there caused it,
+  // otherwise above the cart. The form is long, so the other place is off screen.
+  const [notice, setNotice] = useState({ text: '', place: 'cart' });
+  const setMessage = (text, place = 'cart') => setNotice({ text, place });
   const [addresses, setAddresses] = useState(null);
   const edited = useRef(false);
   const [prefilled, setPrefilled] = useState(false);
@@ -44,7 +47,7 @@ export default function ReviewOrder() {
   const quote = activeReviewedQuote(reviewed, signature);
   const quoteSummary = summarizeQuoteQuantities(quote);
 
-  const loadQuoteOrCheckout = async (reviewOnly = false) => {
+  const loadQuoteOrCheckout = async (reviewOnly = false, place = 'actions') => {
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -55,7 +58,7 @@ export default function ReviewOrder() {
       setReviewed(null);
     }
     setBusy(true);
-    setMessage('');
+    setMessage('', place);
     try {
       const result = await requestCompoundCheckout({ storage: localStorage, manualAddresses: addresses ?? {}, reviewed: reviewedRef.current, reviewOnly, signal: controller.signal, buildApiUrl: API_CONFIG.buildApiUrl, authToken: getAuthToken() });
       if (requestId !== requestIdRef.current) return;
@@ -65,16 +68,16 @@ export default function ReviewOrder() {
           setReviewed(null);
           setMessage(result.reviewed?.signature && result.reviewed.signature !== signature
             ? 'Your cart changed. Review the updated order before continuing.'
-            : 'The quote response was incomplete. Refresh the quote to try again.');
+            : 'The quote response was incomplete. Refresh the quote to try again.', place);
           return;
         }
         reviewedRef.current = result.reviewed;
         setReviewed(result.reviewed);
-        if (result.kind === 'prices_changed') setMessage('Prices changed. Review the new total, then select Submit order to accept it.');
+        if (result.kind === 'prices_changed') setMessage('Prices changed. Review the new total, then select Submit order to accept it.', place);
       } else if (result.kind === 'expired') {
         reviewedRef.current = null;
         setReviewed(null);
-        setMessage('The payment session expired. Your cart is saved. Refresh the quote before starting a new checkout.');
+        setMessage('The payment session expired. Your cart is saved. Refresh the quote before starting a new checkout.', place);
       } else if (result.kind === 'order') navigate(`/dashboard/compound-orders?order_id=${encodeURIComponent(result.orderId)}`);
       else if (result.kind === 'redirect') window.location.href = result.url;
     } catch (error) {
@@ -83,7 +86,7 @@ export default function ReviewOrder() {
           reviewedRef.current = null;
           setReviewed(null);
         }
-        setMessage(error.name === 'AbortError' ? 'The request timed out. Your cart is saved; please try again.' : error.message);
+        setMessage(error.name === 'AbortError' ? 'The request timed out. Your cart is saved; please try again.' : error.message, place);
       }
     } finally {
       window.clearTimeout(timeout);
@@ -111,7 +114,7 @@ export default function ReviewOrder() {
   useEffect(() => {
     reviewedRef.current = null;
     setReviewed(null);
-    if (cart.length && cart.every(isOwnedCartItem)) loadQuoteOrCheckout(true);
+    if (cart.length && cart.every(isOwnedCartItem)) loadQuoteOrCheckout(true, 'cart');
     else { setBusy(false); setMessage(cart.length ? 'Remove unavailable legacy items before reviewing your order.' : ''); }
     return () => { requestRef.current?.abort(); ++requestIdRef.current; };
   }, [signature]);
@@ -129,7 +132,7 @@ export default function ReviewOrder() {
 
   return <div className="mx-auto max-w-6xl space-y-6 py-6 text-slate-900 dark:text-slate-100">
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-3xl font-bold">Review order</h1><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Check the structures, packs, quoted quantities and server-verified prices before submitting.</p></div><Link to="/dashboard/simulation" className="rounded-lg border border-teal-600 px-4 py-2">Find compounds</Link></header>
-    {message && <p role="alert" className="rounded-lg border border-amber-400 p-4">{message}</p>}
+    {notice.text && notice.place === 'cart' && <p role="alert" className="rounded-lg border border-amber-400 p-4">{notice.text}</p>}
     {busy && <p role="status">Checking your order…</p>}
     {!cart.length ? <p>Your cart is empty. Add a pack from Home to get started.</p> : <>
       <div className="space-y-3">{cart.map((item, index) => <article key={item.entryId || index} className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
@@ -164,7 +167,7 @@ export default function ReviewOrder() {
           <OrderAddresses key={prefilled ? 'saved' : 'new'} value={addresses} onChange={(next) => { edited.current = true; setAddresses(next); }} />
         </fieldset>
         <p className="text-sm">Submit this order directly to Pyxis. No card is required and no payment will be taken. You can find the record under Compound orders.</p>
-        {message && <p className="font-medium text-red-700 dark:text-red-300">{message}</p>}
+        {notice.text && notice.place === 'actions' && <p role="alert" className="font-medium text-red-700 dark:text-red-300">{notice.text}</p>}
         <div className="flex flex-wrap gap-3">
           <button type="button" disabled={busy || cart.some((item) => !isOwnedCartItem(item))} onClick={() => loadQuoteOrCheckout(true)} className="rounded-lg border border-teal-600 px-4 py-2">Refresh quote</button>
           <button type="submit" disabled={busy || !quote} className="rounded-lg bg-teal-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Submit order</button>

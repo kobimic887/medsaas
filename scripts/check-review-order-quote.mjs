@@ -425,5 +425,14 @@ await test('review-order.jsx wires validated quote summary, clears reviewed on r
   assert.equal(cartCardsSection.includes('quoteSummary'), false);
 });
 
+await test('review-order.jsx shows each message once: button results beside the buttons, the rest above the cart', () => {
+  assert.equal(reviewPage.split('{notice.text}').length - 1, 2);
+  const [aboveForm, form] = reviewPage.split('<form ');
+  assert.ok(aboveForm.includes("notice.place === 'cart' && <p role=\"alert\""));
+  assert.ok(form.includes("notice.place === 'actions' && <p role=\"alert\""));
+  assert.ok(reviewPage.includes("loadQuoteOrCheckout = async (reviewOnly = false, place = 'actions')"));
+  assert.ok(reviewPage.includes("cart.every(isOwnedCartItem)) loadQuoteOrCheckout(true, 'cart')"));
+});
+
 console.log(`\nreview-order quote verification: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
