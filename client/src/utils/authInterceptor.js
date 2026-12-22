@@ -10,7 +10,8 @@
 // storm an expired token triggers. A soft nav would leave components racing.
 
 import { clearAuthStorage } from './constants.js';
-import { APP_BASE_PATH, withAppBase } from './appEnv.js';
+import { APP_BASE_PATH } from './appEnv.js';
+import { signInPathFor } from './returnPath.js';
 import {
   AUTH_TOKEN_KEY,
   accountIdentityOf,
@@ -19,8 +20,6 @@ import {
   getStoredUserFrom,
   isUserMatchingToken,
 } from './authSession.js';
-
-const SIGN_IN_PATH = withAppBase('/auth/sign-in');
 
 // The browser path includes the build base (e.g. "/staging/auth/sign-in");
 // compare the app-level path instead so the guard works on both builds.
@@ -208,7 +207,6 @@ export function createAuthFetch({
   getLocation = () => (typeof window !== 'undefined' ? window.location : null),
   getStorage = () => (typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null),
   basePath = APP_BASE_PATH,
-  signInPath = SIGN_IN_PATH,
   onClearAuth = clearAuthStorage,
   onRedirect = (path) => {
     const loc = getLocation();
@@ -224,14 +222,17 @@ export function createAuthFetch({
     const loc = getLocation();
     // Never bounce while already on an auth page (avoids a redirect loop and
     // avoids reacting to a 401 from the login request itself).
-    if (!loc || appPathname(loc.pathname, basePath).startsWith('/auth')) return false;
+    const pathname = loc ? appPathname(loc.pathname, basePath) : '';
+    if (!loc || pathname.startsWith('/auth')) return false;
     const currentSnapshot = readAuthStorageSnapshot(getStorage());
     if (!shouldHandleAuthFailure({ requestAuth, startedSnapshot, currentSnapshot })) {
       return false;
     }
     isRedirecting = true;
     onClearAuth();
-    onRedirect(signInPath);
+    // An expired session returns to this page after sign-in. A full page load is
+    // outside the router, so the build base goes back on.
+    onRedirect(`${basePath}${signInPathFor({ pathname, search: loc.search })}`);
     return true;
   };
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_RETURN_PATH, returnPathFromSearch, safeReturnPath, signInPathFor } from "../client/src/utils/returnPath.js";
 
 // Public/auth UX for the live product: 84 pyxis-web :5174 (nginx :443 →
 // 127.0.0.1:5174 since 2026-08-23). Vite :5173 is rollback only — do not
@@ -26,6 +27,25 @@ const authContext = read("client/src/context/auth.jsx");
 const viewerStorage = read("client/src/utils/viewerStorage.js");
 const resultsPage = read("client/src/pages/dashboard/molstar3d.jsx");
 const signupServer = read("server/index.js");
+
+const HOME = "/dashboard/simulation";
+// Everything here must fall back to Home, whether typed raw or percent-encoded.
+const hostileNext = [
+  "//evil.example", "//evil.example/dashboard/simulation", "///evil.example", "https://evil.example/dashboard/controlpanel",
+  "https:/dashboard/controlpanel", "javascript:alert(1)", "\\\\evil.example", "/\\evil.example", "/dashboard\\..\\auth",
+  "/dashboard/\\evil.example", "/dashboard//evil.example", "/dashboard/../auth/sign-in", "/dashboard/./controlpanel/../../main",
+  "/dashboard/%2e%2e/auth/sign-in", "/dashboard/%2f%2fevil.example", "/dashboard/%5cevil", "/%2fevil.example", "/dashboard%2fcontrolpanel",
+  "/auth/sign-in", "/auth/sign-in?next=/dashboard/controlpanel", "/main/mainHome", "/", "", "/dashboard", "/dashboard/", "dashboard/controlpanel",
+  " /dashboard/controlpanel", "/dashboard/controlpanel ", "/dashboard/control\tpanel", "/dashboard/controlpanel\n", "/dashboard/controlpanel?a=\\b", "/dashboard/controlpanel?a=\r\nb",
+  "/staging/dashboard/controlpanel", "/dashboardx/controlpanel", "/dashboard/user@evil.example", `/dashboard/controlpanel?q=${"a".repeat(2100)}`,
+];
+const deepLinks = [
+  "/dashboard/controlpanel", "/dashboard/link-fragments?job=abc-123", "/dashboard/molstar3d?pdb=7WH5&simulation=k%2F1",
+  "/dashboard/compound-orders?order_id=o1&session_id=cs_test_1", "/dashboard/literature?q=a%20b%2Bc&u=https%3A%2F%2Fx.test",
+];
+const signInDemo = signIn.split("const handleDemoSession = async () => {")[1].split("\n  };")[0];
+const requireAuth = app.split("function RequireAuth(")[1].split("\n}\n")[0];
+const guestOnly = app.split("function GuestOnly(")[1].split("\n}\n")[0];
 
 const checks = [
   ["public document title is the platform-name placeholder, not the Vite Macrocycles tab",
@@ -53,8 +73,31 @@ const checks = [
   ["public navigation exposes maintained sections", ["Services", "About", "Insights", "Plans", "Contact"].every((label) => navbar.includes(`label: "${label}"`))],
   ["mobile navigation identifies its expanded state", navbar.includes("aria-expanded={mobileOpen}") && navbar.includes('aria-controls="main-mobile-navigation"')],
   ["signed-in mobile users can reach Home", navbar.includes('to="/dashboard/simulation"') && navbar.includes("Sign Out")],
-  ["sign-in and demo login both land on Home", (signIn.match(/navigate\("\/dashboard\/simulation"\)/g) || []).length === 2 && !signIn.includes('/dashboard/controlpanel')],
-  ["signup and existing sessions land on Home", signUp.includes('navigate("/dashboard/simulation")') && app.includes('<Navigate to="/dashboard/simulation" replace />')],
+  ["Home is the default return page", DEFAULT_RETURN_PATH === HOME && returnPathFromSearch("") === HOME && returnPathFromSearch("?next=") === HOME && safeReturnPath(null) === HOME && safeReturnPath(["/dashboard/controlpanel"]) === HOME],
+  ...hostileNext.map((value) => [`return path rejects ${JSON.stringify(value).slice(0, 60)}`,
+    safeReturnPath(value) === HOME
+    && returnPathFromSearch(`?next=${encodeURIComponent(value)}`) === HOME
+    && returnPathFromSearch(`?next=${encodeURIComponent(encodeURIComponent(value))}`) === HOME]),
+  ["dashboard deep links survive the sign-in round trip with their query", deepLinks.every((link) => {
+    const url = new URL(link, "https://app.test");
+    const signInUrl = new URL(signInPathFor(url), "https://app.test");
+    return signInUrl.pathname === "/auth/sign-in" && returnPathFromSearch(signInUrl.search) === link;
+  })],
+  ["Home, public and auth pages produce a plain sign-in link", ["/dashboard/simulation", "/dashboard", "/auth/sign-in", "/main/services", "/unknown"].every((pathname) => signInPathFor({ pathname }) === "/auth/sign-in") && signInPathFor() === "/auth/sign-in"],
+  ["return paths drop fragments, and Stripe sessions everywhere but the order page",
+    safeReturnPath("/dashboard/controlpanel?focus=sets#x") === "/dashboard/controlpanel?focus=sets"
+    && safeReturnPath("/dashboard/paid-plans?success=1&session_id=cs_1") === "/dashboard/paid-plans?success=1"
+    && safeReturnPath("/dashboard/molstar3d?session_id=cs_1") === "/dashboard/molstar3d"],
+  ["password sign-in returns to the saved page and demo sign-in always opens Home",
+    signIn.includes('navigate(safeReturnPath(searchParams.get("next")));')
+    && signInDemo.includes('navigate("/dashboard/simulation")') && !signInDemo.includes("safeReturnPath")
+    && guestOnly.includes("user?.demo ? DEFAULT_RETURN_PATH : returnPathFromSearch(search)")
+    && !signIn.includes('/dashboard/controlpanel')],
+  ["a new account lands on Home", signUp.includes('navigate("/dashboard/simulation")')],
+  ["only a missing or expired session records the page; a signed-out one does not",
+    requireAuth.includes("const signedOut = !isAuthenticated && wasSignedInRef.current;")
+    && requireAuth.includes('to={signedOut ? "/auth/sign-in" : signInPathFor(location)}')
+    && !read("client/src/widgets/layout/dashboard-navbar.jsx").includes("signInPathFor")],
   ["dashboard default and unknown routes land on Home", (dashboardLayout.match(/<Navigate to="simulation" replace \/>/g) || []).length === 2],
   ["legacy blog bookmarks route to maintained Insights", blog.includes('<Navigate to="/main/insights" replace />')],
   ["blog context no longer fabricates published posts", !blogContext.includes("samplePosts") && !blogContext.includes("Welcome to Our Blog")],

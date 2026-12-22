@@ -731,7 +731,7 @@ checks.push(['authInterceptor extractRequestAuth handles Request, Headers, tuple
   && isSameOrigin('https://api.stripe.com/v1/charges', { href: 'https://pyxis.example/dashboard/simulation', origin: 'https://pyxis.example' }) === false
   && appPathname('/staging/auth/sign-in', '/staging') === '/auth/sign-in']);
 
-async function runInterceptorScenario(fn) {
+async function runInterceptorScenario(fn, basePath = '') {
   const store = new PaletteStorage();
   const loc = { href: 'https://pyxis.example/dashboard/simulation', pathname: '/dashboard/simulation', origin: 'https://pyxis.example' };
   let clears = 0;
@@ -741,8 +741,7 @@ async function runInterceptorScenario(fn) {
     originalFetch: (input, init) => responder(input, init),
     getLocation: () => loc,
     getStorage: () => store,
-    basePath: '',
-    signInPath: '/auth/sign-in',
+    basePath,
     onClearAuth: () => {
       clears += 1;
       store.removeItem('user_info');
@@ -880,6 +879,20 @@ checks.push(['authInterceptor guards delayed 401 across switches & torn writes, 
   && requestInitOverrideBehavior
   && preservesCurrent401Semantics
   && bareAndOtherAuthPreserved]);
+
+// An expired session goes to sign-in carrying the page it was on.
+const redirectFrom = (pathname, search, basePath) => runInterceptorScenario(async ({ store, loc, authFetch, getState }) => {
+  Object.assign(loc, { pathname, search });
+  store.setItem('user_info', JSON.stringify(realSigninUser));
+  store.setItem('access_token', realSigninJwt);
+  await authFetch('/api/activity', { headers: { Authorization: `Bearer ${realSigninJwt}` } });
+  return getState().redirects.join();
+}, basePath);
+checks.push(['a 401 sends the user to sign-in with a return path, inside /staging/ too',
+  await redirectFrom('/dashboard/link-fragments', '?job=j1', '') === '/auth/sign-in?next=%2Fdashboard%2Flink-fragments%3Fjob%3Dj1'
+  && await redirectFrom('/staging/dashboard/link-fragments', '?job=j1', '/staging') === '/staging/auth/sign-in?next=%2Fdashboard%2Flink-fragments%3Fjob%3Dj1'
+  && await redirectFrom('/staging/dashboard/simulation', '', '/staging') === '/staging/auth/sign-in'
+  && await redirectFrom('/main/insights', '', '') === '/auth/sign-in']);
 
 // --- /api/validate-token classification, dedupe & role-sensitive bypass -----
 checks.push(['validate-token classifier separates 200 valid:false / 401 from transient 5xx/429/malformed',
