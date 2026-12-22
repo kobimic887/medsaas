@@ -239,4 +239,8 @@ const saveDialog = read('components/workspace/SaveSetDialog.jsx');
 assert.ok(saveDialog.includes('onClose={handleClose}') && saveDialog.includes('if (saving) dialogRef.current?.showModal();'),
   'repeated Escape during a save cannot hide a failure and leave Save unusable');
 
+const dropOlder = panel.slice(panel.indexOf('const dropOlderReads ='), panel.indexOf('const countIn ='));
+assert.ok(dropOlder.includes('if (controllerRef.current) load();') && dropOlder.includes('dropOlderReads(key, saved.id);') && dropOlder.includes('dropOlderReads(key, item.id);'),
+  'a list read started before a save or delete cannot restore the old name or the deleted item');
+
 console.log('✓ Saved sets and reopen checks passed');
