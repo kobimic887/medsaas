@@ -73,15 +73,21 @@ export default function CompoundOrders() {
     const query = new URLSearchParams(search);
     const orderId = query.get('order_id');
     const sessionId = query.get('session_id');
-    let lookupError = '';
+    // One failed request while the payment is being confirmed must not end the checks.
+    const checkAgain = () => { if (attempts++ < 10) timer = window.setTimeout(load, 3000); };
     const load = async () => {
+      let lookupError = '';
+      let temporary = false;
       try {
         let returnedOrder;
         if (orderId) {
+          temporary = true;
           // A failed lookup must not hide the order list.
           try {
             const response = await fetch(API_CONFIG.buildApiUrl(`/compound-shop/orders/${encodeURIComponent(orderId)}${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`), { signal: controller.signal, headers: { Authorization: `Bearer ${getAuthToken()}` } });
             const body = await response.json().catch(() => ({}));
+            // 4xx is an answer (unknown order, wrong session); asking again cannot help.
+            temporary = response.status >= 500;
             if (!response.ok) throw new Error(body.error || 'Unable to verify your order.');
             returnedOrder = body.order || body;
             const items = readShopCart(localStorage);
@@ -102,10 +108,14 @@ export default function CompoundOrders() {
         const returnedId = returnedOrder?.orderId || returnedOrder?.id || returnedOrder?._id;
         setOrders(returnedOrder ? [returnedOrder, ...loaded.filter((order) => (order.orderId || order.id || order._id) !== returnedId)] : loaded);
         setError(lookupError);
-        const pending = sessionId && returnedOrder && !['paid', 'payment_authorized', 'canceled', 'expired', 'payment_failed', 'refunded'].includes(returnedOrder.status);
+        const pending = sessionId && returnedOrder ? !['paid', 'payment_authorized', 'canceled', 'expired', 'payment_failed', 'refunded'].includes(returnedOrder.status) : sessionId && temporary;
         setSlowConfirm(Boolean(pending) && attempts >= 10);
-        if (pending && attempts++ < 10) timer = window.setTimeout(load, 3000);
-      } catch (error) { if (error.name !== 'AbortError') setError(error.message); }
+        if (pending) checkAgain();
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+        setError(error.message);
+        if (sessionId) checkAgain();
+      }
       finally { if (!controller.signal.aborted) setLoading(false); }
     };
     load();

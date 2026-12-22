@@ -169,4 +169,9 @@ await test('the page only fills the cart: no quote, checkout or order call', () 
   assert.ok(page.includes("if (result.unchanged) navigate('/dashboard/review-order');"));
   assert.ok(page.includes('againController.current?.abort()') && !page.includes('/checkout'));
 });
+await test('one failed request does not end payment confirmation, and a definite refusal does', () => {
+  const page = readFileSync(new URL('../client/src/pages/dashboard/compound-orders.jsx', import.meta.url), 'utf8');
+  assert.ok(page.includes('temporary = response.status >= 500;') && page.includes(': sessionId && temporary;'));
+  assert.ok(page.includes('if (sessionId) checkAgain();') && page.includes('attempts++ < 10'));
+});
 console.log(`\norder-again: ${passed} passed`);
