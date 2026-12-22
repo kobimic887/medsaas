@@ -78,8 +78,6 @@ export function MoleculeViewer() {
   const viewer3dRef = useRef(null);
   const pendingMolDataRef = useRef(null);
   const visualizationControllerRef = useRef(null);
-  const rdkitRef = useRef(null);
-  const [rdkitReady, setRdkitReady] = useState(false);
   const [rdkitStatus, setRdkitStatus] = useState('loading'); // 'loading', 'ready', 'error'
 
   // Predefined molecule examples
@@ -144,26 +142,10 @@ export function MoleculeViewer() {
       try {
         setRdkitStatus('loading');
 
-        // window.loadRDKit is the loader in client/index.html. It used to be called
-        // window.initRDKitModule — the same name RDKit_minimal.js assigns — so this
-        // call resolved against the wrapper or the bundle depending on which script
-        // landed second. Renaming removed the collision.
-        const load = window.loadRDKit || window.initRDKitModule;
-        if (typeof load === 'function') {
-          const rdkit = await load();
-          if (cancelled) return;
-          rdkitRef.current = rdkit;
-          setRdkitReady(true);
-          setRdkitStatus('ready');
-        } else {
-          if (!cancelled) setRdkitStatus('error');
-        }
-      } catch (rdkitError) {
-        if (!cancelled) {
-          console.warn('RDKit unavailable; using remote structure fallback:', rdkitError);
-          setRdkitReady(false);
-          setRdkitStatus('error');
-        }
+        await window.loadRDKit();
+        if (!cancelled) setRdkitStatus('ready');
+      } catch {
+        if (!cancelled) setRdkitStatus('error');
       }
     };
 
@@ -300,98 +282,35 @@ export function MoleculeViewer() {
     setError("");
 
     try {
-      let molData = null;
-      
-      // Try RDKit.js first if available
-      if (rdkitReady && rdkitRef.current) {
-        try {
-          const mol = rdkitRef.current.get_mol(requestedSmiles);
-          if (mol && mol.is_valid() !== 0) {
-            molData = mol.get_molblock();
-            mol.delete();
-          } else {
-            if (mol) mol.delete(); // Clean up invalid molecule
-          }
-        } catch (rdkitError) {
-          console.warn('RDKit could not process this SMILES; trying PubChem:', rdkitError);
-        }
-      }
-
-      // Fallback to PubChem if RDKit failed or unavailable
-      if (!molData) {
-        try {
-          // Try to get CID from SMILES
-          const cidResponse = await fetch(
-            `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(requestedSmiles)}/cids/JSON`,
-            { signal: controller.signal }
-          );
-          
-          if (cidResponse.ok) {
-            const cidData = await cidResponse.json();
-            const cid = cidData.IdentifierList.CID[0];
-            
-            // Try to get 3D structure
-            const sdfResponse = await fetch(
-              `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/SDF?record_type=3d`,
-              { signal: controller.signal }
-            );
-            
-            if (sdfResponse.ok) {
-              molData = await sdfResponse.text();
-            } else {
-              // Try 2D structure as fallback
-              const sdf2dResponse = await fetch(
-                `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/SDF`,
-                { signal: controller.signal }
-              );
-              
-              if (sdf2dResponse.ok) {
-                molData = await sdf2dResponse.text();
-              }
-            }
-          }
-        } catch (pubchemError) {
-          if (pubchemError.name === 'AbortError' || pubchemError.name === 'TimeoutError') {
-            throw pubchemError;
-          }
-          console.warn('PubChem lookup failed; trying NCI CACTUS:', pubchemError);
-        }
-
-        // PubChem can return a normal non-2xx response for a valid molecule it
-        // does not contain, so CACTUS is a fallback for both HTTP and network failures.
-        if (!molData) {
-          try {
-            const response = await fetch(
-              `https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(requestedSmiles)}/sdf`,
-              { signal: controller.signal }
-            );
-            if (response.ok) {
-              molData = await response.text();
-            }
-          } catch (cactusError) {
-            if (cactusError.name === 'AbortError' || cactusError.name === 'TimeoutError') {
-              throw cactusError;
-            }
-            console.warn('NCI CACTUS lookup failed:', cactusError);
-          }
-        }
-      }
-
-      if (!molData) {
-        throw new Error("Could not generate 3D structure for this molecule. Please check the SMILES string or try a different molecule.");
+      setRdkitStatus('loading');
+      const rdkit = await Promise.race([
+        window.loadRDKit(),
+        new Promise((_, reject) => controller.signal.addEventListener('abort',
+          () => reject(controller.signal.reason), { once: true })),
+      ]);
+      if (controller.signal.aborted) return;
+      setRdkitStatus('ready');
+      let mol;
+      let molData;
+      try {
+        mol = rdkit.get_mol(requestedSmiles);
+        if (!mol?.is_valid()) throw new Error();
+        molData = mol.get_molblock();
+        if (!molData) throw new Error();
+      } catch {
+        setError('Could not draw this molecule. Check the SMILES and try again.');
+        return;
+      } finally {
+        mol?.delete();
       }
 
       setCurrentSmiles(requestedSmiles);
       renderStructure(molData);
 
     } catch (error) {
-      if (error.name === 'AbortError') return;
-      if (error.name === 'TimeoutError') {
-        setError('The structure lookup timed out. Check the SMILES and try again.');
-      } else {
-        console.error('Visualization error:', error);
-        setError(`Failed to visualize molecule: ${error.message}`);
-      }
+      if (visualizationControllerRef.current !== controller || error.name === 'AbortError') return;
+      setRdkitStatus('error');
+      setError('Local RDKit could not load. Check your connection and select Retry.');
     } finally {
       window.clearTimeout(timeoutId);
       if (visualizationControllerRef.current === controller) {
@@ -503,7 +422,7 @@ export function MoleculeViewer() {
               Molecular Viewer
             </Typography>
             <Typography variant="small" color="gray" className="mt-1 dark:text-slate-400">
-              Generate and inspect an interactive 3D structure from a SMILES string.
+              SMILES are drawn locally with 2D coordinates. Rotating the drawing does not generate a 3D conformer.
             </Typography>
           </CardHeader>
           <CardBody className="p-4 sm:p-5">
@@ -558,7 +477,7 @@ export function MoleculeViewer() {
                           {rdkitStatus === 'error' && (
                             <div className="flex items-center gap-2">
                               <ExclamationTriangleIcon className="w-4 h-4 text-orange-500" />
-                              <span className="text-sm text-orange-600">Using fallback mode</span>
+                              <span className="text-sm text-orange-600">RDKit unavailable — retry to load locally</span>
                             </div>
                           )}
                         </div>
@@ -573,7 +492,7 @@ export function MoleculeViewer() {
                           className="flex items-center gap-2 !bg-blue-800 hover:!bg-blue-900"
                         >
                           <PlayIcon className="w-4 h-4" />
-                          {isLoading ? "Processing..." : "Visualize"}
+                          {isLoading ? "Loading RDKit…" : rdkitStatus === 'error' ? "Retry" : "Visualize"}
                         </Button>
                         
                         <IconButton
@@ -642,7 +561,7 @@ export function MoleculeViewer() {
                                 Your molecular workspace is ready
                               </Typography>
                               <Typography variant="small" color="gray" as="div" className="mx-auto mt-1 max-w-sm dark:text-slate-400">
-                                Enter a SMILES string on the left and select Visualize to render its 3D structure here.
+                                Enter a SMILES string on the left and select Visualize to draw it here.
                               </Typography>
                             </div>
                           </div>
@@ -738,7 +657,7 @@ export function MoleculeViewer() {
                     <Typography variant="small" color="gray" as="div">
                       This molecular viewer uses 3Dmol.js for 3D visualization and RDKit.js for SMILES processing. 
                       It supports several molecular representations and exports the selected SMILES string.
-                      For molecules not available through RDKit, we fallback to PubChem's 3D structure service.
+                      Imported docking poses retain their supplied coordinates.
                     </Typography>
                   </div>
                 </TabPanel>
