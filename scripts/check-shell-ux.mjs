@@ -34,6 +34,8 @@ import {
 } from '../client/src/utils/authInterceptor.js';
 import { installStorageNamespace, matchStorageEventKey } from '../client/src/utils/storageNamespace.js';
 import { RESULT_BASELINE_STORAGE_KEY } from '../client/src/utils/resultViewStorage.js';
+import { createCreditRefresher } from '../client/src/utils/creditRefresh.js';
+import { CREDITS_CHANGED_EVENT, notifyCreditsChanged } from '../client/src/utils/sessionQueues.js';
 import { documentTitleFor, pageTitleFor } from '../client/src/utils/pageTitles.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -970,6 +972,94 @@ checks.push(['token validator dedupes safely, enforces force on admin routes, is
   && rTimeout.status === 'transient-error' && rTimeout.reason === 'timeout'
   && rInvalid200.status === 'invalid'
   && validateCalls === 4]);
+
+// --- Credit balance refresh after metered requests --------------------------
+{
+  const timers = new Map();
+  let nextTimer = 0;
+  const signals = [];
+  const refresher = createCreditRefresher({
+    refresh: (signal) => signals.push(signal),
+    setTimer: (fn) => { timers.set(++nextTimer, fn); return nextTimer; },
+    clearTimer: (id) => timers.delete(id),
+  });
+  const flush = () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } };
+  refresher.schedule(); refresher.schedule(); refresher.schedule();
+  const oneTimer = timers.size === 1 && signals.length === 0;
+  flush();
+  refresher.schedule();
+  flush();
+  const newestWins = signals.length === 2 && signals[0].aborted && !signals[1].aborted;
+  refresher.schedule();
+  refresher.dispose();
+  flush();
+  checks.push(['credit refresh coalesces a burst, supersedes the older read and stops on unmount',
+    oneTimer && newestWins && signals.length === 2 && signals[1].aborted && timers.size === 0]);
+
+  // Run the navbar's real validation callback against the real token validator.
+  const source = navbar.slice(navbar.indexOf('useCallback(async (signal, currentPath') + 'useCallback('.length, navbar.indexOf('  }, [navigate]);\n\n  useEffect(() => {\n    closePalette(false)')) + '}';
+  let live = realSigninJwt;
+  let session = { user: realSigninUser, key: sessionKeyFor(realSigninUser, realSigninJwt) };
+  let signOuts = 0;
+  let requests = 0;
+  let respond;
+  const balance = (simulationTokens) => ({ status: 200, ok: true, json: async () => ({ valid: true, user: { ...realValidateUser, simulationTokens } }) });
+  const tokens = createTokenValidator({ timeoutMs: 1000, fetchImpl: (_url, options) => { requests += 1; return respond(options); } });
+  const context = {
+    getAuthToken: () => live,
+    authHandlersRef: { current: {
+      clearAuthSession: () => { signOuts += 1; },
+      syncUser: (user, token) => { session = { user, key: sessionKeyFor(user, token) }; },
+    } },
+    navigate: () => {}, resetTokenValidationCache: tokens.reset, validateSessionToken: tokens.validate,
+    isRoleSensitivePath, API_CONFIG: { buildApiUrl: (url) => url },
+  };
+  const validate = new Function(...Object.keys(context), `return (${source});`)(...Object.values(context));
+  const read = (options) => validate(new AbortController().signal, '/dashboard/protein-folding', options);
+  const before = session.key;
+
+  respond = async () => balance(20);
+  await read();
+  await read();
+  const cachedRoutes = requests === 1;
+  respond = async () => balance(19);
+  await read({ fresh: true });
+  checks.push(['a credit refresh bypasses the 30 s cache, updates the balance and keeps sessionKey',
+    cachedRoutes && requests === 2 && session.user.simulationTokens === 19 && session.key === before]);
+
+  // The route check started before the charge; its older balance must not win.
+  tokens.reset();
+  respond = (options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+  });
+  const stale = read();
+  respond = async () => balance(18);
+  await read({ fresh: true });
+  await stale;
+  checks.push(['a credit refresh never reuses a validation that began before the charge', session.user.simulationTokens === 18]);
+
+  const failures = [async () => ({ status: 503, ok: false, json: async () => null }), async () => ({ status: 429, ok: false, json: async () => null }), async () => { throw new TypeError('offline'); }];
+  for (respond of failures) await read({ fresh: true });
+  live = null;
+  await read({ fresh: true });
+  checks.push(['a failed credit refresh changes nothing and signs nobody out',
+    signOuts === 0 && session.user.simulationTokens === 18 && session.key === before]);
+  live = realSigninJwt;
+  respond = async () => ({ status: 200, ok: true, json: async () => ({ valid: false }) });
+  await read({ fresh: true });
+  checks.push(['a credit refresh still honours a session the server rejects', signOuts === 1]);
+
+  let events = 0;
+  globalThis.window = { dispatchEvent: (event) => { if (event.type === CREDITS_CHANGED_EVENT) events += 1; } };
+  try { notifyCreditsChanged(); } finally { delete globalThis.window; }
+  const homePage = readFileSync(path.join(root, 'client/src/pages/dashboard/simulation.jsx'), 'utf8');
+  const settles = (page, count) => (page.match(/finally \{[^}]*notifyCreditsChanged\(\);/g) || []).length === count;
+  checks.push(['docking, DiffDock, folding and generation announce credit changes when they settle',
+    events === 1 && settles(homePage, 2) && settles(folding, 1) && settles(generation, 1)
+    && navbar.includes('window.addEventListener(CREDITS_CHANGED_EVENT, refresher.schedule)')
+    && navbar.includes('window.removeEventListener(CREDITS_CHANGED_EVENT, refresher.schedule)')
+    && navbar.includes('refresher.dispose()')]);
+}
 
 // --- Spotlight independent per-source timeouts, partial failure & retry -----
 let liveToken = tokenAlice1;

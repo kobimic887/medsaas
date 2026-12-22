@@ -19,8 +19,10 @@ import { useAuth } from "@/context/auth";
 import { usePyxisAdmin } from "@/context/pyxisAdmin";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { isRoleSensitivePath, validateSessionToken } from "@/utils/authSession";
+import { isRoleSensitivePath, resetTokenValidationCache, validateSessionToken } from "@/utils/authSession";
 import { IS_STAGING_BUILD } from "@/utils/appEnv";
+import { createCreditRefresher } from "@/utils/creditRefresh";
+import { CREDITS_CHANGED_EVENT } from "@/utils/sessionQueues";
 import { matchStorageEventKey } from "@/utils/storageNamespace";
 import { buildCartEnquiryText, readShopCart, writeShopCart, shopCartTotal, shopCurrency, shopMoney, shopUnitCents, isOwnedCartItem } from "@/utils/compoundShop";
 import {
@@ -185,17 +187,22 @@ export function DashboardNavbar() {
     if (!accountKey) setPaletteOpen(false);
   }, [accountKey]);
 
-  const validateTokenAndLoadUser = useCallback(async (signal, currentPath) => {
+  const validateTokenAndLoadUser = useCallback(async (signal, currentPath, { fresh = false } = {}) => {
     const token = getAuthToken();
     if (!token) {
+      // Another tab is signing out or in; its storage events settle the session.
+      if (fresh) return;
       authHandlersRef.current.clearAuthSession();
       navigate("/auth/sign-in", { replace: true });
       return;
     }
 
+    // A validation already in flight may have read the balance before the change,
+    // and even a forced call would join it. Drop it so this read is newer.
+    if (fresh) resetTokenValidationCache();
     const outcome = await validateSessionToken({
       token,
-      force: isRoleSensitivePath(currentPath),
+      force: fresh || isRoleSensitivePath(currentPath),
       signal,
       requestUrl: API_CONFIG.buildApiUrl("/validate-token"),
     });
@@ -229,6 +236,19 @@ export function DashboardNavbar() {
       controller.abort();
     };
   }, [pathname, sessionKey, closePalette, validateTokenAndLoadUser]);
+
+  // Re-read the balance after a metered request settles. Same path as the route
+  // check: syncUser keeps sessionKey, and transient errors leave the session alone.
+  useEffect(() => {
+    const refresher = createCreditRefresher({
+      refresh: (signal) => { void validateTokenAndLoadUser(signal, window.location.pathname, { fresh: true }); },
+    });
+    window.addEventListener(CREDITS_CHANGED_EVENT, refresher.schedule);
+    return () => {
+      window.removeEventListener(CREDITS_CHANGED_EVENT, refresher.schedule);
+      refresher.dispose();
+    };
+  }, [validateTokenAndLoadUser]);
 
   const loadCartFromStorage = () => {
     const items = readShopCart(localStorage);

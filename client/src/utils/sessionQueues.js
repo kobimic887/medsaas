@@ -5,6 +5,16 @@
 
 export const RECORDED_EVENT = 'pyxis:compound-search-recorded';
 export const SAVED_SEARCH_QUEUED_EVENT = 'pyxis:saved-search-queued';
+export const CREDITS_CHANGED_EVENT = 'pyxis:credits-changed';
+
+/**
+ * Ask the dashboard to re-read the credit balance. Call when a metered request
+ * settles, on failure too, because failures refund. This only triggers a read:
+ * the server alone grants and charges credits.
+ */
+export function notifyCreditsChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(CREDITS_CHANGED_EVENT));
+}
 
 let queuedSavedSearch = null;
 let queuedSetReopen = null;

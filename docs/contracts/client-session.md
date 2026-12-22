@@ -27,3 +27,12 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   auth (`Request` + `init.headers` overrides) against live storage and ignores
   delayed same-origin 401s for superseded tokens or mid-login torn writes while
   preserving active-session 401 logout semantics.
+- Credit balance: the navbar shows `simulationTokens` from auth state. When a metered
+  request settles (docking, DiffDock, folding, molecule generation), on success or
+  failure, the page calls `notifyCreditsChanged()` (`client/src/utils/sessionQueues.js`).
+  `DashboardNavbar` waits 500 ms (`client/src/utils/creditRefresh.js`), drops the
+  cached or in-flight validation, which may predate the charge, and re-reads through
+  the same `validateSessionToken` → `syncUser` path. `sessionKey` stays the same, so
+  nothing remounts, and transient errors never sign anyone out. It only reads: credits
+  are still granted, charged and refunded by the server. New metered or
+  credit-granting flows must call it.
