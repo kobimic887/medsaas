@@ -121,6 +121,18 @@ jobs:
         # Build, lint, client contract checks, and the server suite once.
         run: bun run ci
 
+      - name: Browser flows
+        # Uses the client built above and the runner's own Google Chrome.
+        run: bun run test:e2e
+
+      - name: Keep screenshots and logs of failed flows
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-flows
+          path: e2e/artifacts/
+          if-no-files-found: ignore
+
   test-node:
     name: check + tests (node 24)
     needs: changes
