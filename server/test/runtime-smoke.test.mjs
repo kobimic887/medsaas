@@ -159,6 +159,11 @@ async function main() {
     check('/health returns 200', healthRes.status === 200, `(got ${healthRes.status})`);
     const healthDbRes = await fetch(`${BASE}/health/db`);
     check('/health/db returns 200', healthDbRes.status === 200, `(got ${healthDbRes.status})`);
+    // swagger-jsdoc runs on an overridden glob, and index.js hides its failure behind an empty spec.
+    const spec = await (await fetch(`${BASE}/api/openapi.json`)).json();
+    check('API docs list the documented routes', Object.keys(spec.paths).length > 10);
+    const docsRes = await fetch(`${BASE}/api-docs/`);
+    check('/api-docs returns the docs page', docsRes.status === 200 && (await docsRes.text()).includes('swagger-ui'));
 
     // --- Test 3: Stripe webhook (valid and forged) ---
     console.log('\nTest 3 — /stripe/webhook signature verification:');
