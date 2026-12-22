@@ -172,7 +172,9 @@ export function createStockDatasetResolver({
       let response;
       try {
         response = await fetchImpl(`${config.baseUrl}/v1/datasets`);
-      } catch {
+      } catch (error) {
+        // The message reaches users, so the address and cause go to the log only.
+        console.warn(`Stock search service unreachable (${config.baseUrl}): ${error?.message || error}`);
         throw new StockSearchUnavailableError('Stock search service unreachable. Please try again later.');
       }
       if (!response || !response.ok) {
