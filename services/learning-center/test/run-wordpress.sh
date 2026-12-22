@@ -15,10 +15,11 @@ wpcli() { docker run --rm --network "$net" --user 33:33 -e WORDPRESS_DB_HOST=pxl
 
 case "${1:-up}" in
 up)
-  # PXL_TIMBER=1 (default) installs Timber 1.24.1 into the stub theme, matching
-  # the live theme's rendering path; PXL_TIMBER=0 tests the get_header() fallback.
+  # PXL_TIMBER=1 (default) installs Timber 2 into the stub theme, for the live
+  # theme's rendering path; PXL_TIMBER=0 tests the get_header() fallback.
+  # "update", not "install": an ignored composer.lock may hold older versions.
   if [ "${PXL_TIMBER:-1}" = 1 ]; then
-    docker run --rm --user "$(id -u):$(id -g)" -v "$here/pyxis-stub-theme:/app" -w /app composer:2 install --no-dev --quiet --ignore-platform-reqs
+    docker run --rm --user "$(id -u):$(id -g)" -v "$here/pyxis-stub-theme:/app" -w /app composer:2 update --no-dev --quiet --ignore-platform-reqs
   else
     rm -rf "$here/pyxis-stub-theme/vendor"
   fi

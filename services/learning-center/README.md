@@ -56,9 +56,10 @@ line), `pyxis_learn_order`. Topic order is term meta `pyxis_learn_order`.
 ```bash
 bun run test:learning-center   # front matter, topics, internal links, allowed HTML
 # Real WordPress in Docker (PHP 8.2, MariaDB, stub of the pyxis theme that loads the
-# live CSS and Timber 1.24.1 / Twig 2.16.0 rendering path). The test-only Composer
-config permits those legacy dependencies to match production; never deploy its
-`vendor/` directory. Run on a Docker host such as kobivps, not on the live server:
+# live CSS and renders through Timber 2 / Twig 3). The live theme has Timber 1.24.1 /
+# Twig 2.16.0, which has open security advisories, so the stub no longer installs it.
+# Check a theme-layout change on the live site too, and never deploy the stub's
+# `vendor/` directory. Run on a Docker host such as kobivps, not on the live server:
 services/learning-center/test/run-wordpress.sh up      # http://127.0.0.1:8791
 services/learning-center/test/run-wordpress.sh check   # URLs, templates, titles, redirects, 404s, idempotent import
 services/learning-center/test/run-wordpress.sh down
