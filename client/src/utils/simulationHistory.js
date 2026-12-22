@@ -2,6 +2,9 @@ import { parseSearchQueries } from './ownedSearch.js';
 
 export const HISTORY_BATCH = 25;
 
+/** Sent by History's "Refresh all"; every section on the page reloads itself. */
+export const HISTORY_REFRESH_EVENT = 'historyRefresh';
+
 // Helper function to decode URL-encoded SMILES
 export const decodeSmiles = (smiles) => {
   if (!smiles || smiles === 'N/A') return 'N/A';

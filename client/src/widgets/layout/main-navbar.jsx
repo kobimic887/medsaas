@@ -11,7 +11,7 @@ import { getPlatformName } from "@/config/branding";
 import { useThemeMode } from "@/context/theme";
 // Not Material Tailwind: its 650 KB chunk used to load on every landing visit.
 import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function MainNavbar() {
   const { pathname } = useLocation();
@@ -19,6 +19,7 @@ export function MainNavbar() {
   const { isLoggedIn, logout, user, isAdmin } = useAuth();
   const { isDark, toggleTheme } = useThemeMode();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuToggleRef = useRef(null);
 
   const isLandingPage = page === "mainHome";
 
@@ -30,6 +31,8 @@ export function MainNavbar() {
     if (!mobileOpen) return undefined;
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
+        // The focused link is about to be removed; keep the keyboard in the header.
+        menuToggleRef.current?.focus();
         setMobileOpen(false);
       }
     };
@@ -179,7 +182,7 @@ export function MainNavbar() {
                 className={`hidden xl:inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold no-underline transition-all ${focusRing} ${
                   isLandingPage
                     ? "bg-gradient-to-r from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-500/25 hover:shadow-brand-500/40"
-                    : "bg-blue-600 text-white hover:bg-blue-700 dark:bg-brand-500 dark:hover:bg-brand-400"
+                    : "bg-blue-700 text-white hover:bg-blue-800 dark:bg-brand-500 dark:text-slate-950 dark:hover:bg-brand-400"
                 }`}
               >
                 Sign In
@@ -201,6 +204,7 @@ export function MainNavbar() {
 
           {/* Mobile Menu Toggle */}
           <button
+            ref={menuToggleRef}
             type="button"
             aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileOpen}
@@ -282,7 +286,7 @@ export function MainNavbar() {
               to="/auth/sign-in"
               onClick={() => setMobileOpen(false)}
               className={`block rounded-lg px-3 py-2 text-sm font-semibold no-underline ${focusRing} ${
-                isLandingPage ? "text-brand-300" : "text-blue-600 dark:text-brand-300"
+                isLandingPage ? "text-brand-300" : "text-blue-700 dark:text-brand-300"
               }`}
             >
               Sign In

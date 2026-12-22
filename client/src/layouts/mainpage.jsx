@@ -1,16 +1,18 @@
 import { Suspense } from "react";
-import { Routes, Route, useLocation } from "react-router-dom";
+import { Navigate, Routes, Route, useLocation } from "react-router-dom";
 import { MainNavbar } from "@/widgets/layout/main-navbar";
 import { Footer } from "@/widgets/layout/footer";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { useRouteScroll } from "@/hooks/useRouteScroll";
 import routes from "@/routes";
 
 export function MainPage() {
   const { pathname } = useLocation();
   useDocumentTitle(pathname);
+  useRouteScroll();
   const isLandingPage = pathname.includes("/mainHome");
 
   return (
@@ -34,6 +36,8 @@ export function MainPage() {
                     ))
                   : []
               )}
+              {/* A mistyped or old link; an unmatched path renders an empty page. */}
+              <Route path="*" element={<Navigate to="/main/mainHome" replace />} />
             </Routes>
           </Suspense>
         </main>

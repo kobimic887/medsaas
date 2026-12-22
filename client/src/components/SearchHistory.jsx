@@ -10,6 +10,7 @@ import {
   searchSourceLabel,
   takeQueuedSavedSearch,
 } from '@/utils/searchHistory';
+import { HISTORY_REFRESH_EVENT } from '@/utils/simulationHistory';
 
 // Re-export lightweight restore/event/label helpers for existing callers (e.g. Home).
 export {
@@ -99,7 +100,11 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
 
   useEffect(() => {
     window.addEventListener(RECORDED_EVENT, refresh);
-    return () => window.removeEventListener(RECORDED_EVENT, refresh);
+    window.addEventListener(HISTORY_REFRESH_EVENT, refresh);
+    return () => {
+      window.removeEventListener(RECORDED_EVENT, refresh);
+      window.removeEventListener(HISTORY_REFRESH_EVENT, refresh);
+    };
   }, [refresh]);
 
   const remove = async (searchId) => {
@@ -145,7 +150,7 @@ export function SearchHistory({ active = true, onRestore, variant = 'card' }) {
           : <h2 id={headingId} className="text-sm font-semibold text-slate-900 dark:text-slate-50">Search history</h2>}
         <div className="flex items-baseline gap-4">
           {state.status === 'ready' && <span className="text-xs text-slate-500 dark:text-slate-400">{state.total} saved</span>}
-          {isPage && <Link to="/dashboard/simulation" className="text-sm font-semibold text-brand-600 underline dark:text-brand-200">New search</Link>}
+          {isPage && <Link to="/dashboard/simulation" className="text-sm font-semibold text-brand-700 underline dark:text-brand-200">New search</Link>}
         </div>
       </div>
       {isPage && <p className="-mt-1 mb-3 text-xs text-slate-500 dark:text-slate-300">Every Home search is saved automatically: your 100 most recent distinct searches. Choose one to load it into Home.</p>}

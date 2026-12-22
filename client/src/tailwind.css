@@ -144,6 +144,12 @@
    Pyxis dark scale from tailwind.config.cjs, step for step at the same positions, so
    contrast relationships are unchanged and only the hue moves. */
 @layer components {
+  /* Bootstrap's .text-white is !important, so a light brand button that asks for dark
+     text in dark mode kept white text on citron. */
+  html.dark .text-white.dark\:text-slate-950 {
+    color: #03120f !important;
+  }
+
   html.dark .literature-search-input input {
     background-color: #072824 !important;
     color: #dde8e6 !important;
@@ -995,6 +1001,8 @@
   color: #a1c883;
 }
 .cb-auth-details {
+  /* The order address form inherits its text colour; the auth card is always dark. */
+  color: #bccfcb;
   border-top: 1px solid rgba(255,255,255,0.08);
   padding-top: 0.75rem;
 }

@@ -118,6 +118,13 @@ const checks = [
     && requireAuth.includes('to={signedOut ? "/auth/sign-in" : signInPathFor(location)}')
     && !read("client/src/widgets/layout/dashboard-navbar.jsx").includes("signInPathFor")],
   ["dashboard default and unknown routes land on Home", (dashboardLayout.match(/<Navigate to="simulation" replace \/>/g) || []).length === 2],
+  ["Tab from the username reaches the password before Forgot password?",
+    signIn.indexOf('id="signin-password"') > 0 && signIn.indexOf('id="signin-password"') < signIn.lastIndexOf("Forgot password?")
+    && signIn.indexOf('id="signin-username"') < signIn.indexOf('id="signin-password"')],
+  ["unknown public and auth addresses open a real page instead of a blank one",
+    authLayout.includes('<Route path="*" element={<Navigate to="/auth/sign-in" replace />} />')
+    && mainLayout.includes('<Route path="*" element={<Navigate to="/main/mainHome" replace />} />')],
+  ["sign-up address text is readable on the dark card", /\.cb-auth-details \{[^}]*color: #bccfcb;/.test(tailwindCss)],
   ["legacy blog bookmarks route to maintained Insights", blog.includes('<Navigate to="/main/insights" replace />')],
   ["blog context no longer fabricates published posts", !blogContext.includes("samplePosts") && !blogContext.includes("Welcome to Our Blog")],
   ["public pages do not eagerly initialize RDKit", !clientIndex.includes("window.loadRDKit().then")],

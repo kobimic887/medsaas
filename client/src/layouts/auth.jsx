@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Routes, Route, useLocation } from "react-router-dom";
+import { Navigate, Routes, Route, useLocation } from "react-router-dom";
 import { RouteFallback } from "@/widgets/layout/route-fallback";
 import { SkipLink } from "@/components/SkipLink";
 import { StagingBanner } from "@/components/StagingBanner";
@@ -23,6 +23,8 @@ export function Auth() {
           <Routes>
             <Route path="/sign-in" element={<SignIn />} />
             <Route path="/sign-up" element={<SignUp />} />
+            {/* A mistyped or old link; an unmatched path renders an empty page. */}
+            <Route path="*" element={<Navigate to="/auth/sign-in" replace />} />
           </Routes>
         </Suspense>
       </main>

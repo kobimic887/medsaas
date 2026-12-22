@@ -48,3 +48,10 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   `RequireAuth` makes that call because its redirect lands after the navbar's own
   `navigate()`. Stripe's `session_id` is kept only for `compound-orders`, which needs
   it to confirm the payment.
+- Scroll: `useRouteScroll()` (`client/src/hooks/useRouteScroll.js`) runs in the dashboard
+  and public layouts. A new page opens at its top; Back, Forward and reload return to the
+  old position and hold it while the page fills in, until the reader acts. Query and hash
+  changes on the same page never move it. Positions are numbers in memory, plus one
+  `sessionStorage` value for reload. The sticky top bar needs `overflow-x-clip` on
+  `#dashboard-layout`: `overflow-x-hidden` makes that box a scroll container and the bar
+  scrolls away.

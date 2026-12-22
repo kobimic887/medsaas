@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { getAuthToken } from '@/utils/constants';
 import { searchSourceLabel } from '@/utils/searchHistory';
 import { OWNED_SEARCH_MODES } from '@/utils/ownedSearch';
+import { HISTORY_REFRESH_EVENT } from '@/utils/simulationHistory';
 import { describeSavedRow, isRunnableQuery, savedRowLabels } from '@/utils/savedSets';
 import {
   deleteProject,
@@ -23,7 +24,7 @@ import { DANGER, DemoStorageNotice, INPUT, LABEL, NameAndNote, PRIMARY, ProjectS
 const LINKS_MAX = 50;
 const ERROR_TEXT = 'text-sm text-red-700 dark:text-red-300';
 const MUTED = 'text-xs text-slate-500 dark:text-slate-300';
-const TEXT_BUTTON = 'rounded text-sm font-semibold text-brand-600 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50 dark:text-brand-200';
+const TEXT_BUTTON = 'rounded text-sm font-semibold text-brand-700 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50 dark:text-brand-200';
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const date = (value) => {
   const parsed = new Date(value);
@@ -34,7 +35,7 @@ const focusSoon = (id) => window.requestAnimationFrame(() => document.getElement
 // The server only accepts https and /dashboard/ links; check again before
 // rendering an href so stored data can never become a script URL.
 function ProjectLink({ link }) {
-  const className = 'break-all text-brand-600 underline dark:text-brand-200';
+  const className = 'break-all text-brand-700 underline dark:text-brand-200';
   if (link.url.startsWith('/dashboard/')) return <Link to={link.url} className={className}>{link.label}</Link>;
   if (/^https:\/\//i.test(link.url)) return <a href={link.url} target="_blank" rel="noopener noreferrer" className={className}>{link.label}<span className="sr-only"> (opens in a new tab)</span></a>;
   return <span className="break-all">{link.label}</span>;
@@ -108,7 +109,7 @@ function SetForm({ set, projects, onSubmit, onCancel }) {
 function ConfirmDelete({ name, detail, onConfirm, onCancel }) {
   const { busy, error, run } = useSubmit(onConfirm);
   return (
-    <fieldset aria-label={`Confirm deleting ${name}`} className="mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-red-300 p-3 dark:border-red-800">
+    <fieldset aria-label={`Confirm deleting ${name}`} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) onCancel(); }} className="mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-red-300 p-3 dark:border-red-800">
       <p className="min-w-0 flex-1 break-words text-sm">Delete “{name}”? {detail}</p>
       <button type="button" className={DANGER} disabled={busy} onClick={run}>{busy ? 'Deleting…' : 'Delete'}</button>
       {/* biome-ignore lint/a11y/noAutofocus: focus moves to the safe choice of a prompt the user opened */}
@@ -217,6 +218,15 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
       window.clearTimeout(highlightTimerRef.current);
     };
   }, [load, abortDetailFetches]);
+
+  // Reloading swaps projects for summaries without links, which would close an
+  // open project form, lose what was typed and leave it on "Loading…" for good.
+  const editingProject = open?.kind === 'project' && open.action === 'edit';
+  useEffect(() => {
+    if (editingProject) return undefined;
+    window.addEventListener(HISTORY_REFRESH_EVENT, load);
+    return () => window.removeEventListener(HISTORY_REFRESH_EVENT, load);
+  }, [editingProject, load]);
 
   const fetchProjectDetail = useCallback(async (id) => {
     const token = getAuthToken();
@@ -423,7 +433,7 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
     <section id="workspace" aria-labelledby="workspace-heading" className="mb-8 scroll-mt-24 rounded-xl border border-blue-gray-100 bg-white p-5 text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="workspace-heading" tabIndex={-1} className="text-lg font-semibold text-blue-gray-900 focus:outline-none dark:text-white">Projects and saved sets</h2>
-        <button type="button" className={TEXT_BUTTON} disabled={status === 'loading'} onClick={load}>Refresh sets</button>
+        <button type="button" className={TEXT_BUTTON} disabled={status === 'loading' || editingProject} title={editingProject ? 'Save or cancel the project you are editing first' : undefined} onClick={load}>Refresh sets</button>
       </div>
       <p className={`mt-1 ${MUTED}`}>Named searches and checked compounds you saved from Home. They stay until you delete them.</p>
       <div className="mt-2"><DemoStorageNotice /></div>
@@ -450,9 +460,9 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
                     key={project.id}
                     id={`project-item-${project.id}`}
                     tabIndex={-1}
-                    className={`rounded-lg py-3 transition-colors focus:outline-none ${
+                    className={`py-3 transition-colors focus:outline-none ${
                       highlightedId === `project:${project.id}`
-                        ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
+                        ? 'rounded-lg bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
                         : ''
                     }`}
                   >
@@ -556,9 +566,9 @@ export default function WorkspacePanel({ onRestore, onReopen, focusTarget = null
                     key={set.id}
                     id={`set-item-${set.id}`}
                     tabIndex={-1}
-                    className={`rounded-lg py-3 transition-colors focus:outline-none ${
+                    className={`py-3 transition-colors focus:outline-none ${
                       highlightedId === `set:${set.id}`
-                        ? 'bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
+                        ? 'rounded-lg bg-brand-50/70 px-2 ring-2 ring-brand-500/60 dark:bg-brand-900/20 dark:ring-brand-400/60'
                         : ''
                     }`}
                   >

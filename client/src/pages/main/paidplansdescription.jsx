@@ -16,7 +16,7 @@ export function PaidPlansDescription() {
     <div className="min-h-screen bg-slate-50 px-2 py-8 text-slate-900 dark:bg-slate-950 dark:text-slate-100 sm:px-6 sm:py-12 lg:px-8">
       <div className="mx-auto max-w-7xl">
         <header className="mx-auto mb-12 max-w-3xl text-center">
-          <p className="mb-3 text-sm font-semibold uppercase tracking-[0.2em] text-brand-600 dark:text-brand-300">
+          <p className="mb-3 text-sm font-semibold uppercase tracking-[0.2em] text-brand-700 dark:text-brand-300">
             Simulation credits
           </p>
           <h1 className="text-3xl font-bold tracking-tight sm:text-5xl">Choose a credit pack</h1>
@@ -49,7 +49,7 @@ export function PaidPlansDescription() {
                 <ul className="my-7 flex-1 space-y-3">
                   {plan.features.map((feature) => (
                     <li key={feature} className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-200">
-                      <CheckIcon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-brand-600 dark:text-brand-300" />
+                      <CheckIcon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-brand-700 dark:text-brand-300" />
                       <span>{feature}</span>
                     </li>
                   ))}
@@ -57,7 +57,7 @@ export function PaidPlansDescription() {
 
                 <Link
                   to={signedIn ? '/dashboard/paid-plans' : '/auth/sign-up'}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white no-underline transition hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:bg-brand-500 dark:text-slate-950 dark:hover:bg-brand-400"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white no-underline transition hover:bg-brand-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:bg-brand-500 dark:text-slate-950 dark:hover:bg-brand-400"
                 >
                   {signedIn
                     ? plan.name === 'Trial' ? 'Open Plans & Credits' : `Buy ${plan.name}`

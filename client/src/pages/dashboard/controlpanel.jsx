@@ -1,7 +1,7 @@
 import CompoundStructure from "@/components/CompoundStructure";
 import { copyToClipboard } from "@/utils/copyToClipboard";
 import React from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import {
   EllipsisVerticalIcon,
   ArrowDownTrayIcon,
@@ -9,11 +9,13 @@ import {
 } from "@heroicons/react/24/outline";
 import { ClockIcon } from "@heroicons/react/24/solid";
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { HISTORY_BATCH, historyMolecules, historySearchEntry, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
+import { HISTORY_BATCH, HISTORY_REFRESH_EVENT, historyMolecules, historySearchEntry, decodeSmiles, simulationHistoryRows } from "@/utils/simulationHistory";
 import { LinkFragmentHistory } from "@/components/LinkFragmentHistory";
 import { SearchHistory } from "@/components/SearchHistory";
 import { queueSavedSearchRestore } from "@/utils/searchHistory";
 import { queueSetReopen } from "@/utils/savedSets";
+import { settleScroll } from "@/utils/settleScroll";
+import { useAuth } from "@/context/auth";
 
 const WorkspacePanel = React.lazy(() => import("@/components/workspace/WorkspacePanel"));
 
@@ -27,9 +29,9 @@ const TEXT_SMALL_MONO = "block antialiased text-sm font-light leading-normal tex
 const BUTTON_BASE =
   "align-middle select-none font-sans font-bold text-center uppercase transition-all disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none rounded-lg";
 const BUTTON_FILLED_BLUE =
-  "bg-blue-500 text-white shadow-md shadow-blue-500/20 hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none";
+  "bg-blue-700 text-white shadow-md shadow-blue-500/20 hover:shadow-lg hover:shadow-blue-500/40 focus:opacity-[0.85] focus:shadow-none active:opacity-[0.85] active:shadow-none";
 const BUTTON_OUTLINED_BLUE =
-  "border border-blue-500 text-blue-500 hover:opacity-75 focus:ring focus:ring-blue-200 active:opacity-[0.85]";
+  "border border-blue-700 text-blue-700 hover:opacity-75 focus:ring focus:ring-blue-200 active:opacity-[0.85]";
 const BUTTON_OUTLINED_GRAY =
   "border border-gray-900 text-gray-900 hover:opacity-75 focus:ring focus:ring-gray-300 active:opacity-[0.85]";
 const STATUS_CHIP_GRADIENTS = {
@@ -39,9 +41,33 @@ const STATUS_CHIP_GRADIENTS = {
   gray: "from-gray-900 to-gray-800",
 };
 const ALERT_TONES = {
-  red: "bg-red-500",
-  blue: "bg-blue-500",
+  red: "bg-red-700",
+  blue: "bg-blue-700",
 };
+
+const HISTORY_SECTIONS = {
+  workspace: { label: "Projects and sets", section: "workspace", focus: "workspace-heading" },
+  searches: { label: "Compound searches", section: "compound-search-history", focus: "compound-search-history-heading" },
+  linker: { label: "Linker searches", section: "linker-history", focus: "linker-history-heading" },
+  simulations: { label: "Past simulations", section: "past-simulations", focus: "past-simulations-heading" },
+};
+const sectionOfHash = (hash) =>
+  Object.keys(HISTORY_SECTIONS).find((kind) => `#${HISTORY_SECTIONS[kind].section}` === hash) || "";
+
+// The sections above keep loading and pushing the target down, so hold on to it.
+function jumpToSection(kind, behavior) {
+  const target = HISTORY_SECTIONS[kind];
+  const heading = document.getElementById(target.focus);
+  if (heading) {
+    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+  }
+  return settleScroll(() => document.getElementById(target.section)?.scrollIntoView({ behavior, block: "start" }));
+}
+
+// The simulation filter and list length to put back when the reader returns with
+// Back. In memory and tied to one session, because a filter can be a structure.
+let leftHistoryView = null;
 
 const score = (value) => (Number.isFinite(value) ? value.toFixed(3) : "N/A");
 
@@ -165,7 +191,7 @@ function HistoryMenu({ onRefresh }) {
             }}
             className="block w-full pt-[9px] pb-2 px-3 rounded-md text-start leading-tight cursor-pointer select-none transition-all hover:bg-blue-gray-50 hover:bg-opacity-80 focus:bg-blue-gray-50 focus:bg-opacity-80 active:bg-blue-gray-50 active:bg-opacity-80 hover:text-blue-gray-900 focus:text-blue-gray-900 active:text-blue-gray-900 outline-none dark:hover:bg-slate-800"
           >
-            Refresh Data
+            Refresh all
           </button>
         </div>
       )}
@@ -209,11 +235,49 @@ function CopySmiles({ text }) {
   );
 }
 
+// A native modal dialog: it holds focus, closes on Escape and hides the page
+// behind it from screen readers. The parent mounts it only while it is open.
+function AdmetDialog({ onClose, returnFocusTo, children }) {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    ref.current.showModal();
+    return () => {
+      // The button that opened it is disabled while a result loads; wait for
+      // that render before handing focus back.
+      window.requestAnimationFrame(() => returnFocusTo.current?.focus({ preventScroll: true }));
+    };
+  }, [returnFocusTo]);
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape already closes a modal dialog; this adds a click outside it
+    <dialog
+      ref={ref}
+      aria-labelledby="history-admet-heading"
+      onClose={onClose}
+      onClick={(event) => { if (event.target === event.currentTarget) ref.current.close(); }}
+      className="m-auto max-h-[80vh] w-full max-w-[min(72rem,calc(100vw-2rem))] overflow-auto rounded-lg bg-white p-0 text-gray-900 shadow-xl backdrop:bg-black/50 dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30"
+    >
+      <div className="p-6">
+        <div className="flex justify-between items-center mb-4">
+          <h2 id="history-admet-heading" className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
+            ADMET Properties
+          </h2>
+          <CloseButton onClick={() => ref.current.close()} />
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
 export function ControlPanel() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const focusKind = searchParams.get("focus") || "";
+  const navigationType = useNavigationType();
+  const { sessionKey } = useAuth();
+  const [returnedTo] = React.useState(() => (navigationType === "POP"
+    && leftHistoryView?.key === location.key && leftHistoryView.sessionKey === sessionKey ? leftHistoryView : null));
+  const focusKind = searchParams.get("focus") || sectionOfHash(location.hash);
   const focusId = searchParams.get("id") || "";
   const focusNonce = location.state?.paletteFocusNonce || "";
   const workspaceFocusTarget = React.useMemo(
@@ -224,28 +288,19 @@ export function ControlPanel() {
   );
 
   React.useEffect(() => {
-    const targetBySection = {
-      workspace: { section: "workspace", focus: "workspace-heading" },
-      searches: { section: "compound-search-history", focus: "compound-search-history-heading" },
-      linker: { section: "linker-history", focus: "linker-history-heading" },
-      simulations: { section: "past-simulations", focus: "past-simulations-heading" },
+    // Back returns to where the reader was, not to the section the link named.
+    if (!HISTORY_SECTIONS[focusKind] || returnedTo) return undefined;
+    let stop;
+    const frame = window.requestAnimationFrame(() => { stop = jumpToSection(focusKind, "instant"); });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      stop?.();
     };
-    const target = targetBySection[focusKind];
-    if (!target) return undefined;
-    const frame = window.requestAnimationFrame(() => {
-      const section = document.getElementById(target.section);
-      const heading = document.getElementById(target.focus);
-      section?.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (heading) {
-        if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-        heading.focus({ preventScroll: true });
-      }
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [focusKind, focusNonce]);
+  }, [focusKind, focusNonce, returnedTo]);
   const [userSimulationLogs, setUserSimulationLogs] = React.useState([]);
-  const [filter, setFilter] = React.useState("");
-  const [visibleCount, setVisibleCount] = React.useState(HISTORY_BATCH);
+  const [filter, setFilter] = React.useState(returnedTo?.filter || "");
+  const [visibleCount, setVisibleCount] = React.useState(returnedTo?.visibleCount || HISTORY_BATCH);
+  const tableFrameRef = React.useRef(null);
   // Honest loading/error/empty states for the simulation table — a failed or
   // empty fetch used to leave the rows showing "Loading..." forever.
   const [logsLoading, setLogsLoading] = React.useState(true);
@@ -282,6 +337,7 @@ export function ControlPanel() {
     ? { ...admetResponse, admet: compounds[compoundIndex], smiles: compounds[compoundIndex].smiles }
     : admetResponse;
   const [admetLoading, setAdmetLoading] = React.useState(false);
+  const admetTriggerRef = React.useRef(null);
   const [currentSimulationId, setCurrentSimulationId] = React.useState('');
 
   // History only needs the logs. Refresh, retry and initial load all share
@@ -341,6 +397,22 @@ export function ControlPanel() {
       window.clearTimeout(admetRefreshTimerRef.current);
     };
   }, []);
+
+  React.useEffect(() => {
+    leftHistoryView = { key: location.key, sessionKey, filter, visibleCount, tableTop: tableFrameRef.current?.scrollTop || 0 };
+  }, [location.key, sessionKey, filter, visibleCount]);
+  const tableReady = userSimulationLogs.length > 0;
+  React.useLayoutEffect(() => {
+    if (tableReady && tableFrameRef.current && returnedTo?.tableTop) tableFrameRef.current.scrollTop = returnedTo.tableTop;
+  }, [tableReady, returnedTo]);
+
+  const closeAdmet = () => {
+    window.clearTimeout(admetRefreshTimerRef.current);
+    admetControllerRef.current?.abort();
+    admetControllerRef.current = null;
+    setAdmetLoading(false);
+    setShowAdmetPopup(false);
+  };
 
   // Format date for display
   const formatDate = (dateString) => {
@@ -483,7 +555,19 @@ export function ControlPanel() {
   };
 
   return (
-    <div className="mt-12">
+    <div className="mt-6">
+      <nav aria-label="History sections" className="mb-4 flex flex-wrap gap-2">
+        {Object.entries(HISTORY_SECTIONS).map(([kind, { label }]) => (
+          <button
+            key={kind}
+            type="button"
+            onClick={() => jumpToSection(kind, "smooth")}
+            className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
       <React.Suspense fallback={<p role="status" className="mb-8 text-sm text-slate-600 dark:text-slate-300">Loading projects and saved sets…</p>}>
         <WorkspacePanel
           focusTarget={workspaceFocusTarget}
@@ -517,7 +601,7 @@ export function ControlPanel() {
                 <p className="antialiased font-sans text-sm leading-normal flex items-center gap-1 font-normal text-blue-gray-600 dark:text-slate-400">
                   <ClockIcon strokeWidth={3} className="h-4 w-4 text-blue-gray-200 dark:text-slate-600" />
                   <span role="status">
-                    {logsLoading ? "Loading…" : logsError ? "History unavailable" :
+                    {logsLoading ? "Loading…" : logsError && !userSimulationLogs.length ? "History unavailable" :
                       `Showing ${visibleLogs.length} of ${matches.length} ${query ? "matches" : "recent simulations"}`}
                   </span>
                 </p>
@@ -525,7 +609,7 @@ export function ControlPanel() {
                   <button
                     type="button"
                     onClick={() => navigate('/dashboard/simulation')}
-                    className="text-blue-600 underline transition-colors hover:text-blue-800 hover:no-underline dark:text-brand-300 dark:hover:text-brand-200"
+                    className="text-blue-700 underline transition-colors hover:text-blue-800 hover:no-underline dark:text-brand-300 dark:hover:text-brand-200"
                   >
                     Run a new simulation
                   </button>
@@ -534,14 +618,17 @@ export function ControlPanel() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={logsLoading || !!logsError || matches.length === 0}
+                  disabled={matches.length === 0}
                   onClick={exportSimulationLogs}
                   className={`${BUTTON_BASE} ${BUTTON_OUTLINED_GRAY} text-xs py-2 px-4 flex items-center gap-2 dark:border-slate-600 dark:text-slate-200`}
                 >
                   <ArrowDownTrayIcon className="h-4 w-4" />
                   {query ? "Export matches" : "Export all"}
                 </button>
-                <HistoryMenu onRefresh={() => fetchUserSimulationLogs()} />
+                <HistoryMenu onRefresh={() => {
+                  fetchUserSimulationLogs();
+                  window.dispatchEvent(new Event(HISTORY_REFRESH_EVENT));
+                }} />
               </div>
             </div>
             {userSimulationLogs.length > 0 && (
@@ -560,18 +647,47 @@ export function ControlPanel() {
                 />
               </label>
             )}
-            <div className="overflow-x-auto px-0 pt-0 pb-2" style={{ maxHeight: "70vh", overflowY: "auto" }}>
+            {logsError ? (
+              <div className="px-4 pb-4">
+              <Notice tone="red">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <p className={`${TEXT_SMALL} text-inherit`}>
+                    Could not load simulation history: {logsError}
+                  </p>
+                  <button
+                    type="button"
+                    className="w-fit shrink-0 text-sm font-semibold underline"
+                    onClick={() => fetchUserSimulationLogs()}
+                  >
+                    Retry
+                  </button>
+                </div>
+              </Notice>
+              </div>
+            ) : !visibleLogs.length && (
+              <p className="px-4 pb-8 pt-2 text-center text-sm text-slate-700 dark:text-slate-200">
+                {logsLoading ? "Loading simulation logs..."
+                  : query ? "No recent simulations match this filter."
+                    : "No simulation runs yet — run one from Home to see its history here."}
+              </p>
+            )}
+            {visibleLogs.length > 0 && (
+            <div
+              ref={tableFrameRef}
+              className="overflow-x-auto px-0 pt-0 pb-2"
+              onScroll={(event) => { if (leftHistoryView) leftHistoryView.tableTop = event.currentTarget.scrollTop; }}
+              style={{ maxHeight: "70vh", overflowY: "auto" }}>
               <table className="w-full min-w-[640px] table-auto" id="results">
                 <thead className="sticky top-0 z-10 bg-white shadow-sm dark:bg-slate-900 dark:shadow-black/20">
                   <tr>
                     {["Simulation ID", "PDB ID", "SMILES", "Timestamp", "Status", "Result", "Price", "ADMET"].map((el, index) => (
                       <th 
                         key={el} 
-                        className="border-b border-blue-gray-50 bg-white px-6 py-3 text-left dark:border-slate-800 dark:bg-slate-900"
-                        style={index === 1 ? { width: '60px', minWidth: '60px', maxWidth: '60px' } : {}}
+                        className="border-b border-blue-gray-50 bg-white px-5 py-3 text-left dark:border-slate-800 dark:bg-slate-900"
+                        style={index === 1 ? { width: '60px', minWidth: '60px', maxWidth: '60px', padding: '12px 4px' } : {}}
                         title={el === "ADMET" ? "ADMET-AI is a simple, fast, and accurate web interface for predicting the Absorption, Distribution, Metabolism, Excretion, and Toxicity (ADMET) properties of molecules using machine learning models" : ""}
                       >
-                        <p className="block antialiased font-sans text-[12px] font-medium uppercase text-blue-gray-400 dark:text-slate-500">
+                        <p className="block antialiased font-sans text-[12px] font-medium uppercase text-blue-gray-600 dark:text-slate-300">
                           {el}
                         </p>
                       </th>
@@ -579,41 +695,7 @@ export function ControlPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {logsLoading ? (
-                    <tr>
-                      <td colSpan="8" className="py-8 text-center">
-                        <p className="block antialiased font-sans text-sm font-light text-gray-700">Loading simulation logs...</p>
-                      </td>
-                    </tr>
-                  ) : logsError ? (
-                    <tr>
-                      <td colSpan="8" className="py-8 text-center">
-                        <Notice tone="red" className="mx-auto max-w-xl text-left">
-                          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                            <p className={`${TEXT_SMALL} text-inherit`}>
-                              Could not load simulation history: {logsError}
-                            </p>
-                            <button
-                              type="button"
-                              className="w-fit shrink-0 text-sm font-semibold underline"
-                              onClick={() => fetchUserSimulationLogs()}
-                            >
-                              Retry
-                            </button>
-                          </div>
-                        </Notice>
-                      </td>
-                    </tr>
-                  ) : matches.length === 0 ? (
-                    <tr>
-                      <td colSpan="8" className="py-8 text-center">
-                        <p className="block antialiased font-sans text-sm font-light text-gray-700">
-                          {query ? "No recent simulations match this filter." : "No simulation runs yet — run one from Home to see its history here."}
-                        </p>
-                      </td>
-                    </tr>
-                  ) : (
-                    visibleLogs.map((log, key) => {
+                  {visibleLogs.map((log, key) => {
                       const className = `py-3 px-5 ${key === visibleLogs.length - 1 ? "" : "border-b border-blue-gray-50"}`;
                       const molecules = historyMolecules(log.smiles || log.SMILES);
                       const status = log.status || 'completed';
@@ -682,6 +764,7 @@ export function ControlPanel() {
                                 e.stopPropagation();
                                 const simulationId = log.simulationKey || log.id;
                                 if (simulationId) {
+                                  admetTriggerRef.current = e.currentTarget;
                                   fetchAdmetData(simulationId);
                                 }
                               }}
@@ -696,7 +779,7 @@ export function ControlPanel() {
                                   {hasAdmetData(log) ? (
                                     <CheckIcon className="h-3 w-3 text-green-600" />
                                   ) : (
-                                    <span className="text-red-500 font-bold text-xs">O</span>
+                                    <span className="text-red-700 font-bold text-xs dark:text-red-300">O</span>
                                   )}
                                   ADMET
                                 </>
@@ -705,12 +788,12 @@ export function ControlPanel() {
                           </td>
                         </tr>
                       );
-                    })
-                  )}
+                    })}
                 </tbody>
               </table>
             </div>
-            {!logsLoading && !logsError && visibleLogs.length < matches.length && (
+            )}
+            {visibleLogs.length < matches.length && (
               <div className="flex justify-center gap-4 py-3 text-sm font-semibold text-brand-700 dark:text-brand-200">
                 <button type="button" onClick={() => setVisibleCount((count) => count + HISTORY_BATCH)}>
                   Show more
@@ -750,146 +833,128 @@ export function ControlPanel() {
         </ol>
       </dialog>
 
-      {/* ADMET Popup Modal */}
       {showAdmetPopup && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="mx-4 max-h-[80vh] w-full max-w-6xl overflow-auto rounded-lg bg-white shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30">
-            <div className="p-6">
-              <div className="flex justify-between items-center mb-4">
-                <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
-                  ADMET Properties
-                </h5>
-                <CloseButton onClick={() => {
-                  window.clearTimeout(admetRefreshTimerRef.current);
-                  admetControllerRef.current?.abort();
-                  admetControllerRef.current = null;
-                  setAdmetLoading(false);
-                  setShowAdmetPopup(false);
-                }} />
-              </div>
-              
-              <div className="mb-4">
-                <p className={TEXT_SMALL_MONO}>
-                  Simulation ID: {currentSimulationId}
-                </p>
-                {Array.isArray(compounds) && compounds.length > 1 && (
-                  <label className="my-2 block text-sm">
-                    Compound
-                    <select className="ml-2 max-w-full rounded border bg-white p-2 dark:bg-slate-800"
-                      value={compoundIndex} onChange={(event) => setCompoundIndex(Number(event.target.value))}>
-                      {compounds.map((entry, index) => (
-                        <option key={index} value={index}>{index + 1} of {compounds.length} · {entry.smiles}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {admetData?.simulationKey && (
-                  <p className={TEXT_SMALL_MONO}>
-                    Simulation Key: {admetData.simulationKey}
-                  </p>
-                )}
-                {admetData?.smiles && (
-                  <p className={TEXT_SMALL_MONO}>
-                    SMILES: {Array.isArray(admetData.smiles) ? admetData.smiles.join(', ') : admetData.smiles}
-                  </p>
-                )}
-              </div>
-
-              {admetLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <LoadingSpinner />
-                  <p className="block antialiased font-sans text-base font-light leading-relaxed text-inherit ml-2">Loading ADMET data...</p>
-                </div>
-              ) : admetData?.error ? (
-                <Notice tone="red">
-                  Error: {admetData.error}
-                </Notice>
-              ) : admetData?.admet ? (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Molecular Properties */}
-                  <AdmetCard title="Molecular Properties">
-                    <div className="space-y-2">
-                      <AdmetRow label="Molecular Weight:" value={admetData.admet.molecular_weight ?? 'N/A'} />
-                      <AdmetRow label="LogP:" value={admetData.admet.logP ?? 'N/A'} />
-                      <AdmetRow label="TPSA:" value={admetData.admet.tpsa ?? 'N/A'} />
-                      <AdmetRow label="H-Bond Acceptors:" value={admetData.admet.hydrogen_bond_acceptors ?? 'N/A'} />
-                      <AdmetRow label="H-Bond Donors:" value={admetData.admet.hydrogen_bond_donors ?? 'N/A'} />
-                      <AdmetRow label="Lipinski:" value={admetData.admet.Lipinski ?? 'N/A'} />
-                      <AdmetRow label="QED:" value={score(admetData.admet.QED)} />
-                      <AdmetRow label="Stereo Centers:" value={admetData.admet.stereo_centers ?? 'N/A'} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* Toxicity Predictions */}
-                  <AdmetCard title="Toxicity Predictions">
-                    <div className="space-y-2">
-                      <AdmetRow label="AMES:" value={score(admetData.admet.AMES)} />
-                      <AdmetRow label="Carcinogens:" value={score(admetData.admet.Carcinogens_Lagunin)} />
-                      <AdmetRow label="Clinical Toxicity:" value={score(admetData.admet.ClinTox)} />
-                      <AdmetRow label="DILI:" value={score(admetData.admet.DILI)} />
-                      <AdmetRow label="Skin Reaction:" value={score(admetData.admet.Skin_Reaction)} />
-                      <AdmetRow label="hERG:" value={score(admetData.admet.hERG)} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* Pharmacokinetics */}
-                  <AdmetCard title="Pharmacokinetics">
-                    <div className="space-y-2">
-                      <AdmetRow label="BBB Martins:" value={score(admetData.admet.BBB_Martins)} />
-                      <AdmetRow label="Bioavailability:" value={score(admetData.admet.Bioavailability_Ma)} />
-                      <AdmetRow label="HIA Hou:" value={score(admetData.admet.HIA_Hou)} />
-                      <AdmetRow label="PAMPA NCATS:" value={score(admetData.admet.PAMPA_NCATS)} />
-                      <AdmetRow label="Pgp Broccatelli:" value={score(admetData.admet.Pgp_Broccatelli)} />
-                      <AdmetRow label="Caco2 Wang:" value={score(admetData.admet.Caco2_Wang)} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* CYP Enzyme Interactions */}
-                  <AdmetCard title="CYP Enzyme Interactions">
-                    <div className="space-y-2">
-                      <AdmetRow label="CYP1A2 Veith:" value={score(admetData.admet.CYP1A2_Veith)} />
-                      <AdmetRow label="CYP2C19 Veith:" value={score(admetData.admet.CYP2C19_Veith)} />
-                      <AdmetRow label="CYP2C9 Substrate:" value={score(admetData.admet.CYP2C9_Substrate_CarbonMangels)} />
-                      <AdmetRow label="CYP2C9 Veith:" value={score(admetData.admet.CYP2C9_Veith)} />
-                      <AdmetRow label="CYP2D6 Substrate:" value={score(admetData.admet.CYP2D6_Substrate_CarbonMangels)} />
-                      <AdmetRow label="CYP2D6 Veith:" value={score(admetData.admet.CYP2D6_Veith)} />
-                      <AdmetRow label="CYP3A4 Substrate:" value={score(admetData.admet.CYP3A4_Substrate_CarbonMangels)} />
-                      <AdmetRow label="CYP3A4 Veith:" value={score(admetData.admet.CYP3A4_Veith)} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* Additional Properties */}
-                  <AdmetCard title="Additional Properties" className="lg:col-span-2">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <AdmetRow label="LD50 Zhu:" value={score(admetData.admet.LD50_Zhu)} />
-                        <AdmetRow label="Lipophilicity:" value={score(admetData.admet.Lipophilicity_AstraZeneca)} />
-                        <AdmetRow label="Solubility:" value={score(admetData.admet.Solubility_AqSolDB)} />
-                        <AdmetRow label="VDss Lombardo:" value={score(admetData.admet.VDss_Lombardo)} />
-                      </div>
-                      <div className="space-y-2">
-                        <AdmetRow label="Clearance Hepatocyte:" value={score(admetData.admet.Clearance_Hepatocyte_AZ)} />
-                        <AdmetRow label="Clearance Microsome:" value={score(admetData.admet.Clearance_Microsome_AZ)} />
-                        <AdmetRow label="Half Life Obach:" value={score(admetData.admet.Half_Life_Obach)} />
-                        <AdmetRow label="PPBR AZ:" value={score(admetData.admet.PPBR_AZ)} />
-                      </div>
-                    </div>
-                  </AdmetCard>
-                </div>
-              ) : (
-                <Notice tone={admetData?.processing?.status === "error" ? "red" : "blue"}>
-                  <span role="status">{admetData?.processing?.message || "No saved result yet."}</span>
-                </Notice>
-              )}
-              {!admetLoading && !admetData?.admet && (
-                <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
-                  onClick={() => fetchAdmetData(currentSimulationId, true)}>
-                  Check for saved results
-                </button>
-              )}
-            </div>
+        <AdmetDialog onClose={closeAdmet} returnFocusTo={admetTriggerRef}>
+          <div className="mb-4">
+            <p className={TEXT_SMALL_MONO}>
+              Simulation ID: {currentSimulationId}
+            </p>
+            {Array.isArray(compounds) && compounds.length > 1 && (
+              <label className="my-2 block text-sm">
+                Compound
+                <select className="ml-2 max-w-full rounded border bg-white p-2 dark:bg-slate-800"
+                  value={compoundIndex} onChange={(event) => setCompoundIndex(Number(event.target.value))}>
+                  {compounds.map((entry, index) => (
+                    <option key={index} value={index}>{index + 1} of {compounds.length} · {entry.smiles}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {admetData?.simulationKey && admetData.simulationKey !== currentSimulationId && (
+              <p className={TEXT_SMALL_MONO}>
+                Simulation Key: {admetData.simulationKey}
+              </p>
+            )}
+            {admetData?.smiles && (
+              <p className={TEXT_SMALL_MONO}>
+                SMILES: {Array.isArray(admetData.smiles) ? admetData.smiles.join(', ') : admetData.smiles}
+              </p>
+            )}
           </div>
-        </div>
+
+          {admetLoading ? (
+            <div role="status" className="flex items-center justify-center py-8">
+              <LoadingSpinner />
+              <p className="block antialiased font-sans text-base font-light leading-relaxed text-inherit ml-2">Loading ADMET data...</p>
+            </div>
+          ) : admetData?.error ? (
+            <Notice tone="red">
+              Error: {admetData.error}
+            </Notice>
+          ) : admetData?.admet ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Molecular Properties */}
+              <AdmetCard title="Molecular Properties">
+                <div className="space-y-2">
+                  <AdmetRow label="Molecular Weight:" value={admetData.admet.molecular_weight ?? 'N/A'} />
+                  <AdmetRow label="LogP:" value={admetData.admet.logP ?? 'N/A'} />
+                  <AdmetRow label="TPSA:" value={admetData.admet.tpsa ?? 'N/A'} />
+                  <AdmetRow label="H-Bond Acceptors:" value={admetData.admet.hydrogen_bond_acceptors ?? 'N/A'} />
+                  <AdmetRow label="H-Bond Donors:" value={admetData.admet.hydrogen_bond_donors ?? 'N/A'} />
+                  <AdmetRow label="Lipinski:" value={admetData.admet.Lipinski ?? 'N/A'} />
+                  <AdmetRow label="QED:" value={score(admetData.admet.QED)} />
+                  <AdmetRow label="Stereo Centers:" value={admetData.admet.stereo_centers ?? 'N/A'} />
+                </div>
+              </AdmetCard>
+
+              {/* Toxicity Predictions */}
+              <AdmetCard title="Toxicity Predictions">
+                <div className="space-y-2">
+                  <AdmetRow label="AMES:" value={score(admetData.admet.AMES)} />
+                  <AdmetRow label="Carcinogens:" value={score(admetData.admet.Carcinogens_Lagunin)} />
+                  <AdmetRow label="Clinical Toxicity:" value={score(admetData.admet.ClinTox)} />
+                  <AdmetRow label="DILI:" value={score(admetData.admet.DILI)} />
+                  <AdmetRow label="Skin Reaction:" value={score(admetData.admet.Skin_Reaction)} />
+                  <AdmetRow label="hERG:" value={score(admetData.admet.hERG)} />
+                </div>
+              </AdmetCard>
+
+              {/* Pharmacokinetics */}
+              <AdmetCard title="Pharmacokinetics">
+                <div className="space-y-2">
+                  <AdmetRow label="BBB Martins:" value={score(admetData.admet.BBB_Martins)} />
+                  <AdmetRow label="Bioavailability:" value={score(admetData.admet.Bioavailability_Ma)} />
+                  <AdmetRow label="HIA Hou:" value={score(admetData.admet.HIA_Hou)} />
+                  <AdmetRow label="PAMPA NCATS:" value={score(admetData.admet.PAMPA_NCATS)} />
+                  <AdmetRow label="Pgp Broccatelli:" value={score(admetData.admet.Pgp_Broccatelli)} />
+                  <AdmetRow label="Caco2 Wang:" value={score(admetData.admet.Caco2_Wang)} />
+                </div>
+              </AdmetCard>
+
+              {/* CYP Enzyme Interactions */}
+              <AdmetCard title="CYP Enzyme Interactions">
+                <div className="space-y-2">
+                  <AdmetRow label="CYP1A2 Veith:" value={score(admetData.admet.CYP1A2_Veith)} />
+                  <AdmetRow label="CYP2C19 Veith:" value={score(admetData.admet.CYP2C19_Veith)} />
+                  <AdmetRow label="CYP2C9 Substrate:" value={score(admetData.admet.CYP2C9_Substrate_CarbonMangels)} />
+                  <AdmetRow label="CYP2C9 Veith:" value={score(admetData.admet.CYP2C9_Veith)} />
+                  <AdmetRow label="CYP2D6 Substrate:" value={score(admetData.admet.CYP2D6_Substrate_CarbonMangels)} />
+                  <AdmetRow label="CYP2D6 Veith:" value={score(admetData.admet.CYP2D6_Veith)} />
+                  <AdmetRow label="CYP3A4 Substrate:" value={score(admetData.admet.CYP3A4_Substrate_CarbonMangels)} />
+                  <AdmetRow label="CYP3A4 Veith:" value={score(admetData.admet.CYP3A4_Veith)} />
+                </div>
+              </AdmetCard>
+
+              {/* Additional Properties */}
+              <AdmetCard title="Additional Properties" className="lg:col-span-2">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <AdmetRow label="LD50 Zhu:" value={score(admetData.admet.LD50_Zhu)} />
+                    <AdmetRow label="Lipophilicity:" value={score(admetData.admet.Lipophilicity_AstraZeneca)} />
+                    <AdmetRow label="Solubility:" value={score(admetData.admet.Solubility_AqSolDB)} />
+                    <AdmetRow label="VDss Lombardo:" value={score(admetData.admet.VDss_Lombardo)} />
+                  </div>
+                  <div className="space-y-2">
+                    <AdmetRow label="Clearance Hepatocyte:" value={score(admetData.admet.Clearance_Hepatocyte_AZ)} />
+                    <AdmetRow label="Clearance Microsome:" value={score(admetData.admet.Clearance_Microsome_AZ)} />
+                    <AdmetRow label="Half Life Obach:" value={score(admetData.admet.Half_Life_Obach)} />
+                    <AdmetRow label="PPBR AZ:" value={score(admetData.admet.PPBR_AZ)} />
+                  </div>
+                </div>
+              </AdmetCard>
+            </div>
+          ) : (
+            <Notice tone={admetData?.processing?.status === "error" ? "red" : "blue"}>
+              <span role="status">{admetData?.processing?.message || "No saved result yet."}</span>
+            </Notice>
+          )}
+          {!admetLoading && !admetData?.admet && (
+            <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+              onClick={() => fetchAdmetData(currentSimulationId, true)}>
+              Check for saved results
+            </button>
+          )}
+        </AdmetDialog>
       )}
     </div>
   );

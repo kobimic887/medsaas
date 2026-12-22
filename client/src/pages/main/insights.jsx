@@ -32,7 +32,7 @@ export default function Insights() {
   return (
     <div className="mx-auto w-full max-w-4xl px-2 py-8 sm:px-6 sm:py-12">
       <header className="mb-10">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-brand-600 dark:text-brand-300">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-brand-700 dark:text-brand-300">
           Publications &amp; updates
         </p>
         <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 sm:text-4xl">

@@ -40,6 +40,8 @@ import { documentTitleFor, pageTitleFor } from '../client/src/utils/pageTitles.j
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { initialsOf } from '../client/src/utils/initials.js';
+import { routeScrollTarget } from '../client/src/utils/settleScroll.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relativePath) => readFileSync(path.join(root, relativePath), 'utf8');
@@ -138,10 +140,9 @@ const checks = [
     && !viewerStorage.includes('clearResultViewStorage')
     && constants.includes('clearCommandPaletteStorage()')
     && constants.includes('clearResultViewStorage()')],
-  ['navbar avatar is a small bundled image, not the full-size public photo',
-    navbar.includes('import avatarUrl from "@/assets/avatar-72.jpeg"') && navbar.includes('src={avatarUrl}')
-    && !navbar.includes('/img/team-1.jpeg')
-    && readFileSync(path.join(root, 'client/src/assets/avatar-72.jpeg')).length < 4096],
+  ['navbar avatar shows the signed-in user\'s own initials, not a shared stock photo',
+    navbar.includes('{initialsOf(user.name) || <UserIcon') && !/<img\b/.test(navbar) && !navbar.includes('avatar-72')
+    && [['maria.jansen', 'MJ'], ['alice@lab.com', 'A'], ['Jan de Vries', 'JV'], ['élodie_o', 'ÉO'], ['', ''], [null, ''], ['...', '']].every(([name, want]) => initialsOf(name) === want)],
   ['navbar shortcut glyph uses the system font instead of the Roboto symbols file',
     navbar.includes('<span style={{ fontFamily: "system-ui, sans-serif" }}>{shortcutLabel}</span>')],
   ['cart actions use non-blocking status UI', navbar.includes('showActionMessage') && !navbar.includes('alert(')],
@@ -239,6 +240,28 @@ checks.push(['History preserves SMILES case and omits missing placeholders', ['n
   checks.push(['Account switch cancels the queued History refresh', requests.length === 5 && timers.size === 0]);
 }
 
+checks.push(['ADMET results open in a named native modal that returns focus to its button',
+  /<dialog\s+ref=\{ref\}\s+aria-labelledby="history-admet-heading"\s+onClose=\{onClose\}/.test(controlpanel)
+    && controlpanel.includes('ref.current.showModal();') && controlpanel.includes('returnFocusTo.current?.focus(')
+    && controlpanel.includes('admetTriggerRef.current = e.currentTarget;') && !controlpanel.includes('fixed inset-0')]);
+
+{
+  const searches = read('client/src/components/SearchHistory.jsx');
+  const linker = read('client/src/components/LinkFragmentHistory.jsx');
+  checks.push(['History "Refresh all" reloads all four sections',
+    controlpanel.includes('window.dispatchEvent(new Event(HISTORY_REFRESH_EVENT))') && controlpanel.includes('Refresh all')
+      && [searches, linker, workspacePanel].every((source) => /addEventListener\(HISTORY_REFRESH_EVENT, (refresh|load)\)/.test(source)
+        && /removeEventListener\(HISTORY_REFRESH_EVENT, (refresh|load)\)/.test(source))]);
+  checks.push(['Refreshing never closes a project form that is being edited',
+    workspacePanel.includes('if (editingProject) return undefined;') && workspacePanel.includes("status === 'loading' || editingProject")]);
+  checks.push(['Linker history errors offer Retry and a refresh keeps the list',
+    /Could not load linker searches: \{error\} <button[^>]*onClick=\{refresh\}>Retry</.test(linker) && linker.includes('jobs.length > 0 || (!loading && !error)')]);
+  checks.push(['History keeps its filter on Back, in memory and for one session only',
+    controlpanel.includes('leftHistoryView.sessionKey === sessionKey') && controlpanel.includes('navigationType === "POP"')
+      && !/setItem\(/.test(controlpanel) && !controlpanel.includes('setSearchParams')]);
+  checks.push(['History loading, empty and error messages sit outside the wide table', !controlpanel.includes('colSpan')]);
+}
+
 // Exercise the visited latch across routes without loading a page or retaining
 // any account state outside the authenticated DashboardShell instance.
 const shellPrelude = dashboard.split('function DashboardShell() {')[1].split('\n  return (')[0];
@@ -262,6 +285,19 @@ checks.push(['a new authenticated layout starts with no previous Home instance',
 checks.push(['Home uses a stable boundary outside the pathname-keyed routes', dashboard.includes('<div hidden={!homeActive} inert={homeActive ? undefined : \'\'}>') && dashboard.includes('React.cloneElement(homeRoute.element, { active: homeActive })') && dashboard.includes('pages.filter(({ path }) => path !== \'/simulation\' && path !== \'/link-fragments\')')]);
 checks.push(['Scaffolding Hop keeps a single visited workspace across dashboard navigation', dashboard.includes('React.cloneElement(linkerRoute.element, { active: linkerActive })') && dashboard.includes('<div hidden={!linkerActive} inert={linkerActive ? undefined : \'\'}>') && dashboard.includes('<Route path="link-fragments" element={null} />')]);
 
+checks.push(['the top bar stays on screen: no scroll container between it and the page',
+  /id="dashboard-layout" className="[^"]*\boverflow-x-clip\b/.test(dashboard) && !/className="[^"]*overflow-(x-)?hidden/.test(dashboard)
+    && dashboard.includes('<header id="top-header" className="sticky top-0')]);
+checks.push(['a new page opens at its top and Back returns to the old position',
+  routeScrollTarget({ samePage: false, navigationType: 'PUSH', saved: 900 }) === 0
+    && routeScrollTarget({ samePage: false, navigationType: 'REPLACE' }) === 0
+    && routeScrollTarget({ samePage: false, navigationType: 'POP', saved: 900 }) === 900
+    && routeScrollTarget({ samePage: false, navigationType: 'POP' }) === 0
+    && dashboard.includes('useRouteScroll();') && mainpage.includes('useRouteScroll();')]);
+checks.push(['filters, focus links and #sections never jump the page to the top',
+  routeScrollTarget({ samePage: true, navigationType: 'PUSH', saved: 5 }) === null
+    && routeScrollTarget({ samePage: false, navigationType: 'PUSH', hash: '#linker-history' }) === null]);
+
 // The sidebar controller and the 2xl: dock classes must switch at one width;
 // withMT's 1320px 2xl left 1320–1535px screens with the sidebar over Home.
 const dockWidth = Number(read('client/src/context/index.jsx').match(/SIDENAV_DOCK_MIN_WIDTH = (\d+)/)?.[1]);
@@ -278,6 +314,21 @@ const inertFor = new Function('sidenavDocked', 'openSidenav', `return ${sidenav.
 checks.push(['only a closed, undocked sidebar leaves the tab order',
   inertFor(false, false) === '' && inertFor(false, true) === undefined
   && inertFor(true, true) === undefined && inertFor(true, false) === undefined]);
+// Default brand 500/600 and Material blue 500/600 are below 4.5:1 with white, either way round.
+const faintClasses = ['widgets/layout/dashboard-navbar', 'widgets/layout/main-navbar', 'layouts/dashboard', 'components/workspace/WorkspacePanel',
+  'components/SearchHistory', 'components/LinkFragmentHistory', 'pages/dashboard/controlpanel', 'pages/main/about-us', 'pages/main/contact-us',
+  'pages/main/insights', 'pages/main/paidplansdescription', 'pages/main/services'].flatMap((name) =>
+  [...read(`client/src/${name}.jsx`).matchAll(/"[^"\n]*"|'[^'\n]*'/g)].map(([text]) => ` ${text.slice(1, -1)} `)
+    .filter((text) => (/\stext-white\s/.test(text) && /\sbg-(?:brand|blue)-[56]00\s/.test(text)) || (/\stext-brand-[56]00\s/.test(text) && !/\sh-\d/.test(text)))
+    .map((text) => `${name}:${text}`));
+if (faintClasses.length) console.error('faint text:', faintClasses);
+checks.push(['History, top bar and public buttons and links use readable colour steps', faintClasses.length === 0
+  && /html\.dark \.text-white\.dark\\:text-slate-950 \{\s*color: #03120f !important;/.test(read('client/src/tailwind.css'))]);
+checks.push(['Escape cancels a delete prompt and closes the public menu without losing focus',
+  /Confirm deleting \$\{name\}`\} onKeyDown=\{\(event\) => \{ if \(event\.key === 'Escape' && !busy\) onCancel\(\)/.test(workspacePanel)
+  && /menuToggleRef\.current\?\.focus\(\);\s*setMobileOpen\(false\);/.test(read('client/src/widgets/layout/main-navbar.jsx'))]);
+checks.push(['Tab stays inside the open sidebar drawer',
+  sidenav.includes('if (event.key === "Tab") {') && sidenav.includes('!aside.contains(document.activeElement)')]);
 checks.push(['sidebar drawer takes focus, closes on Escape and returns focus to the menu button',
   sidenav.includes('closeButtonRef.current?.focus(') && sidenav.includes('event.key !== "Escape"')
   && sidenav.includes('getElementById("mobile-menu-toggle")?.focus(') && navbar.includes('id="mobile-menu-toggle"')]);
