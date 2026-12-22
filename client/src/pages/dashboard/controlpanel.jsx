@@ -209,6 +209,40 @@ function CopySmiles({ text }) {
   );
 }
 
+// A native modal dialog: it holds focus, closes on Escape and hides the page
+// behind it from screen readers. The parent mounts it only while it is open.
+function AdmetDialog({ onClose, returnFocusTo, children }) {
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    ref.current.showModal();
+    return () => {
+      // The button that opened it is disabled while a result loads; wait for
+      // that render before handing focus back.
+      window.requestAnimationFrame(() => returnFocusTo.current?.focus({ preventScroll: true }));
+    };
+  }, [returnFocusTo]);
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape already closes a modal dialog; this adds a click outside it
+    <dialog
+      ref={ref}
+      aria-labelledby="history-admet-heading"
+      onClose={onClose}
+      onClick={(event) => { if (event.target === event.currentTarget) ref.current.close(); }}
+      className="m-auto max-h-[80vh] w-full max-w-[min(72rem,calc(100vw-2rem))] overflow-auto rounded-lg bg-white p-0 text-gray-900 shadow-xl backdrop:bg-black/50 dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30"
+    >
+      <div className="p-6">
+        <div className="flex justify-between items-center mb-4">
+          <h2 id="history-admet-heading" className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
+            ADMET Properties
+          </h2>
+          <CloseButton onClick={() => ref.current.close()} />
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
 export function ControlPanel() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -282,6 +316,7 @@ export function ControlPanel() {
     ? { ...admetResponse, admet: compounds[compoundIndex], smiles: compounds[compoundIndex].smiles }
     : admetResponse;
   const [admetLoading, setAdmetLoading] = React.useState(false);
+  const admetTriggerRef = React.useRef(null);
   const [currentSimulationId, setCurrentSimulationId] = React.useState('');
 
   // History only needs the logs. Refresh, retry and initial load all share
@@ -341,6 +376,14 @@ export function ControlPanel() {
       window.clearTimeout(admetRefreshTimerRef.current);
     };
   }, []);
+
+  const closeAdmet = () => {
+    window.clearTimeout(admetRefreshTimerRef.current);
+    admetControllerRef.current?.abort();
+    admetControllerRef.current = null;
+    setAdmetLoading(false);
+    setShowAdmetPopup(false);
+  };
 
   // Format date for display
   const formatDate = (dateString) => {
@@ -682,6 +725,7 @@ export function ControlPanel() {
                                 e.stopPropagation();
                                 const simulationId = log.simulationKey || log.id;
                                 if (simulationId) {
+                                  admetTriggerRef.current = e.currentTarget;
                                   fetchAdmetData(simulationId);
                                 }
                               }}
@@ -750,146 +794,128 @@ export function ControlPanel() {
         </ol>
       </dialog>
 
-      {/* ADMET Popup Modal */}
       {showAdmetPopup && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="mx-4 max-h-[80vh] w-full max-w-6xl overflow-auto rounded-lg bg-white shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:shadow-black/30">
-            <div className="p-6">
-              <div className="flex justify-between items-center mb-4">
-                <h5 className="block antialiased tracking-normal font-sans text-xl font-semibold leading-snug text-blue-gray-900 dark:text-slate-50">
-                  ADMET Properties
-                </h5>
-                <CloseButton onClick={() => {
-                  window.clearTimeout(admetRefreshTimerRef.current);
-                  admetControllerRef.current?.abort();
-                  admetControllerRef.current = null;
-                  setAdmetLoading(false);
-                  setShowAdmetPopup(false);
-                }} />
-              </div>
-              
-              <div className="mb-4">
-                <p className={TEXT_SMALL_MONO}>
-                  Simulation ID: {currentSimulationId}
-                </p>
-                {Array.isArray(compounds) && compounds.length > 1 && (
-                  <label className="my-2 block text-sm">
-                    Compound
-                    <select className="ml-2 max-w-full rounded border bg-white p-2 dark:bg-slate-800"
-                      value={compoundIndex} onChange={(event) => setCompoundIndex(Number(event.target.value))}>
-                      {compounds.map((entry, index) => (
-                        <option key={index} value={index}>{index + 1} of {compounds.length} · {entry.smiles}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {admetData?.simulationKey && (
-                  <p className={TEXT_SMALL_MONO}>
-                    Simulation Key: {admetData.simulationKey}
-                  </p>
-                )}
-                {admetData?.smiles && (
-                  <p className={TEXT_SMALL_MONO}>
-                    SMILES: {Array.isArray(admetData.smiles) ? admetData.smiles.join(', ') : admetData.smiles}
-                  </p>
-                )}
-              </div>
-
-              {admetLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <LoadingSpinner />
-                  <p className="block antialiased font-sans text-base font-light leading-relaxed text-inherit ml-2">Loading ADMET data...</p>
-                </div>
-              ) : admetData?.error ? (
-                <Notice tone="red">
-                  Error: {admetData.error}
-                </Notice>
-              ) : admetData?.admet ? (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Molecular Properties */}
-                  <AdmetCard title="Molecular Properties">
-                    <div className="space-y-2">
-                      <AdmetRow label="Molecular Weight:" value={admetData.admet.molecular_weight ?? 'N/A'} />
-                      <AdmetRow label="LogP:" value={admetData.admet.logP ?? 'N/A'} />
-                      <AdmetRow label="TPSA:" value={admetData.admet.tpsa ?? 'N/A'} />
-                      <AdmetRow label="H-Bond Acceptors:" value={admetData.admet.hydrogen_bond_acceptors ?? 'N/A'} />
-                      <AdmetRow label="H-Bond Donors:" value={admetData.admet.hydrogen_bond_donors ?? 'N/A'} />
-                      <AdmetRow label="Lipinski:" value={admetData.admet.Lipinski ?? 'N/A'} />
-                      <AdmetRow label="QED:" value={score(admetData.admet.QED)} />
-                      <AdmetRow label="Stereo Centers:" value={admetData.admet.stereo_centers ?? 'N/A'} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* Toxicity Predictions */}
-                  <AdmetCard title="Toxicity Predictions">
-                    <div className="space-y-2">
-                      <AdmetRow label="AMES:" value={score(admetData.admet.AMES)} />
-                      <AdmetRow label="Carcinogens:" value={score(admetData.admet.Carcinogens_Lagunin)} />
-                      <AdmetRow label="Clinical Toxicity:" value={score(admetData.admet.ClinTox)} />
-                      <AdmetRow label="DILI:" value={score(admetData.admet.DILI)} />
-                      <AdmetRow label="Skin Reaction:" value={score(admetData.admet.Skin_Reaction)} />
-                      <AdmetRow label="hERG:" value={score(admetData.admet.hERG)} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* Pharmacokinetics */}
-                  <AdmetCard title="Pharmacokinetics">
-                    <div className="space-y-2">
-                      <AdmetRow label="BBB Martins:" value={score(admetData.admet.BBB_Martins)} />
-                      <AdmetRow label="Bioavailability:" value={score(admetData.admet.Bioavailability_Ma)} />
-                      <AdmetRow label="HIA Hou:" value={score(admetData.admet.HIA_Hou)} />
-                      <AdmetRow label="PAMPA NCATS:" value={score(admetData.admet.PAMPA_NCATS)} />
-                      <AdmetRow label="Pgp Broccatelli:" value={score(admetData.admet.Pgp_Broccatelli)} />
-                      <AdmetRow label="Caco2 Wang:" value={score(admetData.admet.Caco2_Wang)} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* CYP Enzyme Interactions */}
-                  <AdmetCard title="CYP Enzyme Interactions">
-                    <div className="space-y-2">
-                      <AdmetRow label="CYP1A2 Veith:" value={score(admetData.admet.CYP1A2_Veith)} />
-                      <AdmetRow label="CYP2C19 Veith:" value={score(admetData.admet.CYP2C19_Veith)} />
-                      <AdmetRow label="CYP2C9 Substrate:" value={score(admetData.admet.CYP2C9_Substrate_CarbonMangels)} />
-                      <AdmetRow label="CYP2C9 Veith:" value={score(admetData.admet.CYP2C9_Veith)} />
-                      <AdmetRow label="CYP2D6 Substrate:" value={score(admetData.admet.CYP2D6_Substrate_CarbonMangels)} />
-                      <AdmetRow label="CYP2D6 Veith:" value={score(admetData.admet.CYP2D6_Veith)} />
-                      <AdmetRow label="CYP3A4 Substrate:" value={score(admetData.admet.CYP3A4_Substrate_CarbonMangels)} />
-                      <AdmetRow label="CYP3A4 Veith:" value={score(admetData.admet.CYP3A4_Veith)} />
-                    </div>
-                  </AdmetCard>
-
-                  {/* Additional Properties */}
-                  <AdmetCard title="Additional Properties" className="lg:col-span-2">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <AdmetRow label="LD50 Zhu:" value={score(admetData.admet.LD50_Zhu)} />
-                        <AdmetRow label="Lipophilicity:" value={score(admetData.admet.Lipophilicity_AstraZeneca)} />
-                        <AdmetRow label="Solubility:" value={score(admetData.admet.Solubility_AqSolDB)} />
-                        <AdmetRow label="VDss Lombardo:" value={score(admetData.admet.VDss_Lombardo)} />
-                      </div>
-                      <div className="space-y-2">
-                        <AdmetRow label="Clearance Hepatocyte:" value={score(admetData.admet.Clearance_Hepatocyte_AZ)} />
-                        <AdmetRow label="Clearance Microsome:" value={score(admetData.admet.Clearance_Microsome_AZ)} />
-                        <AdmetRow label="Half Life Obach:" value={score(admetData.admet.Half_Life_Obach)} />
-                        <AdmetRow label="PPBR AZ:" value={score(admetData.admet.PPBR_AZ)} />
-                      </div>
-                    </div>
-                  </AdmetCard>
-                </div>
-              ) : (
-                <Notice tone={admetData?.processing?.status === "error" ? "red" : "blue"}>
-                  <span role="status">{admetData?.processing?.message || "No saved result yet."}</span>
-                </Notice>
-              )}
-              {!admetLoading && !admetData?.admet && (
-                <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
-                  onClick={() => fetchAdmetData(currentSimulationId, true)}>
-                  Check for saved results
-                </button>
-              )}
-            </div>
+        <AdmetDialog onClose={closeAdmet} returnFocusTo={admetTriggerRef}>
+          <div className="mb-4">
+            <p className={TEXT_SMALL_MONO}>
+              Simulation ID: {currentSimulationId}
+            </p>
+            {Array.isArray(compounds) && compounds.length > 1 && (
+              <label className="my-2 block text-sm">
+                Compound
+                <select className="ml-2 max-w-full rounded border bg-white p-2 dark:bg-slate-800"
+                  value={compoundIndex} onChange={(event) => setCompoundIndex(Number(event.target.value))}>
+                  {compounds.map((entry, index) => (
+                    <option key={index} value={index}>{index + 1} of {compounds.length} · {entry.smiles}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {admetData?.simulationKey && admetData.simulationKey !== currentSimulationId && (
+              <p className={TEXT_SMALL_MONO}>
+                Simulation Key: {admetData.simulationKey}
+              </p>
+            )}
+            {admetData?.smiles && (
+              <p className={TEXT_SMALL_MONO}>
+                SMILES: {Array.isArray(admetData.smiles) ? admetData.smiles.join(', ') : admetData.smiles}
+              </p>
+            )}
           </div>
-        </div>
+
+          {admetLoading ? (
+            <div role="status" className="flex items-center justify-center py-8">
+              <LoadingSpinner />
+              <p className="block antialiased font-sans text-base font-light leading-relaxed text-inherit ml-2">Loading ADMET data...</p>
+            </div>
+          ) : admetData?.error ? (
+            <Notice tone="red">
+              Error: {admetData.error}
+            </Notice>
+          ) : admetData?.admet ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Molecular Properties */}
+              <AdmetCard title="Molecular Properties">
+                <div className="space-y-2">
+                  <AdmetRow label="Molecular Weight:" value={admetData.admet.molecular_weight ?? 'N/A'} />
+                  <AdmetRow label="LogP:" value={admetData.admet.logP ?? 'N/A'} />
+                  <AdmetRow label="TPSA:" value={admetData.admet.tpsa ?? 'N/A'} />
+                  <AdmetRow label="H-Bond Acceptors:" value={admetData.admet.hydrogen_bond_acceptors ?? 'N/A'} />
+                  <AdmetRow label="H-Bond Donors:" value={admetData.admet.hydrogen_bond_donors ?? 'N/A'} />
+                  <AdmetRow label="Lipinski:" value={admetData.admet.Lipinski ?? 'N/A'} />
+                  <AdmetRow label="QED:" value={score(admetData.admet.QED)} />
+                  <AdmetRow label="Stereo Centers:" value={admetData.admet.stereo_centers ?? 'N/A'} />
+                </div>
+              </AdmetCard>
+
+              {/* Toxicity Predictions */}
+              <AdmetCard title="Toxicity Predictions">
+                <div className="space-y-2">
+                  <AdmetRow label="AMES:" value={score(admetData.admet.AMES)} />
+                  <AdmetRow label="Carcinogens:" value={score(admetData.admet.Carcinogens_Lagunin)} />
+                  <AdmetRow label="Clinical Toxicity:" value={score(admetData.admet.ClinTox)} />
+                  <AdmetRow label="DILI:" value={score(admetData.admet.DILI)} />
+                  <AdmetRow label="Skin Reaction:" value={score(admetData.admet.Skin_Reaction)} />
+                  <AdmetRow label="hERG:" value={score(admetData.admet.hERG)} />
+                </div>
+              </AdmetCard>
+
+              {/* Pharmacokinetics */}
+              <AdmetCard title="Pharmacokinetics">
+                <div className="space-y-2">
+                  <AdmetRow label="BBB Martins:" value={score(admetData.admet.BBB_Martins)} />
+                  <AdmetRow label="Bioavailability:" value={score(admetData.admet.Bioavailability_Ma)} />
+                  <AdmetRow label="HIA Hou:" value={score(admetData.admet.HIA_Hou)} />
+                  <AdmetRow label="PAMPA NCATS:" value={score(admetData.admet.PAMPA_NCATS)} />
+                  <AdmetRow label="Pgp Broccatelli:" value={score(admetData.admet.Pgp_Broccatelli)} />
+                  <AdmetRow label="Caco2 Wang:" value={score(admetData.admet.Caco2_Wang)} />
+                </div>
+              </AdmetCard>
+
+              {/* CYP Enzyme Interactions */}
+              <AdmetCard title="CYP Enzyme Interactions">
+                <div className="space-y-2">
+                  <AdmetRow label="CYP1A2 Veith:" value={score(admetData.admet.CYP1A2_Veith)} />
+                  <AdmetRow label="CYP2C19 Veith:" value={score(admetData.admet.CYP2C19_Veith)} />
+                  <AdmetRow label="CYP2C9 Substrate:" value={score(admetData.admet.CYP2C9_Substrate_CarbonMangels)} />
+                  <AdmetRow label="CYP2C9 Veith:" value={score(admetData.admet.CYP2C9_Veith)} />
+                  <AdmetRow label="CYP2D6 Substrate:" value={score(admetData.admet.CYP2D6_Substrate_CarbonMangels)} />
+                  <AdmetRow label="CYP2D6 Veith:" value={score(admetData.admet.CYP2D6_Veith)} />
+                  <AdmetRow label="CYP3A4 Substrate:" value={score(admetData.admet.CYP3A4_Substrate_CarbonMangels)} />
+                  <AdmetRow label="CYP3A4 Veith:" value={score(admetData.admet.CYP3A4_Veith)} />
+                </div>
+              </AdmetCard>
+
+              {/* Additional Properties */}
+              <AdmetCard title="Additional Properties" className="lg:col-span-2">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <AdmetRow label="LD50 Zhu:" value={score(admetData.admet.LD50_Zhu)} />
+                    <AdmetRow label="Lipophilicity:" value={score(admetData.admet.Lipophilicity_AstraZeneca)} />
+                    <AdmetRow label="Solubility:" value={score(admetData.admet.Solubility_AqSolDB)} />
+                    <AdmetRow label="VDss Lombardo:" value={score(admetData.admet.VDss_Lombardo)} />
+                  </div>
+                  <div className="space-y-2">
+                    <AdmetRow label="Clearance Hepatocyte:" value={score(admetData.admet.Clearance_Hepatocyte_AZ)} />
+                    <AdmetRow label="Clearance Microsome:" value={score(admetData.admet.Clearance_Microsome_AZ)} />
+                    <AdmetRow label="Half Life Obach:" value={score(admetData.admet.Half_Life_Obach)} />
+                    <AdmetRow label="PPBR AZ:" value={score(admetData.admet.PPBR_AZ)} />
+                  </div>
+                </div>
+              </AdmetCard>
+            </div>
+          ) : (
+            <Notice tone={admetData?.processing?.status === "error" ? "red" : "blue"}>
+              <span role="status">{admetData?.processing?.message || "No saved result yet."}</span>
+            </Notice>
+          )}
+          {!admetLoading && !admetData?.admet && (
+            <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+              onClick={() => fetchAdmetData(currentSimulationId, true)}>
+              Check for saved results
+            </button>
+          )}
+        </AdmetDialog>
       )}
     </div>
   );

@@ -239,6 +239,11 @@ checks.push(['History preserves SMILES case and omits missing placeholders', ['n
   checks.push(['Account switch cancels the queued History refresh', requests.length === 5 && timers.size === 0]);
 }
 
+checks.push(['ADMET results open in a named native modal that returns focus to its button',
+  /<dialog\s+ref=\{ref\}\s+aria-labelledby="history-admet-heading"\s+onClose=\{onClose\}/.test(controlpanel)
+    && controlpanel.includes('ref.current.showModal();') && controlpanel.includes('returnFocusTo.current?.focus(')
+    && controlpanel.includes('admetTriggerRef.current = e.currentTarget;') && !controlpanel.includes('fixed inset-0')]);
+
 // Exercise the visited latch across routes without loading a page or retaining
 // any account state outside the authenticated DashboardShell instance.
 const shellPrelude = dashboard.split('function DashboardShell() {')[1].split('\n  return (')[0];
