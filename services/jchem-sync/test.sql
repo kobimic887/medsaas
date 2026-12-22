@@ -22,14 +22,21 @@ DO $$ DECLARE r record; u uuid; BEGIN
   u := pg_temp.stage(9,1);
   PERFORM pg_temp.refuses(format('SELECT jchem.apply_sync(%L,10)',u),'Incomplete%');
   u := pg_temp.stage(5,1);
-  PERFORM pg_temp.refuses(format('SELECT jchem.apply_sync(%L,5)',u),'5 of 10 vials are missing%');
+  PERFORM pg_temp.refuses(format('SELECT jchem.apply_sync(%L,5)',u),'5 of 10 vials (% compounds) are missing%');
   u := pg_temp.stage(10,1); INSERT INTO jchem.staging VALUES (u,'101','TST 000001',1,1,'C');
   PERFORM pg_temp.refuses(format('SELECT jchem.apply_sync(%L,11)',u),'Vial 101 appears twice%');
   u := pg_temp.stage(10,-1);
-  PERFORM pg_temp.refuses(format('SELECT jchem.apply_sync(%L,10)',u),'%current_netto_mg_check%');
+  PERFORM pg_temp.refuses(format('SELECT jchem.apply_sync(%L,10)',u),'1 of 10 vials have a missing or invalid%');
   ASSERT (SELECT count(*) FROM jchem.stock_vials)=10, 'refusals changed stock';
   ASSERT (SELECT count(*) FROM jchem.sync_log)=5, 'log';
   ASSERT (SELECT sum(total_mg) FROM jchem.stock_totals)=46, 'totals';
+  -- Within the 0.1% limit unusable vials are left out and counted; codes are normalized.
+  u := gen_random_uuid();
+  INSERT INTO jchem.staging SELECT u, i::text, ' tst  '||(100000+i), '0.5', '1', NULL FROM generate_series(1,3000) i;
+  UPDATE jchem.staging SET main_bas=NULL WHERE run=u AND vial='1';
+  UPDATE jchem.staging SET current_netto_mg='1E5' WHERE run=u AND vial='2';
+  SELECT * INTO r FROM jchem.apply_sync(u,3000,true); ASSERT (r.vials,r.added,r.rejected)=(2998,2988,2), 'rejects '||r;
+  ASSERT EXISTS (SELECT 1 FROM jchem.stock_totals WHERE main_bas='TST 100003' AND total_mg=0.5), 'normalized';
 END $$;
 SET LOCAL ROLE jchem_writer;
 SELECT pg_temp.refuses(q,'permission denied%') FROM unnest(ARRAY['SELECT * FROM jchem.stock_vials','UPDATE jchem.stock_vials SET current_netto_mg=0','DELETE FROM jchem.stock_vials','DROP TABLE jchem.staging']) q WHERE q NOT LIKE 'DROP%';

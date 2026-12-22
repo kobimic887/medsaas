@@ -145,6 +145,8 @@ No credentials, network, database writes or publication. Run
 `bun scripts/check-instant-jchem-demo.mjs` to compare its CSV with the SDF builder.
 Confirm the actual schema and export scope separately before considering a live feed.
 
+A direct feed that replaces the weekly dump is built but not installed: [Instant JChem stock sync](../services/jchem-sync/README.md).
+
 ## Weekly stock availability feed
 
 The stock search dataset takes about 12.5 hours to import (fingerprints for every

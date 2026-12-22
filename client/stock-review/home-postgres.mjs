@@ -22,9 +22,9 @@ const cache = new Map();
 /** Morgan radius 2, 2048 bits; null when RDKit cannot read the structure. */
 function fingerprint(smiles) {
   if (cache.has(smiles)) return cache.get(smiles);
-  const mol = rdkit.get_mol(smiles);
+  const mol = smiles && rdkit.get_mol(smiles);
   const bits = mol ? mol.get_morgan_fp_as_uint8array(JSON.stringify({ radius: 2, nBits: 2048 })) : null;
-  mol?.delete();
+  mol?.delete?.();
   if (cache.size > 5000) cache.clear();
   cache.set(smiles, bits);
   return bits;

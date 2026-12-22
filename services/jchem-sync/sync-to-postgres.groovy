@@ -12,7 +12,10 @@ import org.postgresql.ds.PGSimpleDataSource
 def CONFIG = new File(System.getProperty('user.home'), 'pyxis-jchem-sync.properties')
 def STRUCTURE = 'Structure'
 def FIELDS = ['VIAL', 'MAIN_BAS', 'CURRENT_NETTO_MG', 'CURRENT_AMOUNT_UM']
-def BATCH = 500
+def BATCH = 1000
+
+def config = new Properties()
+CONFIG.withInputStream { config.load(it) }
 
 def ety = dataTree.rootVertex.entity
 def findField = { name ->
@@ -33,14 +36,13 @@ if (ids.isEmpty() || ids.size() != total) {
     throw new IllegalStateException("Showing ${ids.size()} of ${total} rows. Click Show All, then run this again. Nothing was sent.")
 }
 
-def config = new Properties()
-CONFIG.withInputStream { config.load(it) }
 // DriverManager does not work inside Instant JChem; Chemaxon says to use a DataSource.
 def ds = new PGSimpleDataSource()
 ds.setURL(config.getProperty('url'))
 ds.setUser(config.getProperty('user'))
 ds.setPassword(config.getProperty('password'))
 ds.setConnectTimeout(10)
+ds.setReWriteBatchedInserts(true)
 
 def run = UUID.randomUUID()
 def db = ds.getConnection()
@@ -52,28 +54,27 @@ try {
         part.each { id ->
             def row = rows[id]
             def mol = row[molField.id]
-            if (!mol || !mol.native) throw new IllegalStateException("Row ${id} has no structure. Nothing was sent.")
+            // Unusable values go as they are: Postgres counts those vials and refuses if there are many.
             def values = fields.collect { fld ->
-                def value = row[fld.id]?.toString()?.trim()
-                if (!value) throw new IllegalStateException("Row ${id} has no ${fld.name}. Nothing was sent.")
-                return value
+                def value = row[fld.id]
+                return value instanceof Number ? new BigDecimal(value.toString()).toPlainString() : value?.toString()
             }
             insert.setObject(1, run)
             insert.setString(2, values[0])
             insert.setString(3, values[1])
-            insert.setBigDecimal(4, new BigDecimal(values[2]))
-            insert.setBigDecimal(5, new BigDecimal(values[3]))
-            insert.setString(6, MolExporter.exportToFormat(mol.native, 'smiles').toString().trim())
+            insert.setString(4, values[2])
+            insert.setString(5, values[3])
+            insert.setString(6, mol?.native ? MolExporter.exportToFormat(mol.native, 'smiles').toString().trim() : null)
             insert.addBatch()
         }
         insert.executeBatch()
     }
-    def apply = db.prepareStatement('SELECT vials, added, changed, removed FROM jchem.apply_sync(?, ?)')
+    def apply = db.prepareStatement('SELECT vials, added, changed, removed, rejected FROM jchem.apply_sync(?, ?)')
     apply.setObject(1, run)
     apply.setInt(2, ids.size())
     def result = apply.executeQuery()
     result.next()
-    def summary = "Synced ${result.getInt(1)} vials to Postgres: ${result.getInt(2)} added, ${result.getInt(3)} changed, ${result.getInt(4)} removed."
+    def summary = "Synced ${result.getInt(1)} vials to Postgres: ${result.getInt(2)} added, ${result.getInt(3)} changed, ${result.getInt(4)} removed, ${result.getInt(5)} left out as unusable."
     db.commit()
     println summary
 } catch (Throwable problem) {
