@@ -34,6 +34,7 @@ import {
 } from '../client/src/utils/authInterceptor.js';
 import { installStorageNamespace, matchStorageEventKey } from '../client/src/utils/storageNamespace.js';
 import { RESULT_BASELINE_STORAGE_KEY } from '../client/src/utils/resultViewStorage.js';
+import { documentTitleFor, pageTitleFor } from '../client/src/utils/pageTitles.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -79,8 +80,8 @@ const checks = [
   ['home activity fetch has a hard timeout', dashboardhome.includes('DASHBOARD_FETCH_TIMEOUT_MS') && dashboardhome.includes('controller.abort()')],
   ['History loads logs independently of the activity feed', controlpanel.includes("buildApiUrl('/simulation-logs')") && !controlpanel.includes("'/activity'") && !controlpanel.includes('activityData')],
   ['History timeout leaves loading and allows retry', /setLogsError\("Request timed out"\);\s*setLogsLoading\(false\);[\s\S]*?CONTROL_PANEL_FETCH_TIMEOUT_MS/.test(controlpanel) && controlpanel.includes('Retry')],
-  ['Home opens Simulation and prior activity is labeled History', /name: "home",\s*path: "\/simulation"/.test(routes) && /name: "history",\s*path: "\/controlpanel"/.test(routes) && navbar.includes('simulation: "Home"') && navbar.includes('controlpanel: "History"')],
-  ['Scaffolding Hop retains the linker route and command palette destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && navbar.includes('"link-fragments": "Scaffolding Hop"') && PAGE_DESTINATIONS.some((d) => d.label === 'Scaffolding Hop' && d.path === '/dashboard/link-fragments')],
+  ['Home opens Simulation and prior activity is labeled History', /name: "home",\s*path: "\/simulation"/.test(routes) && /name: "history",\s*path: "\/controlpanel"/.test(routes) && pageTitleFor('/dashboard/simulation') === 'Home' && pageTitleFor('/dashboard/controlpanel') === 'History'],
+  ['Scaffolding Hop retains the linker route and command palette destination', /name: "Scaffolding Hop",\s*path: "\/link-fragments"/.test(routes) && pageTitleFor('/dashboard/link-fragments') === 'Scaffolding Hop' && PAGE_DESTINATIONS.some((d) => d.label === 'Scaffolding Hop' && d.path === '/dashboard/link-fragments')],
   ['home page does not show compute-admin URLs', !controlpanel.includes('Compute services') && !controlpanel.includes('fetchComputeEndpoints')],
   ['notifications activity fetch has a hard timeout', notifications.includes('NOTIFICATIONS_FETCH_TIMEOUT_MS') && notifications.includes('controller.abort()')],
   ['cart enquiry and review-page checkout have a hard timeout', navbar.includes('CART_FETCH_TIMEOUT_MS') && navbar.includes('Enquiry timed out') && read('client/src/pages/dashboard/review-order.jsx').includes('window.setTimeout(() => controller.abort(), 15000)') && read('client/src/pages/dashboard/review-order.jsx').includes('The request timed out')],
@@ -159,6 +160,29 @@ const checks = [
   ['company feedback timer clears on route exit', companyAdmin.includes('window.clearTimeout(messageTimerRef.current)')],
   ['company admin fetches abort on route exit', companyAdmin.includes('refreshAll(controller.signal)') && companyAdmin.includes('return () => controller.abort()')],
 ];
+
+// --- Browser tab titles and the top-bar page name ---------------------------
+const layoutRoutes = (layout) => {
+  const block = routes.slice(routes.indexOf('export const routes')).split(/\n {4}layout: "/).find((part) => part.startsWith(`${layout}"`)) || '';
+  return [...block.matchAll(/\bname: "([^"]+)",\s*path: "([^"]+)"/g)].map(([, name, pagePath]) => ({ name, path: `/${layout}${pagePath}` }));
+};
+const dashboardRoutes = layoutRoutes('dashboard');
+checks.push(['every dashboard route has a title equal to its sidebar name',
+  dashboardRoutes.length === 19
+  && dashboardRoutes.every(({ name, path: route }) => pageTitleFor(route).toLowerCase() === name.toLowerCase())]);
+checks.push(['every public and auth route except the landing page has a title',
+  layoutRoutes('main').length === 7 && layoutRoutes('auth').length === 2
+  && [...layoutRoutes('main'), ...layoutRoutes('auth')].every(({ path: route }) => Boolean(pageTitleFor(route)) === (route !== '/main/mainHome'))]);
+checks.push(['tab titles name the page and platform, ignore case and trailing slashes, and never echo unknown paths',
+  documentTitleFor('/dashboard/paid-plans', 'Pyxis') === 'Plans & Credits · Pyxis'
+  && documentTitleFor('/dashboard/PAID-plans/', 'Pyxis') === 'Plans & Credits · Pyxis'
+  && documentTitleFor('/dashboard', 'Pyxis') === 'Home · Pyxis'
+  && documentTitleFor('/main/mainHome', 'Pyxis') === 'Pyxis'
+  && documentTitleFor('/dashboard/secret-molecule', 'Pyxis') === 'Pyxis']);
+checks.push(['all three layouts set the tab title and the page name shows at every width',
+  [navbar, mainpage, read('client/src/layouts/auth.jsx')].every((source) => source.includes('useDocumentTitle(pathname)'))
+  && navbar.includes('id="breadcrumbs" className="hidden min-w-0 sm:block"')
+  && /id="mobile-page-title" className="[^"]*truncate[^"]*sm:hidden"/.test(navbar)]);
 
 const runs = Array.from({ length: 500 }, (_, id) => ({ id: String(id), status: 'completed' }));
 runs[499] = { simulationKey: 'long-run-identifier-499', pdbId: 'TEST', SMILES: 'N%23C', status: 'failed' };

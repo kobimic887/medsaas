@@ -29,6 +29,8 @@ import {
   shouldHandleCommandPaletteShortcut,
 } from "@/utils/commandPaletteStorage";
 import avatarUrl from "@/assets/avatar-72.jpeg";
+import { pageTitleFor } from "@/utils/pageTitles";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { NavbarDropdown } from "@/widgets/layout/navbar-dropdown";
 
 const loadCommandPalette = () => import("@/widgets/layout/command-palette");
@@ -63,34 +65,8 @@ export function DashboardNavbar() {
   const { user: authUser, sessionKey, syncUser, isAdmin } = useAuth();
   const { isPyxisAdmin } = usePyxisAdmin();
   const { pathname } = useLocation();
-  const routeSegments = pathname.split("/").filter(Boolean);
-  const page = routeSegments.length === 0 || (routeSegments.length === 1 && routeSegments[0] === "dashboard")
-    ? "simulation"
-    : routeSegments[routeSegments.length - 1];
-  const pageLabels = {
-    dashboardHome: "Dashboard",
-    controlpanel: "History",
-    "link-fragments": "Scaffolding Hop",
-    companyadmin: "Company Admin",
-    "company-admin": "Company Admin",
-    "pyxis-admin": "Pyxis Admin",
-    simulation: "Home",
-    moleculeviewer: "Molecule Viewer",
-    molstar3d: "Molstar 3D",
-    literature: "Literature",
-    "sar-explorer": "SAR Explorer",
-    "generate-molecules": "Generate Molecules",
-    "protein-folding": "Protein Folding",
-    "gromacs-md": "GROMACS MD",
-    "glioblastoma-predict": "Glioblastoma Prediction",
-    "deep-similarity": "Deep Similarity",
-    notifications: "Notifications",
-    paidplans: "Plans & Credits",
-  };
-  const pageLabel = pageLabels[page] || page
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[-_]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
+  const pageLabel = pageTitleFor(pathname);
+  useDocumentTitle(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteLoaded, setPaletteLoaded] = useState(false);
   const shortcutLabel = isMacLikePlatform() ? "⌘K" : "Ctrl K";
@@ -414,10 +390,10 @@ export function DashboardNavbar() {
 
           {/* Current page label. The old parent crumb exposed the internal route
               layout name ("Dashboard") and raw slugs ("Deep-Similarity"). */}
-          <div id="breadcrumbs" className="hidden min-w-0 lg:block">
-            <nav aria-label="Breadcrumb" className="w-max">
-              <ol className="m-0 flex w-full list-none flex-wrap items-center rounded-md bg-transparent p-0">
-                <li className="flex items-center font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased">
+          <div id="breadcrumbs" className="hidden min-w-0 sm:block">
+            <nav aria-label="Breadcrumb" className="min-w-0">
+              <ol className="m-0 flex w-full list-none items-center rounded-md bg-transparent p-0">
+                <li className="flex min-w-0 items-center font-sans text-sm font-normal leading-normal text-blue-gray-900 antialiased">
                   <span className="block truncate font-sans text-sm font-medium leading-normal text-blue-gray-900 opacity-100 antialiased dark:text-slate-100">
                     {pageLabel}
                   </span>
@@ -677,6 +653,10 @@ export function DashboardNavbar() {
           </NavbarDropdown>
         </div>
       </div>
+      {/* On a phone the buttons fill the first row, so the page name gets its own. */}
+      <p id="mobile-page-title" className="m-0 mt-1 truncate px-4 font-sans text-sm font-medium leading-normal text-blue-gray-900 antialiased dark:text-slate-100 sm:hidden">
+        {pageLabel}
+      </p>
       {paletteLoaded && (
         <Suspense fallback={null}>
           <LazyCommandPalette
