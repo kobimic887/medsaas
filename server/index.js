@@ -1254,6 +1254,16 @@ const uri = MONGODB_URI;
 const client = DEMO_MODE ? null : new MongoClient(uri);
 let usersCollection;
 let identityIndexesReady = false;
+// A ping older than this is repeated. Between pings the driver's own monitoring
+// clears the timestamp as soon as it sees a failure, so a lost database is
+// re-checked and reconnected on the next request, not when this runs out.
+const MONGO_PING_REUSE_MS = 15_000;
+let lastMongoPingAt = -Infinity;
+if (client) {
+  const forgetMongoPing = () => { lastMongoPingAt = -Infinity; };
+  client.on('serverHeartbeatFailed', forgetMongoPing);
+  client.on('connectionPoolCleared', forgetMongoPing);
+}
 let companiesCollection;
 let auditLogsCollection;
 let billingEventsCollection;
@@ -1353,12 +1363,17 @@ async function ensureMongoConnected(_req, res, next) {
     // Check if client is connected
     if (!client.topology || !client.topology.isConnected()) {
       console.log('Attempting to connect to MongoDB...');
+      lastMongoPingAt = -Infinity;
       await client.connect();
       console.log('Connected to MongoDB successfully');
     }
     
-    // Test the connection by pinging
-    await client.db().admin().ping();
+    // Test the connection by pinging, unless that just succeeded: this runs on
+    // every API request and each ping is a full round trip to Atlas.
+    if (performance.now() - lastMongoPingAt >= MONGO_PING_REUSE_MS) {
+      await client.db().admin().ping();
+      lastMongoPingAt = performance.now();
+    }
     
     usersCollection = client.db().collection('users');
     companiesCollection = client.db().collection('companies');
@@ -1366,6 +1381,7 @@ async function ensureMongoConnected(_req, res, next) {
     billingEventsCollection = client.db().collection('billing_events');
     next();
   } catch (err) {
+    lastMongoPingAt = -Infinity;
     console.error('MongoDB connection error details:', {
       message: err.message,
       code: err.code,
@@ -1378,6 +1394,7 @@ async function ensureMongoConnected(_req, res, next) {
       await client.close();
       await client.connect();
       await client.db().admin().ping();
+      lastMongoPingAt = performance.now();
       usersCollection = client.db().collection('users');
       companiesCollection = client.db().collection('companies');
       auditLogsCollection = client.db().collection('audit_logs');
@@ -1535,14 +1552,21 @@ function generateTemporaryPassword() {
   return `Tmp!${random}aA1`;
 }
 
-async function getCompanyRecord(companyId) {
+// The company document embeds the logo image and the uploaded ligand file, up to
+// several MB, and every authenticated request reads it. They are left out unless
+// includeBlobs is set. Anything that writes `branding` or `ligandUpload` back, or
+// returns the logo, must set it: saving a trimmed record erases the stored bytes.
+async function getCompanyRecord(companyId, { includeBlobs = false } = {}) {
   if (!companyId) return null;
 
   const oid = toObjectIdSafe(companyId);
   const filters = [{ companyId }];
   if (oid) filters.push({ _id: oid });
 
-  let company = await companiesCollection.findOne({ $or: filters });
+  let company = await companiesCollection.findOne(
+    { $or: filters },
+    includeBlobs ? {} : { projection: { 'branding.logo.data': 0, 'ligandUpload.contentBase64': 0 } }
+  );
   if (!company) return null;
 
   const normalizedCompanyId = company.companyId || company._id.toString();
@@ -1615,7 +1639,7 @@ async function getRequestLigandServiceConfig(req) {
   if (!req?.user?.companyId) {
     return { ...DEFAULT_LIGAND_SERVICE_CONFIG };
   }
-  const company = await getCompanyRecord(req.user.companyId);
+  const company = req.company || await getCompanyRecord(req.user.companyId);
   if (!company) {
     return { ...DEFAULT_LIGAND_SERVICE_CONFIG };
   }
@@ -1822,6 +1846,9 @@ async function requireActiveUser(req, res, next) {
       req.user.companyId = dbUser.companyId;
       req.user.companyName = dbUser.companyName || company.name || null;
       req.user.role = dbUser.role || req.user.role || 'member';
+      // Read fresh on this request; handlers reuse it instead of reading again.
+      // It has no logo or ligand-file bytes, so never write it back.
+      req.company = company;
     }
 
     req.dbUser = dbUser;
@@ -3461,7 +3488,7 @@ app.get('/api/simulation', ensureMongoConnected, authenticateToken, requireActiv
   try {
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
-    const company = req.user.companyId ? await getCompanyRecord(req.user.companyId) : null;
+    const company = req.company || null;
 
     if (req.user.companyId && !company) {
       return res.status(403).json({ error: 'Company not found' });
@@ -3618,7 +3645,7 @@ app.post('/api/simulation', ensureMongoConnected, authenticateToken, requireActi
   try {
     const simulationLogs = client.db().collection('simulation_logs');
     const tenantFilter = buildTenantFilter(req.user);
-    const company = req.user.companyId ? await getCompanyRecord(req.user.companyId) : null;
+    const company = req.company || null;
 
     if (req.user.companyId && !company) {
       return res.status(403).json({ error: 'Company not found' });
@@ -3957,7 +3984,7 @@ app.post('/api/validate-token', ensureMongoConnected, async (req, res) => {
 
 app.get('/api/company/branding', ensureMongoConnected, authenticateToken, requireActiveUser, async (req, res) => {
   try {
-    const company = await getCompanyRecord(req.user.companyId);
+    const company = await getCompanyRecord(req.user.companyId, { includeBlobs: true });
     if (!company) {
       return res.status(404).json({ error: 'Company not found' });
     }
@@ -3991,7 +4018,8 @@ app.post('/api/company/branding/extract', ensureMongoConnected, authenticateToke
 
 app.patch('/api/company/branding', ensureMongoConnected, authenticateToken, requireCompanyAdmin, async (req, res) => {
   try {
-    const company = await getCompanyRecord(req.user.companyId);
+    // Full record: a palette-only save copies the stored logo back below.
+    const company = await getCompanyRecord(req.user.companyId, { includeBlobs: true });
     if (!company) {
       return res.status(404).json({ error: 'Company not found' });
     }

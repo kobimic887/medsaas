@@ -31,3 +31,8 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   `/api/pyxis-admin/status` says so. Key its access check on `accountIdentityOf`,
   never the user object: token validation replaces that object and a re-check
   wipes the open screen. Run `bun run test:pyxis-admin` (uses the server serializers).
+- User and company state is read fresh on every authenticated request, so a disabled
+  user or company is refused on the next one; never cache it. `getCompanyRecord` omits
+  the logo and ligand-file bytes by default, and `req.company` is that trimmed record.
+  Pass `{ includeBlobs: true }` before writing `branding` or `ligandUpload` back, or
+  the stored logo is erased. Run `test:request-path` and `test:branding`.

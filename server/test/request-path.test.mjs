@@ -1,5 +1,5 @@
 // What the real server sends and reads for ordinary authenticated requests:
-// compressed responses. Boots index.js against an in-memory MongoDB, because
+// compressed responses, and no database work beyond the user and company checks. Boots index.js against an in-memory MongoDB, because
 // the August merge b0ea769 silently dropped this wiring and no unit test noticed.
 //
 // Run: SERVER_RUNTIME=bun bun test/request-path.test.mjs
@@ -29,6 +29,8 @@ const USERNAME = 'pathuser';
 const pdb = 'ATOM      1  N   MET A   1       0.000   0.000   0.000\n'.repeat(400) + 'END\n';
 const sdf = 'pose\n\n\nM  END\n>  <smiles>\nCCO\n\n>  <SCORE>\n-7.1\n\n$$$$\n';
 const crlf = (text) => text.replace(/\n/g, '\r\n');
+
+const logo = Buffer.alloc(200_000, 7);
 
 let passed = 0;
 async function test(name, fn) {
@@ -82,6 +84,10 @@ try {
   const createdAt = new Date();
   await db.collection('companies').insertOne({
     companyId: COMPANY, name: 'Path Co', slug: 'path-co', active: true, createdAt, updatedAt: createdAt,
+    usagePolicy: { monthlySimulationCap: null, defaultSimulationTokensPerUser: 50 }, ligandServiceConfig: {},
+    monthlyUsage: { monthKey: createdAt.toISOString().slice(0, 7), simulationsRun: 0 },
+    branding: { logo: { fileName: 'logo.png', contentType: 'image/png', data: logo } },
+    ligandUpload: { fileName: 'ligands.sdf', contentBase64: 'QUJD'.repeat(100_000) },
   });
   await db.collection('users').insertOne({
     username: USERNAME, email: 'path@example.com', verified: true, active: true, role: 'owner',
@@ -152,6 +158,76 @@ try {
     assert.equal(range.status, 206);
     assert.equal(range.headers['content-encoding'], undefined);
     assert.deepEqual(range.body, script.subarray(0, 2048));
+  });
+
+  // Counted by the database itself, so a read added anywhere in the chain shows up.
+  // The driver's own monitoring uses `hello`, not `ping`.
+  const commandCounts = async () => {
+    const { metrics: { commands } } = await db.command({ serverStatus: 1 });
+    return { ping: Number(commands.ping.total), find: Number(commands.find.total) };
+  };
+  const companies = db.collection('companies');
+  const users = db.collection('users');
+
+  await test('a warm request reads the user and the company once each, without a ping', async () => {
+    await request('/api/simulation-logs');
+    const before = await commandCounts();
+    for (let index = 0; index < 5; index += 1) {
+      // Validation refuses after the shared middleware, before any handler read.
+      assert.equal((await request('/api/simulation', { method: 'POST', body: {} })).status, 400);
+    }
+    const after = await commandCounts();
+    assert.deepEqual({ ping: after.ping - before.ping, find: after.find - before.find }, { ping: 0, find: 10 });
+  });
+
+  await test('a repeated docking run adds only its own lookup, and no read carries company files', async () => {
+    await db.command({ profile: 2 });
+    const hit = await request('/api/simulation', { method: 'POST', body: { pdbid: '1cx7', smiles: 'C0' } });
+    await db.command({ profile: 0 });
+    assert.equal(hit.status, 200);
+    const reads = await db.collection('system.profile').find({ op: 'query' }).toArray();
+    assert.deepEqual(reads.map((read) => read.ns.split('.').pop()).sort(), ['companies', 'simulation_logs', 'users']);
+    const company = reads.find((read) => read.ns.endsWith('.companies'));
+    assert.ok(company.responseLength < 5000, `company read returned ${company.responseLength} bytes`);
+  });
+
+  await test('the branding page still receives the stored logo', async () => {
+    const { branding } = JSON.parse((await request('/api/company/branding')).body);
+    assert.equal(branding.logo.dataUrl, `data:image/png;base64,${logo.toString('base64')}`);
+  });
+
+  await test('disabled users and companies are refused on their very next request', async () => {
+    for (const [collection, filter, message] of [
+      [users, { username: USERNAME }, /User account is disabled/],
+      [companies, { companyId: COMPANY }, /Company is disabled/],
+    ]) {
+      for (const [url, options] of [
+        ['/api/simulation-logs', {}],
+        ['/api/simulation', { method: 'POST', body: { pdbid: '1cx7', smiles: 'C0' } }],
+      ]) {
+        assert.equal((await request(url, options)).status, 200);
+        await collection.updateOne(filter, { $set: { active: false } });
+        const refused = await request(url, options);
+        assert.equal(refused.status, 403);
+        assert.match(refused.body.toString(), message);
+        await collection.updateOne(filter, { $set: { active: true } });
+      }
+    }
+  });
+
+  // -- request path sections --
+
+  await test('a database restart inside the ping window is noticed and recovered', async () => {
+    assert.equal((await request('/api/simulation-logs')).status, 200);
+    const { port, dbPath } = mongod.instanceInfo;
+    await mongo.close();
+    await mongod.stop({ doCleanup: false });
+    mongod = await MongoMemoryServer.create({ instance: { port, dbPath, storageEngine: 'wiredTiger' } });
+    mongo = await new MongoClient(uri).connect();
+    const before = await mongo.db('request_path_test').command({ serverStatus: 1 });
+    assert.equal((await request('/api/simulation-logs')).status, 200);
+    const after = await mongo.db('request_path_test').command({ serverStatus: 1 });
+    assert.ok(Number(after.metrics.commands.ping.total) > Number(before.metrics.commands.ping.total), 'the connection was not re-checked');
   });
 
   console.log(`\nResult: ${passed} passed, 0 failed`);
