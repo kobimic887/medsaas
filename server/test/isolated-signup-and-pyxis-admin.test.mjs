@@ -584,7 +584,7 @@ async function main() {
       && signupAcme2.body.user.companyName === 'Acme Biotech'
       && signupAcme1.body.user.companyId !== signupAcme2.body.user.companyId);
 
-    const acme1Token = signupAcme1.body.token;
+    let acme1Token = signupAcme1.body.token;
     const acme2Token = signupAcme2.body.token;
     const acme1CompanyId = signupAcme1.body.user.companyId;
     const acme1UserId = signupAcme1.body.user.userId;
@@ -1162,6 +1162,11 @@ async function main() {
     });
     check('password reset succeeds once for active user and rejects token replay',
       resetOnce.status === 200 && resetReplay.status === 400);
+    check('the reset ends the session opened before it',
+      (await api(B, '/api/compound-shop/orders', { token: acme1Token })).status === 401);
+    acme1Token = (await api(B, '/api/signin', {
+      method: 'POST', headers: { 'X-Real-IP': '10.0.6.5' }, body: { username: 'acme_one', password: 'NewResetPass1!' },
+    })).body.token;
 
     // Verify staff audit logs live in dedicated collection and do NOT leak into company audit logs
     const staffAuditCount = await staffAudits.countDocuments({ targetUserId: acme1UserId });

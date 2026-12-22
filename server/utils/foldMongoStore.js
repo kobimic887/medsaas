@@ -1,9 +1,15 @@
 // Normal/full-staging history is durable Atlas data, never the demo Map.
 // One bounded document keeps metadata and coordinates atomic. List projections
 // exclude coordinates; every operation includes BOTH user and company ownership.
+import { promisify } from 'node:util';
+import { gzip, gunzip } from 'node:zlib';
 import crypto from 'node:crypto';
 import { BSON } from 'mongodb';
-import { buildOwnerFilter, clampPagination, ownerIdentity, serializeRunMeta, summarizeEntities, validateSavePayload, finiteFoldScores } from './foldHistory.js';
+import { FOLD_RUN_TEXT_MAX_BYTES, buildOwnerFilter, clampPagination, ownerIdentity, serializeRunMeta, summarizeEntities, validateSavePayload, finiteFoldScores } from './foldHistory.js';
+
+const compress = promisify(gzip);
+const decompress = promisify(gunzip);
+const documentLimit = 15 * 1024 * 1024;
 
 export class FoldMongoStore {
   constructor(getCollection) {
@@ -29,7 +35,7 @@ export class FoldMongoStore {
 
   async create({ user, payload }) {
     const owner = this.owner(user);
-    validateSavePayload(payload);
+    validateSavePayload(payload, FOLD_RUN_TEXT_MAX_BYTES);
     const runId = crypto.randomUUID();
     const now = new Date().toISOString();
     const structures = payload.structures.map((s, index) => ({
@@ -51,7 +57,14 @@ export class FoldMongoStore {
       scoreKeys: Array.isArray(payload.scoreKeys) ? payload.scoreKeys : [],
     };
     // MongoDB's document ceiling is 16 MiB; fail before inserting anything.
-    if (BSON.calculateObjectSize(run) > 15 * 1024 * 1024) {
+    if (BSON.calculateObjectSize(run) > documentLimit) {
+      // Keep a single atomic document. Old records still use plain text.
+      for (const blob of run.blobs) {
+        blob.gzipText = await compress(blob.text);
+        delete blob.text;
+      }
+    }
+    if (BSON.calculateObjectSize(run) > documentLimit) {
       throw Object.assign(new Error('This run exceeds the storage limit and was not saved.'), { status: 413, code: 'FOLD_RUN_TOO_LARGE' });
     }
     await (await this.collection()).insertOne(run);
@@ -77,6 +90,14 @@ export class FoldMongoStore {
   async get({ user, runId }) {
     const run = await (await this.collection()).findOne({ ...this.owner(user), runId: String(runId) });
     if (!run) return null;
+    let remaining = FOLD_RUN_TEXT_MAX_BYTES;
+    for (const blob of run.blobs) {
+      if (!blob.gzipText) continue;
+      const bytes = await decompress(blob.gzipText.buffer, { maxOutputLength: remaining });
+      remaining -= bytes.length;
+      blob.text = bytes.toString('utf8');
+      delete blob.gzipText;
+    }
     return { ...serializeRunMeta(run), entities: run.entities, requestId: run.requestId,
       blobs: run.structures, structuresWithText: run.blobs };
   }

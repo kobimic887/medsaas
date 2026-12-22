@@ -1894,7 +1894,7 @@ export function Simulation({ active = true }) {
       setSimError("Please provide a PDB ID before starting docking");
       return;
     }
-    const _searchSmiles = dockingInput.replace(',', ';').trim();
+    const _searchSmiles = dockingInput.trim();
     clearViewerStorage();
     setSimLoading(true);
     setSimError("");
@@ -1983,6 +1983,7 @@ export function Simulation({ active = true }) {
       const requestBody = {
         protein: diffDockPdbId,
         ligand: ligandId,
+        ligandKind: diffDockLigandId.trim() ? 'id' : 'smiles',
         ligandFileType: ligand_file_type || "sdf"
       };
       
@@ -2331,10 +2332,10 @@ export function Simulation({ active = true }) {
   try { queryCount = parseSearchQueries(searchCode, searchType, activeOwnedStatus?.maxQueries || 20).length; } catch { /* Search displays input errors without discarding the query. */ }
   // Result selection belongs to docking/orders, never to the editable search query.
   // ID/SMARTS/batch text is not a ligand, so it never becomes the fallback.
-  const dockingInput = selectedMolecules.size
+  const dockingInput = selectedMolecules.size > 1 ? '' : selectedMolecules.size
     ? topMolecules.filter((molecule, index) => selectedMolecules.has(moleculeSelectionId(molecule, index)))
       .map((molecule) => molecule.SMILES_STRING || molecule.SMILES || molecule.smiles || '')
-      .filter(Boolean).join(',')
+      .find(Boolean) || ''
     : (searchType === 'similarity' && queryCount <= 1 ? searchCode.trim() : '');
 
   const orderSelectedCompounds = () => {
@@ -3162,8 +3163,11 @@ export function Simulation({ active = true }) {
         <section aria-labelledby="docking-heading" className="flex flex-col gap-3 border-t border-slate-200 pt-4 dark:border-slate-700">
           <div>
             <h3 id="docking-heading" className="text-sm font-semibold text-slate-900 dark:text-slate-50">Docking</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Docks the selected results, or the query when nothing is selected.</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Select one result or use a single query. A DiffDock ligand ID overrides the selection.</p>
           </div>
+          {selectedMolecules.size > 1 && (
+            <p role="status" className="text-sm text-amber-800 dark:text-amber-200">Docking takes one molecule at a time. Deselect all but one result or enter a DiffDock ligand ID.</p>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <button type="button" aria-expanded={showSimInputs} aria-controls="simulation-inputs" onClick={() => setShowSimInputs(v => !v)}
               className={`${SECONDARY_BUTTON} ${showSimInputs ? '!border-slate-900 !bg-slate-900 !text-white dark:!border-brand-500 dark:!bg-brand-500 dark:!text-slate-950' : ''}`}>

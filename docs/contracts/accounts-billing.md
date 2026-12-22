@@ -65,6 +65,29 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   Ownership by username must also check the company, and orders must match `userId` when they
   carry one (`orderReader`, `buildAccountOrdersFilter`, `buildTenantFilter`). Password-reset
   tokens are signed with the same secret and are refused as sessions (`verifySessionToken`).
+- A password change or reset ends every earlier session of that account. Sessions carry `pwv`,
+  the tag of the password they were issued for, and `sessionPasswordIsCurrent`
+  (`server/utils/customerSignup.js`) compares it on every authenticated request in
+  `requireActiveUser`, `requireCompanyAdmin` and `/api/validate-token`. `authenticateToken`
+  alone does not check it. A revoked session is a dead session: `401`, or `valid: false`.
+  Issue sessions only through `signSessionToken`, from the record whose password was verified.
+  Sessions without `pwv` come from an older build and end when `passwordChangedAt` is later
+  than their issue time, so any code that writes `password` must also set `passwordChangedAt`.
+  `POST /api/change-password` returns a new `token` for the device that made the change;
+  a reset returns none. The hash is read only for this check and removed before
+  `req.dbUser` or a response is built. Production and full staging share accounts, so ship
+  `server/index.js` and `customerSignup.js` to both: an older build keeps accepting
+  revoked sessions. Run `bun --cwd=server run test:password-sessions`.
+- Accounts are created verified, but older ones are not, and sign-in refuses them with
+  `403` and `code: EMAIL_NOT_VERIFIED`, only after the password matched. They get a link from
+  `POST /api/verify-email/request` (sign-in page, or `/auth/sign-in?verifyEmail=1`). It answers
+  the same for every identifier and before mail is sent, so never await the send or report
+  its result there: failures are in the server log only. Limits: 10 requests per 15 minutes per caller, and one
+  mail per 5 minutes and 5 per day per account, reserved atomically in the user's
+  `verificationEmailSends` and given back when sending fails. Links last 24 hours, name one account
+  ID and address, and are never a session; sessions and reset links never verify an address.
+  Ship `server/utils/emailVerification.js` with `server/index.js`, and the client with them.
+  Run `bun --cwd=server run test:email-verification`.
 - Express 4 does not catch a rejected async handler, and the rejection ends the process.
   Wrap a route in `asyncRoute` unless its whole body is inside `try`.
 - Every charged request stays in `unfinishedCharges` until it answers or its result is saved.

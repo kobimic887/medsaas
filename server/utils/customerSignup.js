@@ -263,3 +263,15 @@ export function passwordVersionTag(passwordHash) {
   if (typeof passwordHash !== 'string' || !passwordHash) return '';
   return crypto.createHash('sha256').update(passwordHash).digest('hex').slice(0, 16);
 }
+
+/**
+ * A session ends when the account's password changes. Sessions carry the tag of the
+ * password they were issued for (`pwv`). Sessions without one (issued by an older
+ * build) are compared by issue time instead, so shipping this signs nobody out.
+ * `account` must be read with `password` and `passwordChangedAt`.
+ */
+export function sessionPasswordIsCurrent(session, account) {
+  if (typeof session.pwv === 'string') return session.pwv === passwordVersionTag(account.password);
+  if (!account.passwordChangedAt) return true;
+  return (session.iat || 0) * 1000 >= new Date(account.passwordChangedAt).getTime();
+}

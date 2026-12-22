@@ -117,3 +117,10 @@ Docking and Generate Molecules use CompoundStructure for local 2D previews.
 Never send a SMILES, name or ligand ID to a public resolver to fill a missing
 preview. Show unavailable if no structure can be drawn. Run
 `bun run test:molecule-viewer` and `bun run test:viewer-handoff`.
+
+- Home submits one molecule per docking request. Multiple selected rows must
+  never become a joined string. Reject lists before charging. An explicit
+  DiffDock ID overrides selection. Send `ligandKind: 'id'` for that field and
+  `'smiles'` for query/selection regardless of length. Only old callers
+  without a kind use the length heuristic. Test with `test:simulation-search`
+  and server `test:diffdock` and `test:request-path` against fixtures.

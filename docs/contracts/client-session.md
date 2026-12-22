@@ -29,6 +29,11 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   preserving active-session 401 logout semantics.
   It also replaces the browser's "Failed to fetch" on same-origin requests with
   `OFFLINE_MESSAGE` (still a `TypeError`); aborts and other hosts are untouched.
+- Password change: the server ends every earlier session, including the one that made the
+  request (see [accounts-billing](accounts-billing.md)). No screen calls
+  `POST /api/change-password` yet. One that does must pass the returned `token` with the
+  current user to `login()` straight away, or the next request signs this device out.
+  Other devices sign out through the usual `401` / `valid: false` paths.
 - Credit balance: the navbar shows `simulationTokens` from auth state. When a metered
   request settles (docking, DiffDock, folding, molecule generation), on success or
   failure, the page calls `notifyCreditsChanged()` (`client/src/utils/sessionQueues.js`).

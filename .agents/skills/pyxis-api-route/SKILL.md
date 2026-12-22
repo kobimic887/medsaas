@@ -38,7 +38,7 @@ ensureMongoConnected → authenticateToken → requireActiveUser → [consumeSim
 
 | Situation | Status | Why |
 |-----------|--------|-----|
-| Missing / invalid / expired JWT | **401** | Client interceptor clears session |
+| Missing / invalid / expired JWT, or one revoked by a password change | **401** | Client interceptor clears session |
 | Authenticated but forbidden (disabled user/company, wrong role, no credits) | **403** | Must not log out |
 | Bad input | **400** | Validation |
 | Upstream auth failure on a proxy (NVIDIA, ligand, etc.) | **502** via `relayUpstreamStatus` | Upstream 401 ≠ user session |

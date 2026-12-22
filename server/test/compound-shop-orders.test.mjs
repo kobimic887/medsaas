@@ -13,6 +13,7 @@ function matches(row, filter) {
     if (key === '$or') return value.some((entry) => matches(row, entry));
     if (value && typeof value === 'object' && '$ne' in value) return row[key] !== value.$ne;
     if (value && typeof value === 'object' && '$in' in value) return value.$in.includes(row[key] ?? null);
+    if (value && typeof value === 'object' && '$lt' in value) return row[key] < value.$lt;
     if (value && typeof value === 'object') return JSON.stringify(row[key]) === JSON.stringify(value);
     return value === null ? row[key] == null : row[key] === value;
   });
@@ -31,9 +32,17 @@ const orders = {
     return { matchedCount: 1 };
   },
   find(filter) {
+    let rows = [...records.values()].filter((row) => matches(row, filter));
     return {
-      sort() { return this; }, limit() { return this; },
-      async toArray() { return structuredClone([...records.values()].filter((row) => matches(row, filter))); },
+      sort(spec) {
+        rows.sort((a, b) => {
+          for (const [key, direction] of Object.entries(spec)) if (+(a[key] > b[key]) - +(a[key] < b[key])) return a[key] > b[key] ? direction : -direction;
+          return 0;
+        });
+        return this;
+      },
+      limit(count) { rows = rows.slice(0, count); return this; },
+      async toArray() { return structuredClone(rows); },
     };
   },
 };
@@ -247,6 +256,30 @@ try {
   const contact = { name: 'Test', line1: '4 Road', city: 'Leiden', country: 'NL', postal_code: '1234 AB' };
   const direct = await request('-offline/checkout/manual', basket({ billing: contact, shipping: contact }));
   ok(direct.status === 200 && records.get(direct.body.orderId)?.status === 'submitted', 'records the order with no payment SDK or redirect');
+  // History pages: 120 orders, all but the first ten sharing one timestamp, so both
+  // page boundaries fall inside a tie.
+  const pager = { 'x-user': 'pager' };
+  const pagerId = (index) => `pc_${index.toString(16).padStart(64, '0')}`;
+  for (let index = 0; index < 120; index++) {
+    records.set(pagerId(index), { _id: pagerId(index), username: 'pager', companyId: 'one', userId: 'pager', status: 'submitted', orderMethod: 'manual', currency: 'usd', totalCents: 100, items: [], createdAt: new Date(index < 110 ? 1_000 : 1_000 + index), updatedAt: new Date() });
+  }
+  const pages = [await request('/orders', undefined, pager)];
+  ok(pages[0].body.orders.length === 50 && pages[0].body.nextCursor === pages[0].body.orders[49].orderId, 'first page holds 50 orders and says where to continue');
+  // An order placed between two pages must not shift the next one.
+  records.set(pagerId(500), { ...records.get(pagerId(0)), _id: pagerId(500), createdAt: new Date() });
+  while (pages.at(-1).body.nextCursor) pages.push(await request(`/orders?before=${pages.at(-1).body.nextCursor}`, undefined, pager));
+  assert.deepEqual(pages.map((page) => page.body.orders.length), [50, 50, 20]);
+  assert.deepEqual(pages.flatMap((page) => page.body.orders.map((order) => order.orderId)), Array.from({ length: 120 }, (_, index) => pagerId(119 - index)));
+  ok(pages.at(-1).body.nextCursor === null, 'older pages list every order once, newest first, then end');
+  for (let index = 0; index < 50; index++) records.set(pagerId(1000 + index), { ...records.get(pagerId(0)), _id: pagerId(1000 + index), username: 'exact', userId: 'exact' });
+  const exact = await request('/orders', undefined, { 'x-user': 'exact' });
+  ok(exact.body.orders.length === 50 && exact.body.nextCursor === null, 'exactly 50 orders offer no empty next page');
+  const refusals = [];
+  for (const [cursor, headers] of [[pagerId(60), { 'x-user': 'bob' }], [pagerId(60), { ...pager, 'x-company': 'two' }], [pagerId(9999), pager], ['not-an-order', pager], ['', pager]]) refusals.push(await request(`/orders?before=${cursor}`, undefined, headers));
+  refusals.push(await request('/orders?before[$ne]=x', undefined, pager), await request(`/orders?before=${pagerId(60)}&before=${pagerId(61)}`, undefined, pager));
+  ok(refusals.every((refusal) => refusal.status === 400 && refusal.body.code === 'SHOP_INVALID_CURSOR' && !refusal.body.orders), 'foreign, unknown and malformed cursors get one identical refusal');
+  records.set(pagerId(60), { ...records.get(pagerId(60)), userId: 'earlier-account' });
+  ok((await request(`/orders?before=${pagerId(60)}`, undefined, pager)).status === 400, 'an earlier account with the same username is not a valid position');
   const malformedId = await request('/orders/not-an-order');
   ok(malformedId.status === 400, 'malformed order IDs cannot reach database lookup');
   console.log(`compound shop orders: ${assertions} checks passed`);

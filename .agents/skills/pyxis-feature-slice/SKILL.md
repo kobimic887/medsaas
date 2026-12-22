@@ -148,7 +148,7 @@ Normal/full-staging saved predictions require `server/routes/foldingHistory.js`
 and `server/utils/foldMongoStore.js`, backed by Atlas `folding_history`; the demo
 Map does not provide normal-app routes. Run `bun --cwd=server run test:folding-history`
 for real app save/list/reopen/download/rename/delete, conjunctive owner privacy,
-restart durability and no credit charge. `test:openfold` executes the client save
+restart durability, compressed large saves and no credit charge. `test:openfold` executes the client save
 payload, including `runName`; Retry save must never call the prediction provider.
 History capability comes from authenticated `/api/folding-history/status` even
 outside staging. Reuse must fetch the full record; lists omit inputs. Preserve
@@ -203,7 +203,7 @@ apps' endpoints before release: staging-only approval cannot restart shared scie
 
 Simulation search regression: execute rejected-query handlers in `test:simulation-search`; prove old rows clear and catalog browsing cannot run in stock/open mode or during a pending search. Open compounds: `bun run test:open-compounds`.
 Result selection must preserve query text. Verify single/all selection and deselection,
-selected-row docking payloads, explicit DiffDock ligand precedence and submitted
+single-row docking payloads, blocked multiple selection, explicit DiffDock ligand kind and precedence, and submitted
 ligand handoff; a new search must remain enabled with several selected results.
 
 Owned stock/RPX/VPX checkout uses signed offers, the shared USD-stock/EUR-macrocycle price book and

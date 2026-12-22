@@ -6,7 +6,7 @@ import { assertStockOffersAvailable } from '../utils/stockAvailability.js';
 import { MADE_TO_ORDER_SOURCES, PRICE_BOOK_VERSION, SHOP_CURRENCIES } from '../../shared/compoundPriceBook.js';
 import {
   CHECKOUT_SESSION_ID, COMPOUND_ORDER_ID, CompoundOrderError, SHIPPING_NOTE,
-  compoundOrderId, handleCompoundShopSession, manualOrderContacts, orderItem, orderOwner, orderReader, publicCompoundOrder,
+  compoundOrderId, handleCompoundShopSession, listCompoundOrders, manualOrderContacts, orderItem, orderOwner, orderReader, publicCompoundOrder,
 } from '../utils/compoundShopOrders.js';
 
 // Stripe SDK 18.3 ShippingAddressCollection.AllowedCountry, excluding its
@@ -188,8 +188,7 @@ export function createCompoundShopRouter({ stripe, getOrders, secret, getAppUrl,
   router.get('/orders', async (req, res) => {
     try {
       const orders = await getOrders();
-      const rows = await orders.find(orderReader(req.user)).sort({ createdAt: -1 }).limit(50).toArray();
-      res.json({ orders: rows.map(publicCompoundOrder) });
+      res.json(await listCompoundOrders(orders, req.user, req.query.before));
     } catch (error) { sendError(res, error); }
   });
   router.get('/orders/:id', async (req, res) => {

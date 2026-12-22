@@ -5,9 +5,17 @@ import { cartAfterConfirmedOrder, orderContactLines, readShopCart, writeShopCart
 import CompoundStructure from '@/components/CompoundStructure';
 import { downloadCompoundCsv } from '@/utils/compoundExport';
 import { collectionLabel } from '@/utils/ownedSearch';
+import { appendOlderPage, EMPTY_ORDER_HISTORY, orderIdOf, readOrderPage, refreshFirstPage, withReturnedOrder } from '@/utils/orderHistory';
 import { canOrderAgain, orderAgain, ORDER_AGAIN_TIMEOUT_MS } from '@/utils/orderAgain';
 
 const STATUS_LABELS = { submitted: 'Submitted · No payment taken', awaiting_payment: 'Awaiting payment', pending: 'Awaiting payment', checkout_pending: 'Awaiting payment', paid: 'Paid', payment_authorized: 'Payment authorized', canceled: 'Canceled', expired: 'Checkout expired', payment_failed: 'Payment failed', refunded: 'Refunded' };
+
+async function fetchOrderPage(signal, before) {
+  const response = await fetch(API_CONFIG.buildApiUrl(`/compound-shop/orders${before ? `?before=${encodeURIComponent(before)}` : ''}`), { signal, headers: { Authorization: `Bearer ${getAuthToken()}` } });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !Array.isArray(body?.orders)) throw new Error(body?.error || 'Unable to load compound orders.');
+  return readOrderPage(body);
+}
 
 function OrderContact({ title, contact }) {
   const lines = orderContactLines(contact);
@@ -38,7 +46,13 @@ function OrderAgainResult({ result }) {
 export default function CompoundOrders() {
   const navigate = useNavigate();
   const { search } = useLocation();
-  const [orders, setOrders] = useState([]);
+  const [history, setHistory] = useState(EMPTY_ORDER_HISTORY);
+  const [returned, setReturned] = useState(null);
+  // { busy, error } of the latest "Show older orders".
+  const [older, setOlder] = useState({});
+  const olderController = useRef(null);
+  const focusOrderId = useRef(null);
+  const orders = withReturnedOrder(history.orders, returned);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
@@ -64,12 +78,38 @@ export default function CompoundOrders() {
       setAgain({ orderId, error: timedOut ? 'Checking the catalog took too long. Your cart was not changed. Try again shortly.' : failure.message });
     } finally { window.clearTimeout(timeout); }
   };
+  const showOlder = async () => {
+    const cursor = history.nextCursor;
+    if (older.busy || loading || !cursor) return;
+    const controller = new AbortController();
+    olderController.current = controller;
+    setOlder({ busy: true });
+    try {
+      const page = await fetchOrderPage(controller.signal, cursor);
+      if (controller.signal.aborted) return;
+      const shown = new Set(orders.map(orderIdOf));
+      focusOrderId.current = orderIdOf(page.orders.find((order) => !shown.has(orderIdOf(order)))) || null;
+      setHistory((current) => appendOlderPage(current, page, cursor));
+      setOlder({});
+    } catch (failure) {
+      if (!controller.signal.aborted) setOlder({ error: failure.message });
+    }
+  };
+  // The button moves down or disappears; continue at the first order it added.
+  useEffect(() => {
+    if (!focusOrderId.current) return;
+    document.getElementById(`order-${focusOrderId.current}`)?.focus();
+    focusOrderId.current = null;
+  }, [history]);
   const params = new URLSearchParams(search);
   const canceled = params.get('canceled') === 'true';
   useEffect(() => {
     const controller = new AbortController();
     let timer;
     let attempts = 0;
+    let firstLoad = true;
+    olderController.current?.abort();
+    setOlder({});
     const query = new URLSearchParams(search);
     const orderId = query.get('order_id');
     const sessionId = query.get('session_id');
@@ -100,13 +140,12 @@ export default function CompoundOrders() {
             }
           } catch (lookupFailure) { if (lookupFailure.name === 'AbortError') throw lookupFailure; returnedOrder = undefined; lookupError = lookupFailure.message; }
         }
-        const response = await fetch(API_CONFIG.buildApiUrl('/compound-shop/orders'), { signal: controller.signal, headers: { Authorization: `Bearer ${getAuthToken()}` } });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || 'Unable to load compound orders.');
+        const page = await fetchOrderPage(controller.signal);
         if (controller.signal.aborted) return;
-        const loaded = Array.isArray(body.orders) ? body.orders : [];
-        const returnedId = returnedOrder?.orderId || returnedOrder?.id || returnedOrder?._id;
-        setOrders(returnedOrder ? [returnedOrder, ...loaded.filter((order) => (order.orderId || order.id || order._id) !== returnedId)] : loaded);
+        const replace = firstLoad;
+        firstLoad = false;
+        setHistory((current) => (replace ? page : refreshFirstPage(current, page)));
+        setReturned(returnedOrder || null);
         setError(lookupError);
         const pending = sessionId && returnedOrder ? !['paid', 'payment_authorized', 'canceled', 'expired', 'payment_failed', 'refunded'].includes(returnedOrder.status) : sessionId && temporary;
         setSlowConfirm(Boolean(pending) && attempts >= 10);
@@ -119,7 +158,7 @@ export default function CompoundOrders() {
       finally { if (!controller.signal.aborted) setLoading(false); }
     };
     load();
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    return () => { controller.abort(); olderController.current?.abort(); window.clearTimeout(timer); };
   }, [search, refresh]);
   return <div className="mx-auto max-w-6xl space-y-6 py-6 text-slate-900 dark:text-slate-100">
     <header className="flex flex-wrap items-center justify-between gap-3">
@@ -131,8 +170,8 @@ export default function CompoundOrders() {
     {slowConfirm && <p role="status" className="rounded-lg border border-amber-400 p-4">Payment confirmation is taking longer than usual. Use Refresh orders to check again.</p>}
     {loading && <p role="status">Loading orders…</p>}
     {!loading && !error && !orders.length && <p className="rounded-xl border border-slate-300 p-6 dark:border-slate-700">No compound orders yet. Choose a pack in the catalog and review your cart to get started.</p>}
-    {orders.map((order) => { const orderId = order.orderId || order.id || order._id; return <article key={orderId} className="space-y-4 rounded-xl border border-slate-300 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-      <header className="flex flex-wrap justify-between gap-3"><div className="min-w-0"><h2 className="break-all font-semibold">Order {order.orderId || order.id || order._id}</h2><p className="text-sm text-slate-500 dark:text-slate-400">{order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</p></div><strong>{STATUS_LABELS[order.status] || String(order.status || 'Awaiting payment').replaceAll('_', ' ')}</strong></header>
+    {orders.map((order) => { const orderId = orderIdOf(order); return <article key={orderId} className="space-y-4 rounded-xl border border-slate-300 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+      <header className="flex flex-wrap justify-between gap-3"><div className="min-w-0"><h2 id={`order-${orderId}`} tabIndex={-1} className="scroll-mt-24 break-all font-semibold">Order {orderId}</h2><p className="text-sm text-slate-500 dark:text-slate-400">{order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</p></div><strong>{STATUS_LABELS[order.status] || String(order.status || 'Awaiting payment').replaceAll('_', ' ')}</strong></header>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-200 dark:border-slate-700"><th className="py-2">Structure</th><th className="py-2">Compound</th><th>Pack</th><th>Quantity</th><th className="text-right">Total {order.currency?.toUpperCase()}</th></tr></thead><tbody>
         {(order.items || []).map((item, index) => <tr key={index} className="border-b border-slate-100 dark:border-slate-800"><td className="py-3 pr-3">{item.smiles ? <CompoundStructure smiles={item.smiles} code={item.code} /> : '—'}</td><td className="py-3">{item.code}<p className="text-xs">{item.source === 'manual' ? 'Manual entry' : item.source ? collectionLabel(item.source) : item.catalogSource}</p></td><td>{item.amountMg} mg</td><td>{item.quantity}</td><td className="text-right">{order.totalCents == null ? '—' : shopMoney(item.lineTotalCents ?? item.totalCents ?? item.unitAmountCents * item.quantity, order.currency)}</td></tr>)}
       </tbody></table></div>
@@ -152,5 +191,10 @@ export default function CompoundOrders() {
       {order.status === 'payment_authorized' && <p className="text-sm">Your card has been authorized. Payment has not yet been captured.</p>}
       {order.status === 'paid' && <p className="text-sm">Payment received. Fulfillment and delivery confirmation follow separately.</p>}
     </article>; })}
+    {orders.length > 0 && <footer className="space-y-3 text-center text-sm">
+      <p role="status">{older.busy ? 'Loading older orders…' : `${orders.length} ${orders.length === 1 ? 'order' : 'orders'} shown${history.nextCursor ? '. Older orders are available.' : '.'}`}</p>
+      {older.error && <p role="alert" className="text-red-700 dark:text-red-300">{older.error}</p>}
+      {history.nextCursor && <button type="button" aria-disabled={Boolean(older.busy || loading)} onClick={showOlder} className="rounded-lg border border-teal-600 px-4 py-2 font-semibold aria-disabled:opacity-50">{older.error ? 'Try again' : 'Show older orders'}</button>}
+    </footer>}
   </div>;
 }

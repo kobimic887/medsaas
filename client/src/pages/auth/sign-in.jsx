@@ -50,7 +50,7 @@ export function SignIn() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
-  const [activeAction, setActiveAction] = useState(""); // "signin" | "demo" | "forgot" | "reset"
+  const [activeAction, setActiveAction] = useState(""); // "signin" | "demo" | "forgot" | "verify" | "reset"
   const requestControllerRef = useRef(null);
   const requestTimeoutRef = useRef(null);
   const requestTimedOutRef = useRef(false);
@@ -80,6 +80,12 @@ export function SignIn() {
   const [showForgot, setShowForgot] = useState(false);
   const [resetIdentifier, setResetIdentifier] = useState("");
 
+  // Verification-link request, for older accounts whose address was never verified.
+  // The "link expired" page opens it with ?verifyEmail=1.
+  const [showVerify, setShowVerify] = useState(searchParams.get("verifyEmail") === "1");
+  const [verifyIdentifier, setVerifyIdentifier] = useState("");
+  const [needsVerification, setNeedsVerification] = useState(false);
+
   // Reset-confirm flow (active when the email link carries ?resetToken=)
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -90,6 +96,7 @@ export function SignIn() {
   const clearMessages = () => {
     setError("");
     setNotice("");
+    setNeedsVerification(false);
   };
 
   const beginRequest = (action) => {
@@ -128,7 +135,10 @@ export function SignIn() {
         signal: controller.signal,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Signin failed");
+      if (!res.ok) {
+        setNeedsVerification(data.code === "EMAIL_NOT_VERIFIED");
+        throw new Error(data.error || "Signin failed");
+      }
       if (data.token) {
         const userPayload = data.user || {
           username,
@@ -211,6 +221,43 @@ export function SignIn() {
       setError(err.message || "Could not start password reset");
     } finally {
       finishRequest(controller);
+    }
+  };
+
+  const handleVerifySubmit = async (e) => {
+    e.preventDefault();
+    if (loading) return;
+    clearMessages();
+    const controller = beginRequest("verify");
+    try {
+      const res = await fetch(API_CONFIG.buildApiUrl('/verify-email/request'), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: verifyIdentifier.trim() }),
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not request a verification link");
+      // The endpoint never reveals whether the account exists or needs verification.
+      setNotice(data.message || "If this account still needs verification, a link has been sent.");
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        if (requestTimedOutRef.current) setError("Request timed out. Please try again.");
+        return;
+      }
+      setError(err.message || "Could not request a verification link");
+    } finally {
+      finishRequest(controller);
+    }
+  };
+
+  const closeVerify = () => {
+    setShowVerify(false);
+    clearMessages();
+    if (searchParams.has("verifyEmail")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("verifyEmail");
+      setSearchParams(next, { replace: true });
     }
   };
 
@@ -370,6 +417,40 @@ export function SignIn() {
     );
   }
 
+  // --- Verification-link request view ---
+  if (showVerify) {
+    return (
+      <AuthShell title="Verify your email" subtitle="We'll email you a new verification link">
+        <form onSubmit={handleVerifySubmit} className="cb-auth-form" aria-busy={loading}>
+          <div className="cb-auth-field">
+            <label className="cb-auth-label" htmlFor="verify-identifier">Email or username</label>
+            <input
+              id="verify-identifier"
+              type="text"
+              autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              placeholder="you@lab.com"
+              value={verifyIdentifier}
+              onChange={e => setVerifyIdentifier(e.target.value)}
+              className="cb-auth-input"
+              required
+            />
+          </div>
+          {messages}
+          <button type="submit" disabled={loading} className="cb-auth-submit">
+            {loading && activeAction === "verify" ? (
+              <span className="flex items-center justify-center gap-2"><Spinner /> Sending...</span>
+            ) : "Send verification link"}
+          </button>
+        </form>
+        <div className="cb-auth-footer">
+          <button type="button" className="cb-auth-link" disabled={loading} onClick={closeVerify}>
+            Back to sign in
+          </button>
+        </div>
+      </AuthShell>
+    );
+  }
+
   // --- Default sign-in view ---
   return (
     <AuthShell title="Welcome back" subtitle="Sign in to access your lab dashboard">
@@ -424,6 +505,19 @@ export function SignIn() {
         </div>
 
         {messages}
+        {needsVerification && (
+          <button
+            type="button"
+            className="cb-auth-link"
+            onClick={() => {
+              setVerifyIdentifier(username.trim());
+              setShowVerify(true);
+              clearMessages();
+            }}
+          >
+            Get a new verification link
+          </button>
+        )}
 
         <button type="submit" disabled={loading} className="cb-auth-submit">
           {loading && activeAction === "signin" ? (

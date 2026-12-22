@@ -82,6 +82,10 @@ const fixture = http.createServer(async (req, res) => {
   let raw = '';
   for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw);
+  if (req.url === '/converter') {
+    assert.equal(body.smiles, 'CCO');
+    return res.end(JSON.stringify({ sdf: pose.ligand }));
+  }
   submitted.push(body);
   if (mode === 'timeout') return; // Real upstream socket accepts work but never answers.
   res.setHeader('Content-Type', 'application/json');
@@ -117,11 +121,11 @@ const server = app.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = `http://127.0.0.1:${server.address().port}`;
 const previous = process.env.DIFFDOCK_NUM_POSES;
-async function run(setting, scenario, expectedStatus, charged, expectedCalls = 1) {
+async function run(setting, scenario, expectedStatus, charged, expectedCalls = 1, input = { ligand: 'E20' }) {
   if (setting === undefined) delete process.env.DIFFDOCK_NUM_POSES;
   else process.env.DIFFDOCK_NUM_POSES = setting;
   mode = scenario; submitted.length = 0; balance = 10; refunds = 0;
-  const response = await fetch(`${base}/api/diffdock/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protein: '2rh1', ligand: 'E20' }) });
+  const response = await fetch(`${base}/api/diffdock/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protein: '2rh1', ...input }) });
   const result = await response.json();
   assert.equal(response.status, expectedStatus, JSON.stringify(result));
   assert.equal(balance, 10 - charged);
@@ -132,7 +136,7 @@ async function run(setting, scenario, expectedStatus, charged, expectedCalls = 1
     assert.match(result.error, /No credits were charged/);
     assert.match(result.requestId, /^[a-f0-9-]{36}$/);
   }
-  if (['source-down', 'source-503', 'ligand-503'].includes(scenario)) assert.equal(result.error, 'The protein or ligand structure could not be downloaded. Please try again shortly.');
+  if (expectedStatus === 502 && ['source-down', 'source-503', 'ligand-503'].includes(scenario)) assert.equal(result.error, 'The protein or ligand structure could not be downloaded. Please try again shortly.');
   if (scenario === 'refund-failed') {
     assert.equal(result.refundStatus, 'unconfirmed');
     assert.match(result.error, /refund could not be confirmed/);
@@ -165,8 +169,10 @@ try {
   await run('10', 'source-down', 502, 0, 0);
   await run('10', 'source-503', 502, 0, 0);
   await run('10', 'ligand-503', 502, 0, 0);
+  await run('10', 'ligand-503', 200, 1, 1, { ligand: 'CCO', ligandKind: 'smiles' });
+  await run('10', 'ligand-503', 502, 0, 0, { ligand: 'CCO', ligandKind: 'id' });
   await run('10', 'source-404', 400, 0, 0);
-  for (const body of [{ protein: ['2rh1'], ligand: 'E20' }, { protein: '2rh1', ligand: { a: 1 } }, { protein: ' ', ligand: 'E20' }]) {
+  for (const body of [{ protein: '2rh1', ligand: 'CCO,CCN' }, { protein: '2rh1', ligand: 'CCO', ligandKind: 'bad' }, { protein: ['2rh1'], ligand: 'E20' }, { protein: '2rh1', ligand: { a: 1 } }, { protein: ' ', ligand: 'E20' }]) {
     balance = 10; refunds = 0; mode = 'success';
     const refused = await fetch(`${base}/api/diffdock/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal(refused.status, 400);

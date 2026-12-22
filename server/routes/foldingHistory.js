@@ -15,7 +15,12 @@ export function createFoldingHistoryRouter({ store, middleware = [] }) {
   router.get('/status', (_req, res) => res.json({ historyAvailable: true }));
   router.get('/', handle(async (req, res) => res.json(await store.list({ user: req.user,
     pageRaw: req.query.page, pageSizeRaw: req.query.pageSize, search: req.query.search }))));
-  router.post('/', handle(async (req, res) => res.status(201).json({ run: await store.create({ user: req.user, payload: req.body }) })));
+  // Leave room above 20 MiB for JSON escaping and request metadata.
+  router.post('/', express.json({ limit: '24mb' }), (error, _req, res, next) => {
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: 'History upload exceeds 24 MiB.' });
+    if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid history JSON.' });
+    next(error);
+  }, handle(async (req, res) => res.status(201).json({ run: await store.create({ user: req.user, payload: req.body }) })));
   router.get('/:runId', handle(async (req, res) => {
     const run = await store.get({ user: req.user, runId: req.params.runId });
     if (!run) return res.status(404).json({ error: 'Run not found.' });

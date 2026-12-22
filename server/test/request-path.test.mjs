@@ -242,6 +242,16 @@ try {
     }
   });
 
+  await test('multi-selection cannot reach the single-input service or cost credits', async () => {
+    const before = await users.findOne({ username: USERNAME });
+    for (const smiles of ['CCO,CCN', 'CCO%3BCCN%2CC', 'CCO;CCN']) {
+      const result = await request('/api/simulation', { method: 'POST', body: { pdbid: '1cx7', smiles } });
+      assert.equal(result.status, 400);
+    }
+    assert.equal(dockingRuns, 0);
+    assert.equal((await users.findOne({ username: USERNAME })).simulationTokens, before.simulationTokens);
+  });
+
   await test('includeResult=false answers with the key alone; omitting it keeps the full result', async () => {
     const runDock = async (smiles, query) => JSON.parse((await request(`/api/simulation${query}`, { method: 'POST', body: { pdbid: '1cx7', smiles } })).body);
     for (const [smiles, freshQuery] of [['CCO', '?includeResult=false'], ['CCN', '']]) {

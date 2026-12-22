@@ -21,3 +21,10 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
 - Protein complex + glue setup uses hosted OpenFold3 with at least two protein
   chains and a ligand. It is not AlphaFold3 and does not establish glue efficacy.
   API output format `cif` is normalized to viewer/history `mmcif`; docking retains PDB.
+
+- Only authenticated durable history POSTs parse up to 24 MiB JSON, allowing
+  20 MiB of total UTF-8 text plus escaping and metadata. Demo keeps 3 MiB per
+  structure and the general 8 MiB parser. Above 15 MiB BSON, store gzip bytes
+  inside each blob in the same document. Reject with 413 if it still exceeds
+  15 MiB. Ship the parser, validator and store together. Older readers cannot
+  reopen compressed runs. Verify proxy body limits before release.

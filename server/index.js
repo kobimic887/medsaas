@@ -23,7 +23,7 @@ import os from 'os';
 import crypto from 'crypto';
 
 // Import email templates
-import { escapeHtml, generatePasswordResetEmailHTML, generateInviteEmailHTML } from './utils/emailTemplates.js';
+import { escapeHtml, generatePasswordResetEmailHTML, generateInviteEmailHTML, generateVerificationEmailHTML } from './utils/emailTemplates.js';
 import { getBrandName, getPlatformName, } from './config/branding.js';
 import { sendTitanEmail, testEmailConfiguration } from './utils/emailService.js';
 import { validateEmailCredentials, getTitanMailHelp } from './utils/emailDebug.js';
@@ -112,12 +112,20 @@ import {
   buildIdentityConflictFilter,
   buildIsolatedCustomerRecords,
   passwordVersionTag,
+  sessionPasswordIsCurrent,
   PASSWORD_MAX_LENGTH,
   validateEmailInput,
   validatePasswordInput,
   validatePublicSignupBody,
   validateUsernameInput,
 } from './utils/customerSignup.js';
+import {
+  claimVerificationEmail,
+  isVerificationToken,
+  readVerificationToken,
+  releaseVerificationEmail,
+  signVerificationToken,
+} from './utils/emailVerification.js';
 import { serializeOrderAddresses } from './utils/orderAddresses.js';
 import { isAuthorizedPyxisAdmin, isDemoAccount, parsePyxisAdminUserIds } from './utils/pyxisAdmin.js';
 import { createPyxisAdminRouter } from './routes/pyxisAdmin.js';
@@ -319,7 +327,12 @@ app.use(compression({
   filter: (req, res) => !res.getHeader('Content-Range')
     && (/^chemical\//.test(String(res.getHeader('Content-Type'))) || compression.filter(req, res)),
 }));
-app.use(express.json({ limit: '8mb' }));
+// Durable history parses its larger body only after authentication.
+const parseJson = express.json({ limit: '8mb' });
+app.use((req, res, next) => {
+  if (!DEMO_MODE && req.method === 'POST' && /^\/api\/folding-history\/?$/i.test(req.path)) return next();
+  return parseJson(req, res, next);
+});
 app.use(cors({
   origin(origin, callback) {
     // No Origin header (same-origin requests, curl, server-to-server) — allow.
@@ -455,6 +468,8 @@ const authRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, nam
 const companyAdminWriteRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, name: 'company-admin-write' });
 const pyxisAdminReadRateLimit = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 180, name: 'pyxis-admin-read' });
 const pyxisAdminWriteRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, name: 'pyxis-admin-write' });
+// Separate from authRateLimit so asking for links never uses up sign-in attempts.
+const verificationEmailRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, name: 'verification-email' });
 const publicEmailRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5, name: 'public-email' });
 const checkoutRateLimit = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 20, name: 'checkout' });
 // NCBI asks for no more than 3 requests/second without an API key, and each search here
@@ -1790,10 +1805,13 @@ async function requireCompanyAdmin(req, res, next) {
     }
     const dbUser = await usersCollection.findOne(
       { username: req.user.username, companyId: req.user.companyId },
-      { projection: { username: 1, role: 1, active: 1, companyId: 1, companyName: 1, isolatedTenant: 1 } }
+      { projection: { username: 1, role: 1, active: 1, companyId: 1, companyName: 1, isolatedTenant: 1, password: 1, passwordChangedAt: 1 } }
     );
     if (!dbUser || !sessionMatchesAccount(req.user, dbUser)) {
       return res.status(403).json({ error: 'User not found in company context' });
+    }
+    if (!sessionPasswordIsCurrent(req.user, dbUser)) {
+      return res.status(401).json({ error: SESSION_REVOKED_MESSAGE });
     }
     if (dbUser.active === false) {
       return res.status(403).json({ error: 'User account is disabled' });
@@ -1839,12 +1857,17 @@ async function requireActiveUser(req, res, next) {
       ? { username: req.user.username, companyId: req.user.companyId }
       : { username: req.user.username };
     const dbUser = await usersCollection.findOne(userQuery, {
-      projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 }
+      projection: { creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 }
     });
 
     if (!dbUser || !sessionMatchesAccount(req.user, dbUser)) {
       return res.status(403).json({ error: 'User not found' });
     }
+    // 401: this session is dead, unlike the 403 refusals around it.
+    if (!sessionPasswordIsCurrent(req.user, dbUser)) {
+      return res.status(401).json({ error: SESSION_REVOKED_MESSAGE });
+    }
+    delete dbUser.password; // needed only for the check above; never reaches a handler
     if (dbUser.active === false) {
       return res.status(403).json({ error: 'User account is disabled' });
     }
@@ -2471,15 +2494,7 @@ app.post('/api/signup', authRateLimit, ensureMongoConnected, asyncRoute(async (r
     }
 
     const userId = userObjectId.toHexString();
-    const tokenPayload = {
-      username,
-      email,
-      userId,
-      companyId,
-      companyName: organization,
-      role: 'member'
-    };
-    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+    const token = signSessionToken(userDoc);
     res.json({
       message: 'Signup successful.',
       token,
@@ -2515,13 +2530,20 @@ app.post('/api/signup', authRateLimit, ensureMongoConnected, asyncRoute(async (r
   }
 }));
 
-app.get('/api/verify-email', ensureMongoConnected, async (req, res) => {
+app.get('/api/verify-email', ensureMongoConnected, asyncRoute(async (req, res) => {
   const { token } = req.query;
   if (!token) return res.status(400).send('Invalid verification link');
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    const { email, username, companyName } = decoded;
-    await usersCollection.updateOne({ email }, { $set: { verified: true } });
+    const link = readVerificationToken(token, JWT_SECRET);
+    const accountId = link && toObjectIdSafe(link.userId);
+    // The address must still be the one the link was mailed to. Opening a link twice is fine.
+    const account = accountId && await usersCollection.findOneAndUpdate(
+      { _id: accountId, email: link.email, active: { $ne: false } },
+      { $set: { verified: true }, $unset: { verificationEmailSends: '' } },
+      { returnDocument: 'after', includeResultMetadata: false, projection: { username: 1, companyName: 1 } }
+    );
+    if (!account) throw new Error('Invalid verification link');
+    const { username, companyName } = account;
     
     // Send success HTML page
     const signInUrl = `${getPublicAppUrl()}/auth/sign-in`;
@@ -2611,6 +2633,7 @@ app.get('/api/verify-email', ensureMongoConnected, async (req, res) => {
     
     res.send(successHTML);
   } catch (_err) {
+    const requestLinkUrl = `${getPublicAppUrl()}/auth/sign-in?verifyEmail=1`;
     const errorHTML = `
     <!DOCTYPE html>
     <html lang="en">
@@ -2661,13 +2684,14 @@ app.get('/api/verify-email', ensureMongoConnected, async (req, res) => {
         <div class="container">
             <div class="error-icon">✗</div>
             <h1>Verification Failed</h1>
-            <p>The verification link is invalid or has expired. Please request a new verification email.</p>
+            <p>The verification link is invalid or has expired.</p>
+            <p><a href="${requestLinkUrl}">Request a new verification email</a></p>
         </div>
     </body>
     </html>`;
     res.status(400).send(errorHTML);
   }
-});
+}));
 
 // Resolve a company's branded email palette, failing open to the default.
 // Email sends must never break because branding is missing or malformed:
@@ -2679,6 +2703,71 @@ function resolveCompanyEmailPalette(company) {
     return DEFAULT_BRAND_PALETTE;
   }
 }
+
+async function sendVerificationLink(user) {
+  let claimedAt = null;
+  try {
+    const company = user.companyId ? await getCompanyRecord(user.companyId) : null;
+    if (user.companyId && (!company || company.active === false)) return;
+
+    const now = new Date();
+    if (!await claimVerificationEmail(usersCollection, user._id, now)) return;
+    claimedAt = now;
+
+    const appUrl = getPublicAppUrl();
+    const verificationUrl = `${appUrl}/api/verify-email?token=${encodeURIComponent(signVerificationToken(user, JWT_SECRET))}`;
+    await sendTitanEmail({
+      name: user.username,
+      subject: `Verify your email - ${getBrandName(user.companyName)}`,
+      message: [
+        'Use the link below to verify your email address. This link expires in 24 hours.',
+        verificationUrl,
+        'If you did not create this account, you can ignore this email.'
+      ].join('\n\n'),
+      recipientEmail: user.email.trim(),
+      htmlContent: generateVerificationEmailHTML(user.username, verificationUrl, {
+        companyName: user.companyName,
+        platformName: getPlatformName(),
+        signInUrl: `${appUrl}/auth/sign-in`,
+        palette: resolveCompanyEmailPalette(company)
+      })
+    });
+  } catch (error) {
+    console.error('Verification email failed:', error.message);
+    if (claimedAt) {
+      await releaseVerificationEmail(usersCollection, user._id, claimedAt)
+        .catch((releaseError) => console.error('Verification email release failed:', releaseError.message));
+    }
+  }
+}
+
+// Answers the same for every identifier, and before any mail work starts: neither the
+// text nor the response time may tell a stranger whether an account exists or is unverified.
+app.post('/api/verify-email/request', verificationEmailRateLimit, ensureMongoConnected, asyncRoute(async (req, res) => {
+  const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier.trim() : '';
+  if (!identifier || identifier.length > 254) {
+    return res.status(400).json({ error: 'Email or username is required' });
+  }
+
+  // Same matching as sign-in, limited to accounts that still need a link.
+  const idPattern = `^\\s*${escapeRegExp(identifier)}\\s*$`;
+  const user = await usersCollection.findOne({
+    verified: { $ne: true },
+    active: { $ne: false },
+    $or: [
+      { username: identifier },
+      { usernameLower: identifier.toLowerCase() },
+      { username: { $regex: idPattern } },
+      { email: { $regex: idPattern, $options: 'i' } }
+    ]
+  }, { projection: { username: 1, email: 1, companyId: 1, companyName: 1 } });
+
+  res.json({ message: 'If this account still needs verification, a link has been sent. Links can be requested every 5 minutes, up to 5 a day.' });
+
+  if (typeof user?.email === 'string' && user.email.trim() && !isDemoAccount(user, process.env.DEMO_USERNAME)) {
+    void sendVerificationLink(user);
+  }
+}));
 
 app.post('/api/password-reset/request', authRateLimit, ensureMongoConnected, asyncRoute(async (req, res) => {
   const identifier = typeof req.body?.email === 'string' && req.body.email.trim()
@@ -2924,15 +3013,7 @@ app.post('/api/demo-session', authRateLimit, ensureMongoConnected, asyncRoute(as
     companiesCollection,
     user,
   });
-  const token = jwt.sign({
-    username: tenantUser.username,
-    email: tenantUser.email,
-    userId: tenantUser._id.toString(),
-    companyId: tenantUser.companyId || null,
-    companyName: tenantUser.companyName || null,
-    role: tenantUser.role || 'member',
-    demo: true
-  }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  const token = signSessionToken(tenantUser, { demo: true });
   res.json({
     message: 'Demo session started',
     token,
@@ -2993,9 +3074,15 @@ app.post('/api/signin', authRateLimit, ensureMongoConnected, asyncRoute(async (r
     if (!company) return res.status(403).json({ error: 'Company not found' });
     if (company.active === false) return res.status(403).json({ error: 'Company is disabled' });
   }
-  if (!user.verified) return res.status(403).json({ error: 'Email not verified. Please check your email.' });
   const valid = await bcrypt.compare(password, storedPasswordHash(user));
   if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+  // Only after the password: a stranger must not learn that an account is unverified.
+  if (!user.verified) {
+    return res.status(403).json({
+      code: 'EMAIL_NOT_VERIFIED',
+      error: 'Your email address is not verified yet. Request a new verification link to continue.'
+    });
+  }
   // Prefer ensure-on-login over bulk Atlas surgery: when exactly one company exists,
   // stamp missing companyId/role/active so this JWT is tenant-ready. No JWT_SECRET rotate.
   const tenantUser = await ensureUserTenantOnLogin({
@@ -3003,15 +3090,7 @@ app.post('/api/signin', authRateLimit, ensureMongoConnected, asyncRoute(async (r
     companiesCollection,
     user,
   });
-  const tokenPayload = {
-    username: tenantUser.username,
-    email: tenantUser.email,
-    userId: tenantUser._id.toString(),
-    companyId: tenantUser.companyId || null,
-    companyName: tenantUser.companyName || null,
-    role: tenantUser.role || 'member'
-  };
-  const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  const token = signSessionToken(tenantUser);
   res.json({
     message: 'Signin successful',
     token,
@@ -3071,8 +3150,10 @@ app.post('/api/change-password', authRateLimit, ensureMongoConnected, authentica
   }
 
   const hash = await bcrypt.hash(newPassword, 10);
-  await usersCollection.updateOne(
-    userQuery,
+  // Match the hash verified above, as the reset link does: a reset that lands in
+  // between must win, not be overwritten by the session it just revoked.
+  const saved = await usersCollection.updateOne(
+    { _id: user._id, password: user.password ?? null },
     {
       $set: {
         password: hash,
@@ -3083,12 +3164,21 @@ app.post('/api/change-password', authRateLimit, ensureMongoConnected, authentica
     }
   );
 
+  if (!saved.matchedCount) {
+    return res.status(409).json({ error: 'Your password was changed somewhere else. Please sign in again.' });
+  }
+
   await recordAuditEvent(req, 'auth.password.change', {
     targetType: 'user',
     targetId: req.user.username
   });
 
-  res.json({ message: 'Password changed successfully' });
+  // Every earlier session is now dead, this one included. The caller must store this
+  // token in place of its own to stay signed in.
+  res.json({
+    message: 'Password changed successfully',
+    token: signSessionToken({ ...user, password: hash })
+  });
 }));
 
 app.get('/api/hello', (_req, res) => {
@@ -3503,12 +3593,12 @@ function relayUpstreamStatus(status) {
   return status === 401 ? 502 : status;
 }
 
-// Password-reset links are signed with the same secret and sit in browser
+// Password-reset and verification links are signed with the same secret and sit in browser
 // history and mail logs, so they must never work as a session.
 function verifySessionToken(token) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    return decoded.reset ? null : decoded;
+    return decoded.reset || isVerificationToken(decoded) ? null : decoded;
   } catch {
     return null;
   }
@@ -3518,6 +3608,24 @@ function verifySessionToken(token) {
 // account it was issued for, not to whoever holds the name now.
 function sessionMatchesAccount(session, account) {
   return !session.userId || String(session.userId) === String(account._id);
+}
+
+const SESSION_REVOKED_MESSAGE = 'Your password was changed. Please sign in again.';
+
+// Every session is issued here, so each one carries the password tag (`pwv`) that
+// sessionPasswordIsCurrent checks. Pass the account exactly as it was read when the
+// password was verified: a re-read could bless a sign-in that raced a password change.
+function signSessionToken(account, extraClaims = {}) {
+  return jwt.sign({
+    username: account.username,
+    email: account.email,
+    userId: account._id.toString(),
+    companyId: account.companyId || null,
+    companyName: account.companyName || null,
+    role: account.role || 'member',
+    pwv: passwordVersionTag(account.password),
+    ...extraClaims
+  }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 }
 
 function authenticateToken(req, res, next) {
@@ -3546,6 +3654,9 @@ function oneDockAtATime(handler) {
     const { pdbid, smiles } = req.method === 'GET' ? req.query : (req.body || {});
     if ([pdbid, smiles].some((value) => typeof value !== 'string' || !value)) {
       return res.status(400).json({ error: 'pdbid and smiles are required' });
+    }
+    if (/[,;\r\n]|%(?:2c|3b|0a|0d)/i.test(smiles)) {
+      return res.status(400).json({ error: 'Docking accepts one molecule at a time.' });
     }
     const key = JSON.stringify([req.user.companyId || null, req.user.companyId ? null : req.user.username, pdbid, smiles]);
     const previous = runningDocks.get(key) || Promise.resolve();
@@ -4097,8 +4208,10 @@ app.post('/api/validate-token', ensureMongoConnected, asyncRoute(async (req, res
   const userQuery = decoded.companyId
     ? { username: decoded.username, companyId: decoded.companyId }
     : { username: decoded.username };
-  const user = await usersCollection.findOne(userQuery, { projection: { password: 0, creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 } });
+  const user = await usersCollection.findOne(userQuery, { projection: { creditedCheckoutKeys: 0, lastStripeSessionId: 0, orderAddresses: 0 } });
   if (!user || !sessionMatchesAccount(decoded, user)) return res.json({ valid: false, error: 'User not found' });
+  if (!sessionPasswordIsCurrent(decoded, user)) return res.json({ valid: false, error: SESSION_REVOKED_MESSAGE });
+  delete user.password; // the response below spreads this record
   if (user.active === false) return res.json({ valid: false, error: 'User account is disabled' });
   if (decoded.companyId && user.companyId && decoded.companyId !== user.companyId) {
     return res.json({ valid: false, error: 'Tenant mismatch' });
@@ -5336,6 +5449,10 @@ app.get('/api/open-compounds/export', ensureMongoConnected, authenticateToken, r
  *               ligand:
  *                 type: string
  *                 description: Ligand structure
+ *               ligandKind:
+ *                 type: string
+ *                 enum: [id, smiles]
+ *                 description: Explicit input type. Omit only for legacy requests.
  *               ligandFileType:
  *                 type: string
  *                 enum: [mol2, sdf, pdb]
@@ -5394,6 +5511,14 @@ app.get('/api/open-compounds/export', ensureMongoConnected, authenticateToken, r
 async function validateDiffdockProvider(req, res, next) {
   // Checked before the credit is taken: a list or an object is not a structure.
   if (![req.body?.protein, req.body?.ligand].every((value) => typeof value === 'string' && value.trim())) return res.status(400).json({ error: 'protein and ligand are required' });
+  const { ligand, ligandKind } = req.body;
+  if (ligandKind !== undefined && !['id', 'smiles'].includes(ligandKind)) {
+    return res.status(400).json({ error: 'Invalid ligand kind.' });
+  }
+  if (/[,;\r\n]/.test(ligand)) return res.status(400).json({ error: 'DiffDock accepts one molecule at a time.' });
+  // Only legacy clients omit the kind. Selected structures can be as short as IDs.
+  req.useLigandId = ligandKind === 'id' || (ligandKind === undefined && ligand.length < 4);
+  if (req.useLigandId && !/^[a-z0-9]{1,5}$/i.test(ligand)) return res.status(400).json({ error: 'Invalid ligand ID.' });
   try {
     req.diffdockNumPoses = configuredDiffDockPoseCount(process.env.DIFFDOCK_NUM_POSES);
     await getRequestLigandServiceConfig(req);
@@ -5450,7 +5575,7 @@ app.post('/api/diffdock/generate', ensureMongoConnected, authenticateToken, requ
         protein_bytes = atomLines.replace(/\n/g, '\\\n');
 
       
-        if(ligand.length < 4) //its a ligandId
+        if (req.useLigandId)
           {
           // Fetch and process ligand SDF file
           const sdfResponse = await fetchWithTimeout(`https://files.rcsb.org/ligands/download/${ligand}_ideal.sdf`, {

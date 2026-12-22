@@ -3,7 +3,8 @@
 // One flow: `node --test --test-name-pattern="History" e2e/browser-flows.test.mjs`
 import assert from 'node:assert/strict';
 import { after, before } from 'node:test';
-import { flow, signIn, startApp, until } from './harness.mjs';
+import { signVerificationToken } from '../server/utils/emailVerification.js';
+import { JWT_SECRET, flow, signIn, startApp, until } from './harness.mjs';
 import { DONE_ORDER, LOCAL_RUN, PAID_ORDER, PASSWORD, UNPAID_ORDER } from './seed.mjs';
 import { COMPOUND } from './stub.mjs';
 
@@ -62,6 +63,43 @@ run('sign up, sign out, wrong password and sign in', {}, async ({ page, app: { d
   await homeReady(page);
 });
 
+run('an old unverified account asks for a link, verifies and signs in', {}, async ({ page, app: { db }, expect }) => {
+  const users = db.collection('users');
+  const { _id: _carla, ...carla } = await users.findOne({ username: 'carla' });
+  const email = 'legacybuyer@example.test';
+  const { insertedId } = await users.insertOne({
+    ...carla, username: 'legacybuyer', usernameLower: 'legacybuyer', email, emailLower: email, companyId: 'cust_legacybuyer', verified: false,
+  });
+  const { _id: _company, ...company } = await db.collection('companies').findOne({ companyId: 'cust_carla' });
+  await db.collection('companies').insertOne({ ...company, companyId: 'cust_legacybuyer', slug: 'cust-legacybuyer' });
+
+  expect('403 POST /api/signin');
+  await page.goto('/auth/sign-in');
+  await signIn(page, 'legacybuyer');
+  await page.getByRole('alert').filter({ hasText: 'not verified yet' }).waitFor();
+  await page.getByRole('button', { name: 'Get a new verification link' }).click();
+  await heading(page, 'Verify your email').waitFor();
+  assert.equal(await page.getByLabel('Email or username').inputValue(), 'legacybuyer');
+  await page.getByRole('button', { name: 'Send verification link' }).click();
+  await page.getByRole('status').filter({ hasText: 'a link has been sent' }).waitFor();
+
+  // An unusable link leads back to the request form.
+  expect('400 GET /api/verify-email');
+  await page.goto('/api/verify-email?token=expired');
+  await page.getByRole('link', { name: 'Request a new verification email' }).click();
+  await heading(page, 'Verify your email').waitFor();
+  await page.getByRole('button', { name: 'Back to sign in' }).click();
+  await heading(page, 'Welcome back').waitFor();
+  assert.equal(pathOf(page), '/auth/sign-in');
+
+  // No mail leaves these tests, so make the link the server would have mailed.
+  const token = signVerificationToken({ _id: insertedId, email }, JWT_SECRET);
+  await page.goto(`/api/verify-email?token=${token}`);
+  await page.getByRole('link', { name: 'Sign In to Your Account' }).click();
+  await signIn(page, 'legacybuyer');
+  await homeReady(page);
+});
+
 run('a deep link opens its page after sign-in', {}, async ({ page }) => {
   await page.goto('/dashboard/paid-plans?from=mail');
   await heading(page, 'Welcome back').waitFor();
@@ -113,6 +151,36 @@ run('search, cart, manual order and order again', { as: 'carla' }, async ({ page
   await heading(page, 'Review order').waitFor();
   await quote.getByRole('cell', { name: '5 mg', exact: true }).waitFor();
   assert.equal(await db.collection('compound_orders').countDocuments({ username: 'carla' }), 1, 'Order again must not place an order by itself');
+});
+
+run('order history goes past the first 50 orders', { as: 'milo' }, async ({ page, expect, app: { db } }) => {
+  const { _id: userId } = await db.collection('users').findOne({ username: 'milo' });
+  const id = (index) => `pc_${index.toString(16).padStart(64, '0')}`;
+  await db.collection('compound_orders').insertMany(Array.from({ length: 120 }, (_, index) => ({
+    _id: id(index), username: 'milo', companyId: 'orbit', userId: String(userId), status: 'submitted', orderMethod: 'manual', fulfillmentStatus: 'pending',
+    currency: 'usd', totalCents: 100, items: [], createdAt: new Date(1_700_000_000_000 + index), updatedAt: new Date(),
+  })));
+  await page.goto('/dashboard/compound-orders');
+  await page.getByText('50 orders shown. Older orders are available.').waitFor();
+
+  // A failed page keeps the list and can be asked for again.
+  expect('503 GET /api/compound-shop/orders');
+  await page.route('**/compound-shop/orders?before=*', (route) => route.fulfill({ status: 503, json: { error: 'Try later.' } }), { times: 1 });
+  await page.getByRole('button', { name: 'Show older orders' }).click();
+  await page.getByRole('alert').filter({ hasText: 'Try later.' }).waitFor();
+  assert.equal(await page.getByRole('article').count(), 50);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('100 orders shown. Older orders are available.').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), `order-${id(69)}`);
+
+  await page.getByRole('button', { name: 'Show older orders' }).focus();
+  await page.keyboard.press('Enter');
+  await page.getByText('120 orders shown.', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Show older orders' }).count(), 0);
+  assert.deepEqual(await page.getByRole('article').getByRole('heading', { level: 2 }).allInnerTexts(), Array.from({ length: 120 }, (_, index) => `Order ${id(119 - index)}`));
+
+  await page.getByRole('button', { name: 'Refresh orders' }).click();
+  await page.getByText('50 orders shown. Older orders are available.').waitFor();
 });
 
 run('History: saved work, refresh, Back and a palette jump', { as: 'carla' }, async ({ page, app: { db } }) => {

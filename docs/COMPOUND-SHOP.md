@@ -20,7 +20,8 @@
    rechecks offers, availability and prices, and stores the addresses with the
    compound list, pack sizes and quantities. A confirmed submission clears only
    matching cart lines. Changing the order does not update the signup defaults.
-5. Open **Compound orders** for saved orders and line-item CSV.
+5. Open **Compound orders** for saved orders and line-item CSV. The newest 50 load
+   first; **Show older orders** loads the rest, 50 at a time.
    **Order again** looks each line up by code, checks that the structure is the
    same, and adds current offers to the cart for review. It never submits an order
    or reuses an old price. Lines that are gone, changed price or do not fit the

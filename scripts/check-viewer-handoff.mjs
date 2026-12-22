@@ -13,6 +13,9 @@ const viewerDir = path.join(root, 'client/public/molstar');
 const viewerFiles = [...frame.matchAll(/(?:src|href)="([^"]+)"\s+integrity="([^"]+)"/g)]
   .map(([, url, integrity]) => ({ url, integrity }));
 
+// This fixture models root storage. Bun also exposes the server's .env
+// BASE_URL as import.meta.env.BASE_URL, which would select staging keys.
+process.env.BASE_URL = '/';
 const memory = new Map();
 const sessionMemory = new Map();
 globalThis.localStorage = {

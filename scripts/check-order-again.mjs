@@ -8,6 +8,7 @@ import { loadRDKit } from '../server/utils/openCompounds.js';
 import { mintCompoundOffer, quoteCompoundCart } from '../server/utils/compoundShopOffers.js';
 import { orderItem } from '../server/utils/compoundShopOrders.js';
 import { addShopPack, readShopCart, shopRequestItems, writeShopCart } from '../client/src/utils/compoundShop.js';
+import { appendOlderPage, readOrderPage, refreshFirstPage, withReturnedOrder } from '../client/src/utils/orderHistory.js';
 import { canOrderAgain, orderAgain } from '../client/src/utils/orderAgain.js';
 
 const secret = 'order-again-fixture-secret-0123456789';
@@ -173,5 +174,27 @@ await test('one failed request does not end payment confirmation, and a definite
   const page = readFileSync(new URL('../client/src/pages/dashboard/compound-orders.jsx', import.meta.url), 'utf8');
   assert.ok(page.includes('temporary = response.status >= 500;') && page.includes(': sessionId && temporary;'));
   assert.ok(page.includes('if (sessionId) checkAgain();') && page.includes('attempts++ < 10'));
+});
+const historyOf = (ids, nextCursor = null) => ({ orders: ids.map((orderId) => ({ orderId })), nextCursor });
+const idsOf = (history) => history.orders.map((order) => order.orderId).join('');
+await test('older orders join the list once, and a reply for an earlier list is dropped', () => {
+  const first = historyOf(['d', 'c'], 'c');
+  const all = appendOlderPage(first, historyOf(['c', 'b', 'a']), 'c');
+  assert.equal(idsOf(all), 'dcba');
+  assert.equal(all.nextCursor, null);
+  assert.equal(appendOlderPage(historyOf(['e', 'd'], 'd'), historyOf(['b']), 'c').nextCursor, 'd');
+});
+await test('payment checks keep opened older pages and never hide a gap', () => {
+  const opened = historyOf(['d', 'c', 'b', 'a'], 'a');
+  const refreshed = refreshFirstPage(opened, { orders: [{ orderId: 'e' }, { orderId: 'd', status: 'paid' }], nextCursor: 'd' });
+  assert.equal(idsOf(refreshed), 'edcba');
+  assert.equal(refreshed.nextCursor, 'a');
+  assert.equal(refreshed.orders[1].status, 'paid');
+  const gap = refreshFirstPage(opened, historyOf(['z', 'y'], 'y'));
+  assert.equal(idsOf(gap) + gap.nextCursor, 'zyy');
+});
+await test('the returned order is listed once, and a server without paging still works', () => {
+  assert.equal(withReturnedOrder(historyOf(['c', 'b', 'a']).orders, { orderId: 'a' }).map((order) => order.orderId).join(''), 'acb');
+  assert.equal(readOrderPage({ orders: [] }).nextCursor, null);
 });
 console.log(`\norder-again: ${passed} passed`);

@@ -182,6 +182,17 @@ try {
   check((await request(manualPath, { ...manual, shipping: manual.billing })).status === 409, 'retry cannot silently change the destination');
   check((await submit('/checkout', manual)).status === 409, 'manual order cannot start a card payment');
   check((await request('/api/compound-shop/orders/' + saved._id, undefined, peer)).status === 404, 'manual order is private');
+  // The same paging against real Mongo ordering and the real sign-in chain.
+  const pagedIds = Array.from({ length: 120 }, (_, index) => `pc_${index.toString(16).padStart(64, '0')}`);
+  await db.collection('compound_orders').insertMany(pagedIds.map((_id, index) => ({ _id, username: peer.username, companyId: peer.companyId, userId: peer.userId, status: 'submitted', orderMethod: 'manual', currency: 'usd', totalCents: 100, items: [], createdAt: new Date(index < 110 ? 1_000 : 1_000 + index) })));
+  const pagedSeen = []; let cursor;
+  do {
+    const page = await request(`/api/compound-shop/orders${cursor ? `?before=${cursor}` : ''}`, undefined, peer);
+    check(page.status === 200 && page.body.orders.length <= 50, 'order history page is bounded');
+    pagedSeen.push(...page.body.orders.map((entry) => entry.orderId)); cursor = page.body.nextCursor;
+  } while (cursor && pagedSeen.length < 200);
+  assert.deepEqual(pagedSeen, [...pagedIds].reverse());
+  check((await request(`/api/compound-shop/orders?before=${pagedIds[60]}`)).status === 400, "another buyer's order is not a valid history position");
   console.log(`Compound shop integration: ${checks} checks passed`);
 } catch (error) {
   console.error(serverLog.slice(-2500)); throw error;

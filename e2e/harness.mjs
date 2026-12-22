@@ -28,6 +28,7 @@ const onMac = Object.entries({ chrome: 'Google Chrome', msedge: 'Microsoft Edge'
 const chosen = process.env.E2E_BROWSER || onMac || 'chrome';
 const BROWSER = path.isAbsolute(chosen) ? { executablePath: chosen } : { channel: chosen };
 const WEBHOOK_SECRET = 'whsec_browser_flows';
+export const JWT_SECRET = 'browser_flows_signing_secret_at_least_32_chars';
 export const TIMEOUT = 15_000;
 
 const serverRequire = createRequire(path.join(ROOT, 'server/package.json'));
@@ -88,7 +89,7 @@ export async function startApp() {
       env: {
         PATH: process.env.PATH, HOME: workdir, NODE_ENV: 'test',
         PORT: String(port), BIND_HOST: '127.0.0.1', FRONTEND_DIST: DIST, BASE_URL: origin, FRONTEND_URL: origin,
-        MONGODB_URI: uri, JWT_SECRET: 'browser_flows_signing_secret_at_least_32_chars',
+        MONGODB_URI: uri, JWT_SECRET,
         STRIPE_SECRET_KEY: 'sk_test_browser_flows', STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
         ALLOW_PUBLIC_SIGNUP: 'true', PYXIS_ADMIN_USER_IDS: staffUserId,
         STOCK_SEARCH_BASE: stub.origin, STOCK_SEARCH_DATASET_NAME: 'Stock compounds (Anna export)',

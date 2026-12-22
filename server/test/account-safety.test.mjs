@@ -155,8 +155,10 @@ try {
 
   // --- tokens
   const script = '<script>alert(1)</script>';
-  const page = await api(`/api/verify-email?token=${jwt.sign({ email: 'x@lab.test', username: script, companyName: script }, SECRET)}`);
-  check('the verification page escapes names from the token', page.status === 200 && !page.body.toLowerCase().includes('<script>alert'), page);
+  const { signVerificationToken } = await import('../utils/emailVerification.js');
+  const scripted = await addUser(script, null, { email: 'x@lab.test', verified: false, companyName: script });
+  const page = await api(`/api/verify-email?token=${signVerificationToken(scripted, SECRET)}`);
+  check('the verification page escapes the account and company names', page.status === 200 && !page.body.toLowerCase().includes('<script>alert'), page);
   const resetToken = jwt.sign({ reset: true, userId: String(john._id), email: john.email, username: 'john' }, SECRET);
   check('a password-reset token is not a session', (await api('/api/compound-searches', { token: resetToken })).status === 401
     && (await api('/api/validate-token', { method: 'POST', token: resetToken })).body.valid === false);
@@ -166,6 +168,9 @@ try {
     api('/api/password-reset/confirm', { method: 'POST', body: { token: link, password } })));
   check('one reset link sets one password', resets.filter(({ status }) => status === 200).length === 1
     && resets.filter(({ status }) => status === 400).length === 1, resets);
+  check('the reset ends the session opened before it', (await api('/api/compound-searches', { token: john.token })).status === 401);
+  const chosen = resets[0].status === 200 ? 'FirstPass1!' : 'SecondPass1!';
+  john.token = (await api('/api/signin', { method: 'POST', body: { username: 'john', password: chosen } })).body.token;
 
   // --- shared search datasets
   const before = upstreamCalls.length;

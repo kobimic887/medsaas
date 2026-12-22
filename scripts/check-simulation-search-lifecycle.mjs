@@ -682,7 +682,7 @@ checks.push(['catalog handler refuses stock/open source and pending searches bef
   select(moleculeSelectionId, topMolecules, setSelectedMolecules, setSearchCode, topMolecules[1], 1, false);
   checks.push(['unticking the last result restores query fallback without clearing it', selectedMolecules.size === 0 && input() === searchCode]);
   selectAll(moleculeSelectionId, topMolecules, setSelectedMolecules, setSearchCode, true, [0, 1, 2], selectVisibleSmartsRows);
-  checks.push(['select-all preserves query and distinct stock/macrocycle identities', selectedMolecules.size === 3 && input() === 'CCO,CCN,C1CCCCC1']);
+  checks.push(['select-all keeps distinct identities without joining multiple molecules for docking', selectedMolecules.size === 3 && input() === '']);
   selectAll(moleculeSelectionId, topMolecules, setSelectedMolecules, setSearchCode, false, [0, 1, 2], selectVisibleSmartsRows);
   checks.push(['deselect-all preserves the original query', selectedMolecules.size === 0 && input() === searchCode]);
   selectAll(moleculeSelectionId, topMolecules, setSelectedMolecules, setSearchCode, true, [1], selectVisibleSmartsRows);
@@ -711,10 +711,10 @@ checks.push(['catalog handler refuses stock/open source and pending searches bef
   await submitDocking(...Object.values(ctx));
   checks.push(['one-click docking sends the selected structure instead of the query', submissions[0]?.body.smiles === encodeURIComponent('CCN') && submissions[0]?.body.pdbid === '7WH5']);
   await submitDiffDock(...Object.values(ctx));
-  checks.push(['DiffDock sends and snapshots the selected structure', submissions[1]?.body.ligand === 'CCN' && ctx.diffDockSubmittedLigandRef.current === 'CCN']);
+  checks.push(['DiffDock sends and snapshots the selected structure', submissions[1]?.body.ligand === 'CCN' && submissions[1]?.body.ligandKind === 'smiles' && ctx.diffDockSubmittedLigandRef.current === 'CCN']);
   ctx.diffDockLigandId = ' explicit-ligand ';
   await submitDiffDock(...Object.values(ctx));
-  checks.push(['an explicit DiffDock ligand still overrides selection', submissions[2]?.body.ligand === 'explicit-ligand' && ctx.diffDockSubmittedLigandRef.current === 'explicit-ligand']);
+  checks.push(['an explicit DiffDock ligand still overrides selection', submissions[2]?.body.ligand === 'explicit-ligand' && submissions[2]?.body.ligandKind === 'id' && ctx.diffDockSubmittedLigandRef.current === 'explicit-ligand']);
   checks.push(['DiffDock preview handoff uses the submitted snapshot after edits', simulation.includes("localStorage.setItem('diffdock_ligand_input', diffDockSubmittedLigandRef.current)") && simulation.includes("localStorage.setItem('diffdock_ligand_id', diffDockSubmittedLigandRef.current)")]);
   const completed = [];
   ctx.setSimResult = ctx.setDiffDockResult = value => { if (value) completed.push(value); };

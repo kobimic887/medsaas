@@ -40,6 +40,8 @@ const PUBLIC_ROUTES = [
   '/staging/status',
   '/password-reset/request',
   '/password-reset/confirm',
+  // verificationEmailRateLimit, no authenticateToken: the caller cannot sign in yet.
+  '/verify-email/request',
   '/validate-token',
   '/health',
 ];

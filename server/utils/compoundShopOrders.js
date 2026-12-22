@@ -23,6 +23,28 @@ export function orderReader(user) {
   return { ...orderOwner(user), userId: { $in: [String(user.userId || ''), '', null] } };
 }
 
+export const ORDER_PAGE_SIZE = 50;
+
+/**
+ * One page of the reader's own orders, newest first. `before` is the ID of the last
+ * order already shown. It is looked up with the reader's own filter, so another
+ * buyer's order ID is refused exactly like an unknown one. The ID breaks ties:
+ * orders can share a createdAt, and a page boundary there must not skip any.
+ */
+export async function listCompoundOrders(orders, user, before) {
+  const reader = orderReader(user);
+  let filter = reader;
+  if (before !== undefined) {
+    const last = typeof before === 'string' && COMPOUND_ORDER_ID.test(before)
+      ? await orders.findOne({ _id: before, ...reader }) : null;
+    if (!last) throw new CompoundOrderError(400, 'SHOP_INVALID_CURSOR', 'Older orders could not be located. Refresh orders and try again.');
+    filter = { ...reader, $or: [{ createdAt: { $lt: last.createdAt } }, { createdAt: last.createdAt, _id: { $lt: last._id } }] };
+  }
+  const rows = await orders.find(filter).sort({ createdAt: -1, _id: -1 }).limit(ORDER_PAGE_SIZE + 1).toArray();
+  const page = rows.slice(0, ORDER_PAGE_SIZE);
+  return { orders: page.map(publicCompoundOrder), nextCursor: rows.length > page.length ? page.at(-1)._id : null };
+}
+
 export function compoundOrderId(owner, key) {
   return `pc_${createHash('sha256').update(JSON.stringify([owner.username, owner.companyId, key])).digest('hex')}`;
 }

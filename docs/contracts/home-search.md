@@ -33,7 +33,7 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   (RPX, VPX) singly or together; mixed selections are `/api/owned-search`
   `source=multi` (Morgan Tanimoto only). `smallvirtual` is an owned 6.7M-row
   index (file named Asinex_Virtual, not a supplier route), never part of `both`.
-  Result selection never overwrites query text; docking uses selected rows, with
+  Result selection never overwrites query text; docking uses one selected row, with
   query fallback only when none are selected and explicit DiffDock ligand precedence.
   Home query controls and result tables live in `client/src/pages/dashboard/simulation/`.
   Keep Home and the dashboard shell free of eager Material Tailwind imports.
@@ -59,6 +59,14 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   and `server/utils/{customerSignup,orderAddresses,pyxisAdmin}.js` together.
   Manual orders keep both addresses and amounts with status `submitted`, never
   paid. Staff can also record unpriced orders under Pyxis Admin → account → Orders.
+  Compound orders loads 50 at a time. GET `/api/compound-shop/orders` returns `orders`
+  and `nextCursor`; `?before=<nextCursor>` returns the next older page, and a null cursor
+  is the end. The cursor is an order ID, always looked up with `orderReader(user)`: another
+  buyer's, unknown and malformed cursors get the same `400 SHOP_INVALID_CURSOR`, never the
+  first page. Sort by `createdAt` and `_id` together, or orders sharing a time are skipped
+  at a page boundary. Payment checks refresh the first page and keep opened older pages;
+  Refresh orders starts again at the newest (`client/src/utils/orderHistory.js`). Ship
+  `server/routes/compoundShop.js` with `server/utils/compoundShopOrders.js`.
   Order again (`client/src/utils/orderAgain.js`) turns a past order into fresh signed
   offers through `/api/owned-search` `mode=id`, one request per collection, then opens
   review. Saved orders hold no offer; never rebuild one from an order. Match code and

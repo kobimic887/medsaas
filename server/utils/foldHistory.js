@@ -93,7 +93,7 @@ export function summarizeEntities(entities) {
 }
 
 /** Validate a save payload before anything is persisted. Returns { ok } or throws. */
-export function validateSavePayload(payload) {
+export function validateSavePayload(payload, structureLimit = FOLD_STRUCTURE_TEXT_MAX_BYTES) {
   if (!payload || typeof payload !== "object") {
     throw Object.assign(new Error("Missing history payload."), { status: 400 });
   }
@@ -133,7 +133,7 @@ export function validateSavePayload(payload) {
       });
     }
     const bytes = Buffer.byteLength(s.text, "utf8");
-    if (bytes > FOLD_STRUCTURE_TEXT_MAX_BYTES) {
+    if (bytes > structureLimit) {
       throw Object.assign(new Error("A single structure exceeds the size limit and was not saved."), {
         status: 413,
         code: "FOLD_STRUCTURE_TOO_LARGE",
