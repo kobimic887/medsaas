@@ -2119,53 +2119,62 @@ export function Simulation({ active = true }) {
     if (!active || !diffDockResult || diffDockHandoffRef.current === diffDockResult) return;
     if (diffDockResult) {
       diffDockHandoffRef.current = diffDockResult;
-      // Store DiffDock result data in localStorage for the molecule viewer
-      localStorage.setItem('diffdock_result', JSON.stringify(diffDockResult));
-      localStorage.setItem('diffdock_pdb_id', diffDockResult.submittedPdbId);
-      localStorage.setItem('diffdock_ligand_id', diffDockSubmittedLigandRef.current);
-      localStorage.setItem('diffdock_timestamp', new Date().toISOString());
+      try {
+        // Store DiffDock result data in localStorage for the molecule viewer
+        // The receptor has its own key below; a second copy could fill the storage quota.
+        localStorage.setItem('diffdock_result', JSON.stringify({ ...diffDockResult, protein: undefined }));
+        localStorage.setItem('diffdock_pdb_id', diffDockResult.submittedPdbId);
+        localStorage.setItem('diffdock_ligand_id', diffDockSubmittedLigandRef.current);
+        localStorage.setItem('diffdock_timestamp', new Date().toISOString());
       
-      // Extract and store protein and ligand data for Molstar3D
-      if (diffDockResult.protein) {
-        localStorage.setItem('diffdock_protein', diffDockResult.protein);
-      }
-      if (diffDockResult.ligand) {
-        localStorage.setItem('diffdock_ligand', diffDockResult.ligand);
-      }
-      // Keep the submitted ligand as a preview fallback because DiffDock pose SDFs
-      // generally contain coordinates but no SMILES property.
-      localStorage.setItem('diffdock_ligand_input', diffDockSubmittedLigandRef.current);
-      const firstPose = Array.isArray(diffDockResult.ligand_positions)
-        ? diffDockResult.ligand_positions.find((pose) => typeof pose === 'string' && pose.trim())
-        : null;
-      if (firstPose) {
-        localStorage.setItem('diffdock_ligand_position', firstPose);
-      }
-      // Name the Molstar tree entry after the receptor. Without this the iframe falls
-      // back to a blob URL / host label (e.g. app.pyxis…) instead of 44HP.
-      const pdbLabel = String(diffDockResult.submittedPdbId || '').trim().toUpperCase();
-      if (pdbLabel) {
-        localStorage.setItem('molstar_pdb_name', `PDB ${pdbLabel} · DiffDock`);
-      }
-      // DiffDock owns this view; drop AutoDock share-link sticky codes so a prior
-      // ?pdb=1cx7 cannot outrank the receptor that was just docked.
-      localStorage.removeItem('molstar_pdb_code');
-      localStorage.removeItem('molstar_display_pdb_id');
-      localStorage.removeItem('molstar_pdb_url');
-      localStorage.removeItem('molstar_sdf_url');
-      localStorage.removeItem('molstar_simulation_key');
-      if (diffDockResult.position_confidence && diffDockResult.position_confidence.length > 0) {
-        // Index 0, to match the pose stored above. DiffDock returns both arrays ranked
-        // best-first and index-aligned: in every captured production response
-        // (deploy/box/diffdock/reference/) position_confidence is strictly descending —
-        // a 100-pose run ran -0.10 down to -4.89. Reading the LAST element, as this did,
-        // labelled the best pose with the worst pose's confidence.
-        const confidenceScore = diffDockResult.position_confidence[0];
-        if (confidenceScore !== null && confidenceScore !== undefined) {
-          localStorage.setItem('diffdock_confidence_score', confidenceScore.toString());
+        // Extract and store protein and ligand data for Molstar3D
+        if (diffDockResult.protein) {
+          localStorage.setItem('diffdock_protein', diffDockResult.protein);
         }
+        if (diffDockResult.ligand) {
+          localStorage.setItem('diffdock_ligand', diffDockResult.ligand);
+        }
+        // Keep the submitted ligand as a preview fallback because DiffDock pose SDFs
+        // generally contain coordinates but no SMILES property.
+        localStorage.setItem('diffdock_ligand_input', diffDockSubmittedLigandRef.current);
+        const firstPose = Array.isArray(diffDockResult.ligand_positions)
+          ? diffDockResult.ligand_positions.find((pose) => typeof pose === 'string' && pose.trim())
+          : null;
+        if (firstPose) {
+          localStorage.setItem('diffdock_ligand_position', firstPose);
+        }
+        // Name the Molstar tree entry after the receptor. Without this the iframe falls
+        // back to a blob URL / host label (e.g. app.pyxis…) instead of 44HP.
+        const pdbLabel = String(diffDockResult.submittedPdbId || '').trim().toUpperCase();
+        if (pdbLabel) {
+          localStorage.setItem('molstar_pdb_name', `PDB ${pdbLabel} · DiffDock`);
+        }
+        // DiffDock owns this view; drop AutoDock share-link sticky codes so a prior
+        // ?pdb=1cx7 cannot outrank the receptor that was just docked.
+        localStorage.removeItem('molstar_pdb_code');
+        localStorage.removeItem('molstar_display_pdb_id');
+        localStorage.removeItem('molstar_pdb_url');
+        localStorage.removeItem('molstar_sdf_url');
+        localStorage.removeItem('molstar_simulation_key');
+        if (diffDockResult.position_confidence && diffDockResult.position_confidence.length > 0) {
+          // Index 0, to match the pose stored above. DiffDock returns both arrays ranked
+          // best-first and index-aligned: in every captured production response
+          // (deploy/box/diffdock/reference/) position_confidence is strictly descending —
+          // a 100-pose run ran -0.10 down to -4.89. Reading the LAST element, as this did,
+          // labelled the best pose with the worst pose's confidence.
+          const confidenceScore = diffDockResult.position_confidence[0];
+          if (confidenceScore !== null && confidenceScore !== undefined) {
+            localStorage.setItem('diffdock_confidence_score', confidenceScore.toString());
+          }
+        }
+      } catch (error) {
+        // A large receptor can exceed browser storage. Keep Home and the paid result.
+        console.error('Failed to hand the DiffDock result to the viewer:', error);
+        clearViewerStorage();
+        setDiffDockError('The run finished, but its result is too large to open in the viewer. It is available below under “DiffDock result”.');
+        return;
       }
-      
+
       // Query + one-shot flag + TTL stamp (~5 min bare-nav restore).
       // Do not pass ?pdb= here: that path is the RCSB/share-link loader and would
       // overwrite DiffDock's in-memory receptor handoff.
@@ -3210,7 +3219,7 @@ export function Simulation({ active = true }) {
           )}
           {diffDockError && (
             <Alert color="red">
-              <p className="text-sm"><strong>DiffDock failed:</strong> {diffDockError}</p>
+              <p className="text-sm"><strong>{diffDockResult ? 'DiffDock:' : 'DiffDock failed:'}</strong> {diffDockError}</p>
             </Alert>
           )}
           {simResult && (

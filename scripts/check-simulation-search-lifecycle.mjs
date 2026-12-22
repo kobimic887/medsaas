@@ -54,6 +54,9 @@ const checks = [
     simulation.includes("const rawQuery = (lastSearchQueryRef.current || '').trim();")],
   ['an ID, exact or substructure search without matches does not advise a lower similarity threshold',
     simulation.includes("{isSearchActive && searchSource !== 'asinex' && searchType !== 'similarity'")],
+  ['a DiffDock result too large for browser storage cannot crash Home or store the receptor twice',
+    simulation.includes("JSON.stringify({ ...diffDockResult, protein: undefined })")
+    && simulation.includes("console.error('Failed to hand the DiffDock result to the viewer:', error);")],
   ['blank search queries stay disabled', simulation.includes('!searchCode.trim()')],
   ['pre-search and no-match states are distinct', simulation.includes('No molecules matched this search.') && simulation.includes('Enter a molecule identifier or structure above')],
   ['search errors do not also show an empty-state prompt', simulation.includes('!topError && !searchError && topMolecules.length === 0')],
