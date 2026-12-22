@@ -44,6 +44,16 @@ const checks = [
   ['BAS codes outrank numeric row IDs for checkout (shared catalogOfferCode)', stockOffersUtil.includes('molecule.BAS_CODE || molecule.bas_code || molecule.basCode') && stockOffersUtil.includes('|| molecule.ASINEX_ID || molecule.id_number || molecule.id') && simulation.includes('cartItemFromCatalogPrice')],
   ['catalog rows carry the catalog pack prices from their own browse/search response', simulation.includes('PRICE_1MG: molecule.PRICE_1MG ?? molecule.price_1mg')],
   ['empty successful search pages are treated as no matches', emptyResponseFallbacks === 2],
+  ['changing Per page keeps the rows of a search and applies to its next page',
+    simulation.includes("if (searchSource !== 'asinex' || isSearchActive) return;")],
+  ['a page is judged full by the size it asked for, not one chosen while it loaded',
+    !/length >= pageSizeRef\.current/.test(simulation)],
+  ['Load more keeps the method that produced the open results after the AI switch changes',
+    simulation.includes('if (lastOpenMethodRef.current?.openUseAi) {')],
+  ['open-compound downloads use the executed query, not an unsent edit',
+    simulation.includes("const rawQuery = (lastSearchQueryRef.current || '').trim();")],
+  ['an ID, exact or substructure search without matches does not advise a lower similarity threshold',
+    simulation.includes("{isSearchActive && searchSource !== 'asinex' && searchType !== 'similarity'")],
   ['blank search queries stay disabled', simulation.includes('!searchCode.trim()')],
   ['pre-search and no-match states are distinct', simulation.includes('No molecules matched this search.') && simulation.includes('Enter a molecule identifier or structure above')],
   ['search errors do not also show an empty-state prompt', simulation.includes('!topError && !searchError && topMolecules.length === 0')],
@@ -62,8 +72,12 @@ const { workbookPacksForRow } = await import(
   pathToFileURL(path.join(root, 'client/src/utils/compoundPriceGuide.js')).href
 );
 {
-  const { historyMolecules, historySearchEntry } = await import('../client/src/utils/simulationHistory.js');
+  const { decodeSmiles, historyMolecules, historySearchEntry, simulationHistoryRows } = await import('../client/src/utils/simulationHistory.js');
   const { queueSavedSearchRestore, takeQueuedSavedSearch } = await import('../client/src/utils/searchHistory.js');
+  const largeRing = 'C%10CCCCCCCCCC%10';
+  checks.push(['History CSV and filter keep %10 ring closures in raw SMILES',
+    decodeSmiles(largeRing) === largeRing && simulationHistoryRows([{ smiles: largeRing }], largeRing).matches.length === 1]);
+  checks.push(['History still decodes URL-encoded SMILES', decodeSmiles('CC%28%3DO%29O') === 'CC(=O)O' && decodeSmiles('C%2510CC%2510') === 'C%10CC%10']);
   const home = await import('../client/src/utils/ownedSearch.js');
   for (const [input, expected] of [
     ['N%23C%2C%5BNH4%2B%5D', ['N#C', '[NH4+]']],

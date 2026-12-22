@@ -1087,6 +1087,7 @@ export function Simulation({ active = true }) {
 
   const runMacrocycleSearch = async (offsetStart, append, { token, rawQuery, controller, requestId }) => {
     const source = searchSourceRef.current;
+    const activePageSize = pageSizeRef.current;
     if (!MACROCYCLE_SOURCES[source] || macrocycleStatusRef.current?.[source]?.state !== 'available') {
       throw new Error('Macrocycle search is not available yet. See the availability note above.');
     }
@@ -1095,7 +1096,7 @@ export function Simulation({ active = true }) {
       smiles: rawQuery,
       threshold: String(similarityThresholdRef.current),
       offset: String(offsetStart),
-      limit: String(pageSizeRef.current),
+      limit: String(activePageSize),
       fingerprint_type: 'morgan',
       similarity_metric: macrocycleSimilarityMetricRef.current,
     });
@@ -1133,7 +1134,7 @@ export function Simulation({ active = true }) {
       setSelectedMolecules(new Set());
     }
     const engineRowCount = Array.isArray(payload.results) ? payload.results.length : 0;
-    setHasMore(engineRowCount >= pageSizeRef.current && rows.length > 0);
+    setHasMore(engineRowCount >= activePageSize && rows.length > 0);
     stockOffsetRef.current = offsetStart + engineRowCount;
     setStockOffset(stockOffsetRef.current);
     return true;
@@ -1200,7 +1201,7 @@ export function Simulation({ active = true }) {
     }
     // A page exactly as large as requested may have a successor; a short or empty
     // page is the end of the ranking. The engine exposes no total count.
-    const fullPage = rows.length >= pageSizeRef.current;
+    const fullPage = rows.length >= activePageSize;
     setHasMore(fullPage);
     stockOffsetRef.current = offsetStart + rows.length;
     setStockOffset(stockOffsetRef.current);
@@ -1260,8 +1261,7 @@ export function Simulation({ active = true }) {
       setTopMolecules(rows);
       setSelectedMolecules(new Set());
     }
-    const fullPage = rows.length >= pageSizeRef.current && Boolean(payload.hasMore);
-    setHasMore(fullPage || (Boolean(payload.hasMore) && rows.length > 0));
+    setHasMore(Boolean(payload.hasMore) && rows.length > 0);
     stockOffsetRef.current = offsetStart + rows.length;
     setStockOffset(stockOffsetRef.current);
     return true;
@@ -1370,7 +1370,8 @@ export function Simulation({ active = true }) {
 
   const downloadOpenExport = async (format) => {
     if (openExportKind || searchSourceRef.current !== 'open') return;
-    const rawQuery = (searchCode || '').trim();
+    // The query that produced the rows on screen, never an unsent edit.
+    const rawQuery = (lastSearchQueryRef.current || '').trim();
     if (!rawQuery) {
       showMessage('Enter a SMILES query before exporting.', 'error');
       return;
@@ -1764,7 +1765,8 @@ export function Simulation({ active = true }) {
         return;
       }
       if (searchSourceRef.current === 'open') {
-        if (openUseAiRef.current) {
+        // The method that produced these rows, not the current AI switch.
+        if (lastOpenMethodRef.current?.openUseAi) {
           await runOpenAiSearch({
             token,
             rawQuery,
@@ -3301,16 +3303,15 @@ export function Simulation({ active = true }) {
               onChange={(e) => {
                 const nextPageSize = Number(e.target.value);
                 setPageSize(nextPageSize);
-                // Reset to first page when changing page size
+                pageSizeRef.current = nextPageSize;
+                // A search keeps its rows: pages continue by offset, so the new
+                // size applies to the next page. Only catalog browsing reloads.
+                if (searchSource !== 'asinex' || isSearchActive) return;
                 setCurrentPage(0);
                 setAllMolecules([]);
                 setTopMolecules([]);
                 setHasMore(true);
-                // Refetch with new page size
-                if (!isSearchActive) {
-                  pageSizeRef.current = nextPageSize;
-                  fetchAllMolecules(0, false, nextPageSize);
-                }
+                fetchAllMolecules(0, false, nextPageSize);
               }}
               className="h-8 cursor-pointer rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 dark:border-slate-600 dark:text-slate-50"
             >
@@ -3448,7 +3449,9 @@ export function Simulation({ active = true }) {
             <div className="rounded-xl border-2 border-dashed border-slate-200 px-6 py-14 text-center dark:border-slate-700" role="status" aria-live="polite">
               <MagnifyingGlassIcon className="mx-auto mb-3 h-8 w-8 text-slate-300 dark:text-slate-600" aria-hidden="true" />
               <p className="text-sm mx-auto max-w-md text-slate-500 dark:text-slate-400">
-                {searchSource === "stock"
+                {isSearchActive && searchSource !== 'asinex' && searchType !== 'similarity'
+                  ? "No compounds in this collection matched this search. Check the query, or choose another collection or search type."
+                  : searchSource === "stock"
                   ? isSearchActive
                     ? `No stock compounds matched this structure at the current ${stockMetricLabel} threshold (${similarityThreshold.toFixed(1)}) with ${stockFpLabel}. Lower the similarity threshold or try another molecule.`
                     : "Search stock compounds: enter a SMILES or draw a molecule, then select Search."
