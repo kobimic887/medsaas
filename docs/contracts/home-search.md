@@ -178,3 +178,4 @@ Update it in the same change as the behavior. Index: [AGENTS.md](../../AGENTS.md
   or infer a negative match when a structure cannot be evaluated.
 - Home accepts pasted lines, tabs or commas in the code filter. Multiple codes replace the filter and match exact normalized display codes. A single code retains substring search.
 - Copy selected takes codes or SMILES in loaded order, including hidden checks and duplicates. It reports skipped values and never copies synthetic row labels.
+- Download .smi follows the same shown indices as CSV, without descriptor work. It writes supplied single-token SMILES and optional tab-separated display codes, reporting omitted rows. No structure validation or conversion is implied.

@@ -34,7 +34,7 @@ import { withAppBase } from "@/utils/appEnv";
 import { readShopCart, writeShopCart } from '@/utils/compoundShop';
 import { addSelectedShopPacks, offerSelectionKey } from '@/utils/compoundSelection';
 import { API_CONFIG, getAuthToken } from "@/utils/constants";
-import { selectedList } from './simulation/resultLists.js';
+import { selectedList, smilesFile } from './simulation/resultLists.js';
 import { copyToClipboard } from '@/utils/copyToClipboard';
 import { appendUniqueMacrocycleRows, macrocycleResultsFromPayload } from '@/utils/macrocycleResults';
 import { openResultsFromPayload } from '@/utils/openResults';
@@ -2573,6 +2573,20 @@ export function Simulation({ active = true }) {
     }
   };
 
+  const downloadSmiles = () => {
+    const { text, skipped } = smilesFile(topMolecules, displayedIndices);
+    if (!text) return showMessage('No shown rows have single-token SMILES.', 'error');
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pyxis-results-${Date.now()}.smi`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (skipped) showMessage(`Skipped ${skipped} rows with missing or multi-token SMILES.`);
+  };
+
   // Shown rows (after SMARTS and local numeric/collection filters, in current
   // sort order) with RDKit attributes, as a CSV file.
   const downloadResultsCsv = useCallback(async () => {
@@ -3238,12 +3252,20 @@ export function Simulation({ active = true }) {
             </button>
           )}
           {topMolecules.length > 0 && searchSource !== 'asinex' && (
+            <>
+            <button type="button" onClick={downloadSmiles} disabled={resultViewSyncing || displayedIndices.length === 0}
+              title="Shown rows in sort order, with original SMILES and compound codes where available"
+              className={`${SECONDARY_BUTTON} h-8 !py-0 text-xs`}>
+              <ArrowDownTrayIcon className="h-4 w-4" aria-hidden="true" />
+              Download .smi
+            </button>
             <button type="button" onClick={downloadResultsCsv} disabled={resultsExporting || resultViewSyncing || displayedIndices.length === 0}
               title="Shown rows (in current filtered and sorted order) with ID, SMILES, score, TPSA, MW, formula, cLogP, H-bond donors/acceptors, rotatable bonds and snapshot fields, calculated with RDKit"
               className={`${SECONDARY_BUTTON} h-8 !py-0 text-xs`}>
               <ArrowDownTrayIcon className="h-4 w-4" aria-hidden="true" />
               {resultsExporting ? 'Preparing CSV…' : 'Download CSV'}
             </button>
+            </>
           )}
           <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             Per page
